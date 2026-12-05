@@ -454,9 +454,22 @@ internal sealed partial class MarkdownBlockParser
 
     private bool StartTable(MarkdownNode paragraph)
     {
-        var content = paragraph.Content.ToString();
-        var lines = content.TrimEnd('\n').Split('\n');
-        var header = lines[^1];
+        // Only the paragraph's last line is the header: it is read from the end, not by splitting the whole paragraph
+        // for every line that looks like a delimiter row (which was quadratic).
+        var content = paragraph.Content;
+        var end = content.Length;
+        while (end > 0 && content[end - 1] == '\n')
+        {
+            end--;
+        }
+
+        var start = end;
+        while (start > 0 && content[start - 1] != '\n')
+        {
+            start--;
+        }
+
+        var header = content.ToString(start, end - start);
         var delimiter = Rest;
         var alignments = MarkdownTable.SplitCells(delimiter).Select(cell =>
         {
@@ -477,7 +490,7 @@ internal sealed partial class MarkdownBlockParser
         CloseUnmatchedBlocks();
 
         // The lines above the header stay a paragraph (after its reference definitions are taken out).
-        paragraph.Content.Clear().Append(string.Concat(lines[..^1].Select(line => line + "\n")));
+        paragraph.Content.Length = start;
         RemoveReferenceDefinitions(paragraph);
         var table = new MarkdownNode(MarkdownKind.Table) { StartLine = _lineNumber - 1, Alignments = alignments };
         table.Content.Append(header).Append('\n');

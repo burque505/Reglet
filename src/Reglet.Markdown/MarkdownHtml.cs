@@ -262,7 +262,7 @@ internal sealed class MarkdownHtml(bool forReading)
     /// <summary>A GFM task list item: <c>[ ]</c> or <c>[x]</c> and a space at the start of its first paragraph.</summary>
     private static void MarkTask(MarkdownNode item)
     {
-        if (item.FirstChild is { Kind: MarkdownKind.Paragraph } paragraph && paragraph.FirstChild is { Kind: MarkdownKind.Text } text
+        if (item.FirstChild is { Kind: MarkdownKind.Paragraph, Task: true } paragraph && paragraph.FirstChild is { Kind: MarkdownKind.Text } text
             && text.Literal.Length >= 4 && text.Literal[0] == '[' && text.Literal[2] == ']' && text.Literal[3] is ' ' or '\t'
             && text.Literal[1] is ' ' or 'x' or 'X')
         {

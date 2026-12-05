@@ -83,7 +83,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
 
         internal bool Image { get; init; }
 
-        internal bool Active { get; set; } = true;
+        internal int Sequence { get; init; }
 
         internal bool BracketAfter { get; set; }
     }
@@ -93,6 +93,12 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
     private Delimiter? _delimiters;
     private Bracket? _brackets;
     private readonly Dictionary<int, int> _noTicksAfter = [];
+    private readonly Dictionary<string, int> _nextTerminator = new(StringComparer.Ordinal);
+    private int _bracketSequence;
+
+    // After a link every link opener before it is inactive (no links in links): one number marks them all, so
+    // deactivating does not walk the bracket stack, which was quadratic for many [ before many links.
+    private int _inactiveUpTo = -1;
 
     [GeneratedRegex(@"^&(?:#[xX][a-fA-F0-9]{1,6}|#[0-9]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});")]
     private static partial Regex EntityHere();
@@ -150,6 +156,12 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
         _delimiters = null;
         _brackets = null;
         _noTicksAfter.Clear();
+        _nextTerminator.Clear();
+        _inactiveUpTo = -1;
+
+        // A task list item is decided on the source: an escaped \[x\] is not one, which the merged text cannot tell.
+        block.Task = block.Kind == MarkdownKind.Paragraph && block.Parent is { Kind: MarkdownKind.Item } item && item.FirstChild == block
+            && _subject.Length >= 4 && _subject[0] == '[' && _subject[1] is ' ' or 'x' or 'X' && _subject[2] == ']' && _subject[3] is ' ' or '\t';
         while (ParseInline(block))
         {
         }
@@ -239,7 +251,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
         }
         else if (_position < _subject.Length && MarkdownSyntax.IsEscapable(_subject[_position]))
         {
-            block.AppendChild(Text(_subject[_position].ToString()));
+            block.AppendChild(new MarkdownNode(MarkdownKind.Text) { Literal = _subject[_position].ToString(), Escaped = true });
             _position++;
         }
         else
@@ -493,7 +505,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
             _brackets.BracketAfter = true;
         }
 
-        _brackets = new Bracket { Node = node, Previous = _brackets, PreviousDelimiter = _delimiters, Index = index, Image = image };
+        _brackets = new Bracket { Node = node, Previous = _brackets, PreviousDelimiter = _delimiters, Index = index, Image = image, Sequence = ++_bracketSequence };
     }
 
     private bool ParseOpenBracket(MarkdownNode block)
@@ -536,7 +548,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
             return true;
         }
 
-        if (!opener.Active)
+        if (!opener.Image && opener.Sequence <= _inactiveUpTo)
         {
             block.AppendChild(Text("]"));
             _brackets = opener.Previous;
@@ -626,13 +638,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
         // No links inside links: earlier link openers can no longer become links.
         if (!image)
         {
-            for (var earlier = _brackets; earlier is not null; earlier = earlier.Previous)
-            {
-                if (!earlier.Image)
-                {
-                    earlier.Active = false;
-                }
-            }
+            _inactiveUpTo = _bracketSequence;
         }
 
         return true;
@@ -752,6 +758,29 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
 
     private bool ParseHtmlTag(MarkdownNode block)
     {
+        // Every kind of tag needs its terminator later in the text; without one the pattern would scan to the end
+        // for each '<', which is quadratic.
+        var terminator = string.CompareOrdinal(_subject, _position, "<!--", 0, 4) == 0 ? "-->"
+            : string.CompareOrdinal(_subject, _position, "<?", 0, 2) == 0 ? "?>"
+            : string.CompareOrdinal(_subject, _position, "<![CDATA[", 0, 9) == 0 ? "]]>"
+            : ">";
+        if (terminator == "-->" && (string.CompareOrdinal(_subject, _position, "<!-->", 0, 5) == 0 || string.CompareOrdinal(_subject, _position, "<!--->", 0, 6) == 0))
+        {
+            terminator = ">";
+        }
+
+        // The next terminator found is kept (-1: none from there on), so each one is searched for once.
+        if (!_nextTerminator.TryGetValue(terminator, out var next) || (next >= 0 && next <= _position))
+        {
+            next = _subject.IndexOf(terminator, _position + 1, StringComparison.Ordinal);
+            _nextTerminator[terminator] = next;
+        }
+
+        if (next < 0)
+        {
+            return false;
+        }
+
         if (Match(HtmlTagHere) is { } tag)
         {
             block.AppendChild(new MarkdownNode(MarkdownKind.HtmlInline) { Literal = tag });
@@ -765,7 +794,7 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
     {
         if (Match(EntityHere()) is { } entity)
         {
-            block.AppendChild(Text(DecodeEntity(entity)));
+            block.AppendChild(new MarkdownNode(MarkdownKind.Text) { Literal = DecodeEntity(entity), Escaped = true });
             return true;
         }
 

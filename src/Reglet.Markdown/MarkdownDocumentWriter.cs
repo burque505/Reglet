@@ -65,6 +65,9 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     // In a table cell a pipe is escaped (text, link targets) or written as a character reference (code).
     private bool _inCell;
 
+    // A link's own text cannot become another link: there the autolink triggers stay unescaped.
+    private bool _inLink;
+
     private sealed record Segment(string Text, bool Bold, bool Italic, bool Strike, bool Code, Hyperlink? Link, string? Raw);
 
     internal string Build()
@@ -345,7 +348,8 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             }
         }
 
-        return string.Join("<br>", parts).Replace("\n", "<br>", StringComparison.Ordinal);
+        // A line break (written as a backslash and a newline) becomes <br>, the only break a table row can hold.
+        return string.Join("<br>", parts).Replace("\\\n", "<br>", StringComparison.Ordinal).Replace("\n", "<br>", StringComparison.Ordinal);
     }
 
     private string Image(ImageBlock image)
@@ -463,7 +467,10 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             }
             else
             {
-                output.Append('[').Append(Formatted(group, 0)).Append("](").Append(Destination(link.Target)).Append(')');
+                _inLink = true;
+                var text = Formatted(group, 0);
+                _inLink = false;
+                output.Append('[').Append(text).Append("](").Append(Destination(link.Target)).Append(')');
             }
 
             start = end;
@@ -526,8 +533,9 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             1 => ("*", "em"),
             _ => ("~~", "del"),
         };
-        // Nested markers (***x***) are fine; other punctuation next to a marker may keep it from being emphasis.
-        static bool Safe(string text, int index) => text[index] is '*' or '~' || !MarkdownSyntax.IsPunctuation(text, index);
+        // Nested asterisks (***x***) form one delimiter run and are fine; other punctuation next to a marker, ~ too
+        // (x**~~a~~**), may keep it from being emphasis.
+        static bool Safe(string text, int index) => text[index] == '*' || !MarkdownSyntax.IsPunctuation(text, index);
         var plain = Safe(core, 0) && Safe(core, core.Length - 1) && !core.Contains('\n', StringComparison.Ordinal);
         return plain ? lead + marker + core + marker + trail : $"{lead}<{tag}>{core}</{tag}>{trail}";
     }
@@ -557,11 +565,18 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     [GeneratedRegex(@"&(?=#?[A-Za-z0-9]+;)")]
     private static partial Regex EntityLike();
 
+    /// <summary>Where text would become an extended autolink: the dot of www., the colon of http://, the @ of an address.</summary>
+    [GeneratedRegex(@"(?<=\bwww)\.|(?<=\bhttps?):(?=//)|(?<=[A-Za-z0-9._+-])@(?=[A-Za-z0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex AutolinkTrigger();
+
     /// <summary>Text with the characters Markdown would take as markup escaped; a line break as a backslash break.</summary>
     private string Escape(string text)
     {
         // A ! at the end could make a following link an image.
         var escaped = Special().Replace(text.Replace("\r\n", "\n", StringComparison.Ordinal), "\\$0").Replace("\n", "\\\n", StringComparison.Ordinal);
+
+        // Plain text that looks like a link stays text: an escaped character interrupts an autolink.
+        escaped = _inLink ? escaped : AutolinkTrigger().Replace(escaped, "\\$0");
         return _inCell ? escaped.Replace("|", "\\|", StringComparison.Ordinal) : escaped;
     }
 

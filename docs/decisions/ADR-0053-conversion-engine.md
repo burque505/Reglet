@@ -88,6 +88,12 @@ model that is already there.
   structure in five cases (two lists in one item, two adjacent lists of one kind, `!` before a link, a heading ending in
   `#`, a line starting with `|`); also a pipe in code in a table cell, a character reference in a link target and a code
   span of spaces.
+- **Audit of the Swift port** (byte-identical output to .NET on 12,000 fuzzed inputs, so the findings held for both):
+  three more quadratic cases (many `[` before many links, delimiter-like lines under a paragraph, unclosed inline
+  `<!…` declarations and comments), escaped brackets read as a task item, a line break in a table cell, bold around
+  strikethrough after a letter, and plain text that looks like a URL or e-mail address read back as a link (the writer
+  escapes the `.` of `www.`, the `:` of `http://` and the `@`; escaped characters never join an autolink). Fixed in both
+  with tests.
 
 ## Consequences
 

@@ -32,14 +32,15 @@ internal static class MarkdownAutolinks
     {
         for (var node = parent.FirstChild; node is not null; node = node.Next)
         {
-            if (node.Kind != MarkdownKind.Text || node.Next is not { Kind: MarkdownKind.Text })
+            // Escaped characters stay apart, so "www\." or "foo\@bar" written to keep text from linking stays text.
+            if (node.Kind != MarkdownKind.Text || node.Escaped || node.Next is not { Kind: MarkdownKind.Text, Escaped: false })
             {
                 continue;
             }
 
             // One builder for the whole run of texts: appending to the string each time is quadratic.
             var text = new StringBuilder(node.Literal);
-            while (node.Next is { Kind: MarkdownKind.Text } following)
+            while (node.Next is { Kind: MarkdownKind.Text, Escaped: false } following)
             {
                 text.Append(following.Literal);
                 following.Unlink();

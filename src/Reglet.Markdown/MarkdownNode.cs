@@ -105,6 +105,12 @@ internal sealed class MarkdownNode(MarkdownKind kind)
 
     internal bool Header { get; set; }
 
+    /// <summary>A paragraph that starts a GFM task list item (decided on its source).</summary>
+    internal bool Task { get; set; }
+
+    /// <summary>Text from a backslash escape or a character reference: it is not part of an extended autolink.</summary>
+    internal bool Escaped { get; init; }
+
     internal bool IsContainer => Kind is MarkdownKind.Document or MarkdownKind.BlockQuote or MarkdownKind.List or MarkdownKind.Item;
 
     internal void AppendChild(MarkdownNode child)

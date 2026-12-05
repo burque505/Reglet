@@ -317,6 +317,10 @@ internal static class MarkdownChecks
             "| h |\n| - |\n| `a\\\\|b` |\n",
             "[x](http://x/?a=1&amp;amp;b=2)\n",
             "a `   ` b\n",
+            "- \\[x\\] not a task\n",
+            "| a<br>b |\n|---|\n| c |\n",
+            "x<strong><del>a</del></strong>y\n",
+            "see www.example.com and a.b@example.com now\n",
         ];
         foreach (var markdown in cases)
         {
@@ -326,6 +330,10 @@ internal static class MarkdownChecks
             Require(Shape(first) == Shape(second), $"Audit case {JsonSerializer.Serialize(markdown)} → {JsonSerializer.Serialize(written)}:\n{Shape(first)}----\n{Shape(second)}");
         }
 
+        Require(Text(((Paragraph)((ListBlock)Blocks("- \\[x\\] done\n")[0]).Items[0].Blocks[0]).Inlines) == "[x] done", "Escaped brackets are not a task.");
+        var plain = new TextDocumentReader().Read(new MemoryStream("see www.example.com and a.b@example.com now"u8.ToArray())).Document;
+        Require(!Blocks(Write(plain)).OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines).OfType<Hyperlink>().Any(), "Text that looks like a link stays text: " + Write(plain));
+        Require(Blocks("Visit www.example.com.\n").OfType<Paragraph>().Single().Inlines.OfType<Hyperlink>().Any(), "A real autolink still links.");
         Require(Blocks("- a\n- b\n+ c\n").Count == 2 && Blocks(Write(Read("- a\n- b\n+ c\n").Document)).Count == 2, "Two adjacent lists stay two.");
         var link = Blocks(Write(Read("Look\\![link](http://x.com)\n").Document)).OfType<Paragraph>().Single();
         Require(link.Inlines.OfType<Hyperlink>().Single().Target == "http://x.com", "A ! before a link keeps the link.");
@@ -461,6 +469,11 @@ internal static class MarkdownChecks
             ["deep links"] = string.Concat(Enumerable.Repeat("[", 180_000)) + "a" + string.Concat(Enumerable.Repeat("](b)", 180_000)),
             ["autolinks with underscores"] = string.Concat(Enumerable.Repeat("www.a.com__________", 40_000)),
             ["autolink closing parentheses"] = "www.a.com/" + new string(')', 400_000),
+            ["many [ before links"] = new string('[', 80_000) + string.Concat(Enumerable.Repeat("[a](b)", 80_000)),
+            ["delimiter-like lines"] = "a\n" + string.Concat(Enumerable.Repeat(":-\n", 80_000)),
+            ["unclosed declarations"] = "x" + string.Concat(Enumerable.Repeat("<!A ", 80_000)),
+            ["unclosed comments"] = "x" + string.Concat(Enumerable.Repeat("<!-- ", 80_000)) + ">",
+            ["tags before one >"] = string.Concat(Enumerable.Repeat("<a ", 80_000)) + ">",
             ["table rows"] = "| a | b |\n| - | - |\n" + string.Concat(Enumerable.Repeat("| 1 | 2 |\n", 80_000)),
         };
         foreach (var (name, markdown) in cases)
