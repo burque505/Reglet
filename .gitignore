@@ -53,3 +53,6 @@ desktop.ini
 # Ausnahme: eingecheckte Build-/Pruefskripte im Wurzelverzeichnis build/
 !/build/
 !/build/**
+
+# Planning notes stay on the local machine (roadmaps, phase plans); decisions go into docs/decisions.
+docs/planning/
