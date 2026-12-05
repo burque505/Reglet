@@ -585,7 +585,7 @@ internal static class FieldAndTableFixChecks
     private static void EmptyTableIsReported()
     {
         var document = Document(new Section([new Paragraph(new TextRun("Annex")), new TableBlock([]), new TableBlock([])]));
-        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html })
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html, DocumentFormat.Markdown, DocumentFormat.Text })
         {
             using var buffer = new MemoryStream();
             var warnings = DocumentWriter.WriteAsync(document, buffer, format).GetAwaiter().GetResult().Warnings

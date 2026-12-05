@@ -15,7 +15,7 @@ using Reglet;
 var first = int.Parse(args[0]);
 var count = int.Parse(args[1]);
 var seen = new HashSet<string>();
-var formats = new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html };
+var formats = new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html, DocumentFormat.Markdown, DocumentFormat.Text };
 for (var seed = first; seed < first + count; seed++)
 {
     PortableDocument document;

@@ -1,7 +1,8 @@
 # ADR-0053: Conversion engine, more formats in small phases
 
-Status: Proposed (2026-12-05); moves the row "Conversion engine: other formats" of the feature matrix's
-[Out of scope](../feature-matrix.md#out-of-scope) into scope once accepted, phase by phase
+Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
+engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
+phase. Phase 1 done.
 
 ## Context
 
@@ -46,6 +47,47 @@ model that is already there.
 4. **Stays out**, also after this ADR: a layout engine that follows Word's line and page breaks (the compatibility
    promise of `scope.md` excludes pixel-identical output), writing DOC, reading XPS, OCR, and every other format
    without a documented subset and fidelity report.
+
+## Phase 1: Markdown and plain text (2026-12-05)
+
+- **Package `Reglet.Markdown`** (Core, Html) with `MarkdownDocumentReader`/`MarkdownDocumentWriter`,
+  `TextDocumentReader`/`TextDocumentWriter`, `DocumentFormat.Markdown` (`.md`, `.markdown`) and `DocumentFormat.Text`
+  (`.txt`) in the facade; the MCP server's `create_document` uses it instead of its own subset.
+- **Reading goes through HTML.** The parser follows the algorithm of the CommonMark 0.31.2 appendix (block phase with
+  open containers, inline phase with the delimiter stack) and writes HTML as the reference renderer does; the HTML
+  reader maps that HTML to the model. Markdown and HTML therefore read alike, and raw HTML in Markdown needs nothing of
+  its own. The 652 examples of the spec are a test (`MarkdownChecks`); 651 pass. Example 25 names character
+  references only HTML5 knows (`&HilbertSpace;`): .NET decodes the HTML 4 set, the others stay as written.
+- **GFM extensions:** tables (alignment, escaped pipes, a table interrupts a paragraph, a block start ends it),
+  strikethrough with one or two tildes, task list items (`[ ]`/`[x]` read as ☐/☑ in the text, written back as
+  `[ ]`/`[x]`) and extended autolinks (`www.`, `http(s)://`, e-mail addresses with the trailing punctuation rules).
+  Footnotes are not read: `[^1]` and `[^1]: …` stay text, not a link definition, so nothing is lost.
+- **Mapping choices:** the model has no horizontal rule, so a thematic break is a page break (as the MCP server took
+  `---` since 1.7) and the writer writes a page break as `---`; a block quote is an indented paragraph, and an indented
+  paragraph at the top is written as a block quote (as pandoc reads indentation); a code block is a paragraph in a
+  monospaced font and a paragraph in a monospaced font is written as a code block (its language is not kept); images
+  are read from `data:` URIs only, nothing is fetched (others leave their alt text and a warning); an ordered list
+  starts at 1 (its start number is not kept). The HTML reader now reads `page-break-before/after` (and `break-*`) as
+  page breaks and keeps a heading's style name, so an HTML or Markdown heading stays a heading in DOCX and ODT.
+- **Writer:** emphasis as `**`/`*`/`~~`, or as `<strong>`/`<em>`/`<del>` where punctuation at an end would keep the
+  markers from counting; text that looks like markup is escaped (also `#`, `>`, `-`, `+`, `=` and `1.` at a line
+  start); links with `<…>` when the target needs it; images as `data:` URIs (`MarkdownWriteOptions.EmbedImages`);
+  footnotes in GFM syntax; tables as pipe tables (an empty header row when the table has none, merged cells and blocks
+  other than paragraphs in cells reported); headers, footers and other content without Markdown form reported.
+- **Plain text** as Word reads and saves it: a line per paragraph, an empty line an empty paragraph, a form feed a
+  page break; list items with `•` or their number and a tab, table cells separated by tabs. The character set: a byte
+  order mark, else UTF-8, else Windows-1252 (reported).
+- **Limits:** the reader limits of the other formats (input size, blocks, nesting depth, text length of 10 million characters for Markdown and plain text, table cells counted with the rows a wide header fills up); code spans
+  find their closer in linear time; the inputs of cmark's pathological tests (nested brackets, emphasis openers,
+  backtick runs, reference chains, deep quotes and lists, many tags), several hundred kilobytes each, read in under a second; damaged input
+  is a `DocumentValidationException`. An extended autolink whose domain was found invalid is not searched again from a
+  later `www.` inside the same domain (after an underscore), which keeps the search linear; GFM would link such a rare
+  inner domain.
+- **Audit** (after the phase, by an independent review): nine findings fixed with a test each: a table with a wide
+  header and many rows filled memory, two autolink cases and long plain text were slow or large, and the writer lost
+  structure in five cases (two lists in one item, two adjacent lists of one kind, `!` before a link, a heading ending in
+  `#`, a line starting with `|`); also a pipe in code in a table cell, a character reference in a link target and a code
+  span of spaces.
 
 ## Consequences
 

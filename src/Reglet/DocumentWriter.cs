@@ -2,7 +2,7 @@ namespace Reglet;
 
 /// <summary>
 /// entry point of the library: writes an immutable
-/// <see cref="PortableDocument"/> to DOCX, ODT or PDF. For a path the format is recognized from
+/// <see cref="PortableDocument"/> to DOCX, ODT, PDF, HTML, Markdown or plain text. For a path the format is recognized from
 /// the extension, or specified explicitly for a stream.
 /// </summary>
 /// <remarks>
@@ -137,13 +137,15 @@ public static class DocumentWriter
             DocumentFormat.Odt => new OdtDocumentWriter().WriteAsync(document, output, (OdtWriteOptions?)options, cancellationToken),
             DocumentFormat.Pdf => new PdfDocumentWriter().WriteAsync(document, output, (PdfWriteOptions?)options, cancellationToken),
             DocumentFormat.Html => new HtmlDocumentWriter().WriteAsync(document, output, (HtmlWriteOptions?)options, cancellationToken),
+            DocumentFormat.Markdown => new MarkdownDocumentWriter().WriteAsync(document, output, (MarkdownWriteOptions?)options, cancellationToken),
+            DocumentFormat.Text => new TextDocumentWriter().WriteAsync(document, output, (TextWriteOptions?)options, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format."),
         };
     }
 
     private static void ValidateOptions(DocumentFormat format, WriteOptions? options)
     {
-        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html))
+        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text))
         {
             throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format.");
         }
@@ -154,6 +156,8 @@ public static class DocumentWriter
                 DocumentFormat.Odt => options is not OdtWriteOptions,
                 DocumentFormat.Pdf => options is not PdfWriteOptions,
                 DocumentFormat.Html => options is not HtmlWriteOptions,
+                DocumentFormat.Markdown => options is not MarkdownWriteOptions,
+                DocumentFormat.Text => options is not TextWriteOptions,
                 _ => false,
             }))
         {

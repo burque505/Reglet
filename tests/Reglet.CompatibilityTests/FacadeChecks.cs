@@ -96,9 +96,9 @@ internal static class FacadeChecks
             Require(DocumentWriter.FormatFromPath("REPORT.DOCX") == DocumentFormat.Docx, "Extension is normalized.");
             Require(DocumentWriter.FormatFromPath("a.odt") == DocumentFormat.Odt, "odt recognised.");
             Require(DocumentWriter.FormatFromPath("a.pdf") == DocumentFormat.Pdf, "pdf recognised.");
-            Throws<NotSupportedException>(() => DocumentWriter.FormatFromPath("a.txt"));
+            Throws<NotSupportedException>(() => DocumentWriter.FormatFromPath("a.rtf"));
             Throws<UnsupportedFeatureException>(() => DocumentWriter.FormatFromPath("report"));
-            Throws<UnsupportedFeatureException>(() => DocumentWriter.FormatFromPath("report.txt"));
+            Throws<UnsupportedFeatureException>(() => DocumentWriter.FormatFromPath("report.rtf"));
             Require(
                 DocumentWriter.FormatFromPath("report.docx").Equals(DocumentFormat.Docx),
                 "Extension with a leading dot is recognized.");

@@ -22,10 +22,12 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Odt = 1` — OpenDocument Text according to ODF 1.3 (`.odt`).
 - `Pdf = 2` — Portable Document Format according to ISO 32000-1 (`.pdf`).
 - `Html = 3` — HTML (a subset, ADR-0032).
+- `Markdown = 4` — Markdown: CommonMark with the GitHub tables, strikethrough, task list and autolink extensions (`.md`, ADR-0053).
+- `Text = 5` — Plain text, a line per paragraph (`.txt`, ADR-0053).
 
 #### DocumentReader
 
-`static class DocumentReader` — entry point of the library: reads a DOCX, ODT or PDF file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
+`static class DocumentReader` — entry point of the library: reads a DOCX, ODT, PDF, HTML, Markdown or text file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
 
 - `static DocumentFormat FormatFromPath(string path)` — Determines the source format from a file extension (normalized).
 - `static ReadResult Read(string path, CancellationToken cancellationToken = default)` — Reads a file into the content model based on the file extension.
@@ -36,7 +38,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### DocumentWriter
 
-`static class DocumentWriter` — entry point of the library: writes an immutable `PortableDocument` to DOCX, ODT or PDF. For a path the format is recognized from the extension, or specified explicitly for a stream.
+`static class DocumentWriter` — entry point of the library: writes an immutable `PortableDocument` to DOCX, ODT, PDF, HTML, Markdown or plain text. For a path the format is recognized from the extension, or specified explicitly for a stream.
 
 - `static DocumentFormat FormatFromPath(string path)` — Determines the output format from a file extension (normalized).
 - `static Task<WriteResult> WriteAsync(PortableDocument document, string path, CancellationToken cancellationToken = default)` — Writes the document to a file based on the file extension.
@@ -2615,6 +2617,53 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `new HtmlWriteOptions()`
 - `static HtmlWriteOptions Default { get; }` — The default options.
 - `bool EmbedImages { get; init; }` — Whether images are written as `data:` URIs (default); false drops them with a report.
+
+## Reglet.Markdown
+
+### Reglet
+
+#### MarkdownDocumentReader
+
+`sealed class MarkdownDocumentReader : IDocumentReader` — Reads Markdown into the content model (ADR-0053): CommonMark 0.31.2 with the GFM tables, strikethrough, task list and autolink extensions. The Markdown is turned into HTML and read by the HTML reader, so both map alike: a thematic break is a page break, a task list item starts with ☐ or ☑, images are read from `data:` URIs only (nothing is fetched), raw HTML is read as the HTML reader reads it.
+
+- `new MarkdownDocumentReader()`
+- `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
+
+#### MarkdownDocumentWriter
+
+`sealed class MarkdownDocumentWriter : IDocumentWriter` — Writes a `PortableDocument` as Markdown (CommonMark with GFM tables and strikethrough, ADR-0053): headings, paragraphs with bold, italic, strikethrough, code and links, lists, tables, code blocks (paragraphs set in a monospaced font), images as `data:` URIs, footnotes in GFM syntax and page breaks as thematic breaks.
+
+- `new MarkdownDocumentWriter()`
+- `Task<WriteResult> WriteAsync(PortableDocument document, Stream output, MarkdownWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the document as UTF-8 Markdown to the stream.
+
+#### MarkdownWriteOptions
+
+`sealed record MarkdownWriteOptions : WriteOptions` — Options for the Markdown writer (ADR-0053).
+
+- `new MarkdownWriteOptions()`
+- `static MarkdownWriteOptions Default { get; }` — The default options.
+- `bool EmbedImages { get; init; }` — Whether images are written as `data:` URIs (default); false drops them with a report.
+
+#### TextDocumentReader
+
+`sealed class TextDocumentReader : IDocumentReader` — Reads plain text into the content model (ADR-0053): each line is a paragraph (an empty line an empty paragraph), a form feed a page break. The character set comes from a byte order mark, else UTF-8, else Windows-1252.
+
+- `new TextDocumentReader()`
+- `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
+
+#### TextDocumentWriter
+
+`sealed class TextDocumentWriter : IDocumentWriter` — Writes a `PortableDocument` as UTF-8 plain text (ADR-0053), as Word saves plain text: a line per paragraph and heading, list items with their bullet (•) or number, table cells separated by tabs, a form feed for a page break. Images and other content without text are reported.
+
+- `new TextDocumentWriter()`
+- `Task<WriteResult> WriteAsync(PortableDocument document, Stream output, TextWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the document as plain text to the stream.
+
+#### TextWriteOptions
+
+`sealed record TextWriteOptions : WriteOptions` — Options for the plain text writer (ADR-0053).
+
+- `new TextWriteOptions()`
+- `static TextWriteOptions Default { get; }` — The default options.
 
 ## Reglet.Fonts
 

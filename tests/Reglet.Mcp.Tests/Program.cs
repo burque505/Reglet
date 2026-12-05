@@ -37,7 +37,7 @@ try
 
     // Markdown in, every format out; the text comes back with its structure from DOCX and ODT.
     const string Markdown = "# Status\n\nAll **good**, *on time* and `ok`.\n\n- one\n- two\n\n1. first\n2. second\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\nNext page.";
-    foreach (var extension in new[] { "docx", "odt", "pdf", "html" })
+    foreach (var extension in new[] { "docx", "odt", "pdf", "html", "md", "txt" })
     {
         var result = await tools.CreateDocumentAsync($"report.{extension}", Markdown, "Report");
         Check(result.StartsWith("Wrote ", StringComparison.Ordinal) && File.Exists(Path.Combine(root.FullName, $"report.{extension}")), $"create_document writes {extension}: {result}");

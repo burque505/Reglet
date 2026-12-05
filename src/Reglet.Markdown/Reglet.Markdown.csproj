@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsShippedLibrary>true</IsShippedLibrary>
+    <Description>Markdown (CommonMark with GitHub tables, strikethrough, task lists and autolinks) and plain text reader and writer for Reglet.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reglet.Core\Reglet.Core.csproj" />
+    <ProjectReference Include="..\Reglet.Html\Reglet.Html.csproj" />
+  </ItemGroup>
+
+</Project>

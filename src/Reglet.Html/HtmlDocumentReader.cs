@@ -112,7 +112,7 @@ internal static class HtmlEncoding
         '\u0090', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u009D', 'ž', 'Ÿ',
     ];
 
-    private static string DecodeWindows1252(byte[] bytes)
+    internal static string DecodeWindows1252(byte[] bytes)
     {
         var chars = new char[bytes.Length];
         for (var i = 0; i < bytes.Length; i++)
@@ -545,6 +545,27 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
 
     private void Block(HtmlNode element, HtmlFormat format, List<Block> output, int depth, int listDepth, ParagraphStyle? outerStyle)
     {
+        // A page break before or after a block (CSS page-break-* or break-*), as the HTML writer writes one.
+        var css = HtmlStyles.Declarations(element.Attribute("style"));
+        static bool Breaks(Dictionary<string, string> css, string side)
+            => css.GetValueOrDefault("page-break-" + side)?.Equals("always", StringComparison.OrdinalIgnoreCase) == true
+                || css.GetValueOrDefault("break-" + side)?.Equals("page", StringComparison.OrdinalIgnoreCase) == true;
+        if (Breaks(css, "before"))
+        {
+            Count();
+            output.Add(new PageBreak());
+        }
+
+        BlockContent(element, format, output, depth, listDepth, outerStyle);
+        if (Breaks(css, "after"))
+        {
+            Count();
+            output.Add(new PageBreak());
+        }
+    }
+
+    private void BlockContent(HtmlNode element, HtmlFormat format, List<Block> output, int depth, int listDepth, ParagraphStyle? outerStyle)
+    {
         var name = element.Name!;
         var inner = HtmlStyles.Apply(format, element, BaseSize);
         if (IsArea(element))
@@ -590,7 +611,9 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 if (builder.Inlines.Count > 0)
                 {
                     Count();
-                    output.Add(new Heading((HeadingLevel)(name[1] - '0'), builder.Inlines.ToArray()) { Style = style ?? ParagraphStyle.Default });
+                    // The heading keeps its style name (Heading1…), which DOCX and ODT write the heading as.
+                    var level = (HeadingLevel)(name[1] - '0');
+                    output.Add(new Heading(level, builder.Inlines.ToArray()) { Style = (style ?? ParagraphStyle.Default) with { StyleName = style?.StyleName ?? Heading.StyleNameFor(level) } });
                 }
 
                 output.AddRange(builder.Images);

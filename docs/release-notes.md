@@ -1,5 +1,36 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### Markdown and plain text
+
+Reglet reads and writes Markdown and plain text, as a new package `Reglet.Markdown` that the facade includes
+(ADR-0053, the first phase of the conversion engine). Convert in either direction with the file extension:
+
+```csharp
+var read = DocumentReader.Read("README.md");
+await DocumentWriter.WriteAsync(read.Document, "README.pdf");
+
+await DocumentWriter.WriteAsync(DocumentReader.Read("report.docx").Document, "report.md");
+```
+
+- **Reading** follows CommonMark 0.31.2 (651 of the 652 examples of the spec pass) with GitHub's tables,
+  strikethrough, task lists and autolinks. A thematic break (`---`) is a page break, a block quote an indented
+  paragraph, a code block a paragraph in a monospaced font. Images are read from `data:` URIs only; nothing is fetched.
+- **Writing** gives headings, bold, italic, strikethrough, code, links, nested and task lists, code blocks, block
+  quotes, pipe tables, images as `data:` URIs and footnotes; what Markdown cannot hold (headers, footers, merged cells)
+  is reported.
+- **Plain text** (`.txt`) as Word reads and saves it: a line per paragraph, a form feed for a page break, list markers
+  and tab-separated table cells.
+- The MCP server's `create_document` now reads full Markdown (block quotes, code blocks, links, task lists) and also
+  writes `.md` and `.txt`; `convert_document` and `read_document` take `.md` and `.txt`.
+
+### HTML
+
+- A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).
+- `page-break-before`/`page-break-after: always` (and `break-before`/`break-after: page`) are read as page breaks, so
+  the page breaks the HTML writer writes come back.
+
 ## 1.13.0
 
 ### Fill existing PDF forms

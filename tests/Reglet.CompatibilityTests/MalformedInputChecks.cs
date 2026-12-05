@@ -739,7 +739,7 @@ internal static class MalformedInputChecks
         {
             CharacterStyles = [new CharacterStyle("Blank") { FontFamily = "  " }],
         };
-        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html })
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html, DocumentFormat.Markdown, DocumentFormat.Text })
         {
             Write(blankFonts, format);
         }

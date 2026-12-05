@@ -18,7 +18,9 @@ internal sealed class TestRunner
     {
         var failures = 0;
 
-        foreach (var (name, run) in _checks)
+        // CHECKS=Markdown runs only the suites whose name contains it (for working on one area).
+        var only = Environment.GetEnvironmentVariable("CHECKS");
+        foreach (var (name, run) in _checks.Where(check => string.IsNullOrEmpty(only) || check.Name.Contains(only, StringComparison.OrdinalIgnoreCase)))
         {
             Console.WriteLine($"=== {name} ===");
             try

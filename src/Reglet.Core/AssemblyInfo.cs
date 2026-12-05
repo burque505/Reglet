@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Reglet.Docx")]
 [assembly: InternalsVisibleTo("Reglet.Odt")]
 [assembly: InternalsVisibleTo("Reglet.Html")]
+[assembly: InternalsVisibleTo("Reglet.Markdown")]
 [assembly: InternalsVisibleTo("Reglet.Pdf")]
 [assembly: InternalsVisibleTo("Reglet.Xlsx")]
 [assembly: InternalsVisibleTo("Reglet.Ods")]

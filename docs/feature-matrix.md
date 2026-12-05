@@ -839,6 +839,20 @@ placed by their offsets; written on the diagram path.
 - [x] Stage 3 (PDF, not encrypted): objects parse and end with endobj; /Length lands on endstream and the data decodes; page tree (/Type, /Parent, /Count, no repeats); page /MediaBox and /Resources (inherited ones count); content operators, BT/ET and q/Q balance, fonts and XObjects named in the resources; required font entries (widths, descriptor, composite and Type 3 fonts); annotation /Subtype and /Rect. LibreOffice 26.8's and Reglet's PDFs pass. Not checked: form XObjects' content, operand counts
 - [ ] PDF/A conformance stays with veraPDF
 
+## Markdown and plain text
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 1: `DocumentFormat.Markdown` (`.md`, `.markdown`) and `DocumentFormat.Text` (`.txt`) in a new project `Reglet.Markdown` (depends on `Core` and `Html`).
+
+- [x] Markdown reader: CommonMark 0.31.2 (651 of the 652 spec examples; HTML5-only character references stay as written), read through the HTML reader
+- [x] GFM extensions: tables, strikethrough, task list items (☐/☑), extended autolinks; footnotes stay text
+- [x] Mapping: thematic break → page break, block quote → indented paragraph, code block → monospaced paragraph, images from `data:` URIs only, ordered lists start at 1
+- [x] Markdown writer: headings, emphasis, strikethrough, code, links, lists (nested, task items), code blocks, block quotes (indented paragraphs), pipe tables, images as `data:` URIs, footnotes in GFM syntax, page breaks; escaping; reports for headers, footers, merged cells and content without Markdown form
+- [x] Plain text reader and writer: a line per paragraph, form feed as page break, list markers and tab-separated cells; BOM, UTF-8, Windows-1252
+- [x] MCP `create_document` reads full Markdown (replaces its subset) and writes `.md` and `.txt` too
+- [x] Limits and hostile input (cmark's pathological cases), damaged input, tests (`MarkdownChecks`)
+- [ ] Swift port
+- [ ] Not read: footnotes, front matter, the language of a code block, an ordered list's start number, images from files or URLs
+
 ## MCP server
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
@@ -856,7 +870,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | Markdown (beyond the subset the MCP server's `create_document` reads), TXT, RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, a layout engine that follows Word, DOCX→image (HTML as a format moved into scope: [HTML](#html)); phases proposed in [ADR-0053](decisions/ADR-0053-conversion-engine.md) | comments, a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

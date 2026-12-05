@@ -14,4 +14,10 @@ public enum DocumentFormat
 
     /// <summary>HTML (a subset, ADR-0032).</summary>
     Html,
+
+    /// <summary>Markdown: CommonMark with the GitHub tables, strikethrough, task list and autolink extensions (<c>.md</c>, ADR-0053).</summary>
+    Markdown,
+
+    /// <summary>Plain text, a line per paragraph (<c>.txt</c>, ADR-0053).</summary>
+    Text,
 }
