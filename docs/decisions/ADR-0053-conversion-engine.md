@@ -20,8 +20,7 @@ model that is already there.
    of `Reglet.Core` (`ReaderGuard`, limits, fonts) as the other format packages have. They plug into `DocumentFormat`,
    `DocumentReader`, `DocumentWriter`, the MCP tool `convert_document` and the cross-parity tests with the Swift port.
    Small packages join the facade `Reglet`; large ones (DOC, the rasterizer, a CSS layout) stay optional, so an
-   application that only writes PDFs does not load them. A separate repository was considered for a different
-   license; no license reports who uses the code, which was the reason to consider it, so MIT stays.
+   application that only writes PDFs does not load them.
 2. **Each phase is one release** with its own gate: no dependencies, a fidelity report (what is carried over, what is
    reported), round-trip tests, a check with a foreign reader where one exists (LibreOffice, poppler, Word on request),
    the reader limits of `docs/hardening.md` with a fuzz test, feature matrix, README, `llms.txt`, then the Swift port.
