@@ -2634,6 +2634,14 @@ public sealed class OdtDocumentReader : IDocumentReader
             return null;
         }
 
+        // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another name is taken as it is.
+        if (ImageConversion.ForReading(bytes, mediaType, "ODT", href, message => Warn(warnings, message)) is not { } picture)
+        {
+            return null;
+        }
+
+        (bytes, mediaType) = picture;
+
         XNamespace draw = OdtNamespaces.Draw;
         XNamespace svg = OdtNamespaces.Svg;
         var name = (string?)frame.Attribute(draw + "style-name");
@@ -2765,6 +2773,9 @@ public sealed class OdtDocumentReader : IDocumentReader
             ".png" => ImageMediaType.Png,
             ".jpg" or ".jpeg" => ImageMediaType.Jpeg,
             ".svg" => ImageMediaType.Svg,
+
+            // Converted to PNG when read (ADR-0053).
+            ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" => ImageMediaType.Png,
             _ => null,
         };
 

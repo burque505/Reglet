@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 and 2 done.
+phase. Phases 1 to 3 done.
 
 ## Context
 
@@ -117,6 +117,33 @@ model that is already there.
   references; duplicate content type entries are taken as the reader takes them; UTF-16 files are recognised. Comments
   and processing instructions outside a part's root element cannot be held by `pkg:xmlData` and are lost.
 
+
+## Phase 3: BMP, GIF and TIFF (2026-12-05)
+
+- **`ImageConversion.ToPng(bytes)`** in `Reglet.Core` (not a package of its own as planned: every reader needs it, and
+  the readers depend on Core only) decodes by signature: BMP (core and info headers up to V5; 1, 4, 8 bits with a
+  palette, 16, 24, 32 bits, bit fields with alpha, RLE4/RLE8, top-down), GIF (87a/89a; the first frame on the logical
+  screen, LZW, interlacing, the transparent colour; further frames reported) and baseline TIFF plus its common
+  extensions (the first page; none, PackBits, LZW, Deflate, the horizontal predictor; strips or tiles; white- and
+  black-is-zero grey, palette, RGB, CMYK; 1 to 16 bits; extra alpha samples, associated alpha un-multiplied; both byte
+  orders). The PNG encoder moved from the PDF reader to Core and is shared.
+- **Readers:** DOCX and ODT convert media parts named `.gif`, `.bmp`, `.dib`, `.tif`, `.tiff` (decided by the bytes'
+  signature), HTML (and so Markdown) `data:` URIs of `image/gif`, `image/bmp`, `image/tiff`. A picture that cannot be
+  decoded is reported and left out, as other unreadable pictures.
+- **Not decoded** (an `ImageException`): TIFF with JPEG, fax or other compression, separate planes, floating-point
+  samples, YCbCr; BMP with embedded JPEG or PNG.
+- **Checks:** 29 fixtures written by Pillow, libtiff (`tiffcp`: predictor, tiles, big-endian) and macOS `sips`, plus
+  hand-made BMPs (RLE, 16-bit bit fields, V5 alpha), decode to the pixels those decoders see
+  (`tools/generate-image-fixtures.py`); sizes beyond `MaxImagePixels` (also of a GIF frame or a TIFF tile) are refused
+  before anything is allocated; damaged copies of every fixture give an `ImageException` or a picture.
+- **Audit:** a zlib error (preset dictionary) escaped as `ZLibException` and stopped a reader — now an
+  `ImageException`; only the TIFF tags the decoder uses are read, the first of each (thousands of large arrays cost
+  gigabytes); tiles far larger than the image are refused and only the rows inside the image are decoded; a GIF frame
+  below its screen decodes only the screen's rows; the PNG encoder writes from the pixels without further copies; the
+  readers take a picture's type from its bytes (a JPEG named `.gif` was typed PNG and made writing fail; bytes of no
+  picture are reported and left out); FillOrder 2, the Orientation tag, strips without byte counts, a GIF without a
+  colour table (grey levels) and 16-bit palettes are decoded as libtiff and Pillow do; an HTML `data:` image that cannot
+  be read is reported once.
 
 ## Consequences
 

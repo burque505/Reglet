@@ -31,6 +31,11 @@ Word's "Word XML Document" (`.xml`), a DOCX package as one XML file, is read and
 (`DocumentFormat.FlatOpc`, `DocxWriteOptions.FlatOpc`). `DocxFlatOpc.ToDocx` and `FromDocx` convert between the two part
 by part, without changing anything.
 
+### BMP, GIF and TIFF pictures
+
+Pictures in BMP, GIF and TIFF are read as PNG, so every writer takes them: in DOCX, ODT, HTML and Markdown sources,
+and with `ImageConversion.ToPng(bytes)` for your own files. A GIF gives its first frame, a TIFF its first page.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

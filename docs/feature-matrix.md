@@ -865,6 +865,16 @@ placed by their offsets; written on the diagram path.
 - [ ] `DocumentValidator` reads Flat OPC (today: convert with `DocxFlatOpc.ToDocx` first)
 - [ ] Swift port
 
+## BMP, GIF and TIFF
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 3: pictures in these formats are read as PNG.
+
+- [x] `ImageConversion.ToPng`/`CanConvert` (Core): BMP 1–32 bits with RLE and bit fields, GIF first frame with transparency, baseline TIFF first page (none, PackBits, LZW, Deflate, predictor, strips or tiles, grey, palette, RGB, CMYK, alpha)
+- [x] DOCX, ODT, HTML and Markdown readers convert such pictures
+- [x] Pixel limit before allocating; tests against Pillow, libtiff and sips (`ImageConversionChecks`), damaged files
+- [ ] Not decoded: TIFF with JPEG or fax compression, separate planes, floating point; animation (first frame only)
+- [ ] Swift port
+
 ## MCP server
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
@@ -882,7 +892,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

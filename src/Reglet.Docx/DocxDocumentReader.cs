@@ -1989,6 +1989,9 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ".png" => ImageMediaType.Png,
                 ".jpg" or ".jpeg" => ImageMediaType.Jpeg,
                 ".svg" => ImageMediaType.Svg,
+
+                // Converted to PNG when read (ADR-0053).
+                ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" => ImageMediaType.Png,
                 _ => null,
             };
 
@@ -2141,6 +2144,14 @@ public sealed class DocxDocumentReader : IDocumentReader
                 Warn(warnings, $"DOCX: the image part '{path}' is empty.");
                 return;
             }
+
+            // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another name is taken as it is.
+            if (ImageConversion.ForReading(bytes, mediaType, "DOCX", path, message => Warn(warnings, message)) is not { } picture)
+            {
+                return;
+            }
+
+            (bytes, mediaType) = picture;
 
             ImageBlock? fallback = null;
             if (mediaType == ImageMediaType.Svg && rasterEmbed is not null && rasterEmbed != svgEmbed)

@@ -1108,7 +1108,12 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         var image = DataUri(element.Attribute("src"));
         if (image is null)
         {
-            Warn("HTML: an image that is not a data: URI is not read (nothing is fetched).");
+            // A data: URI that cannot be read has been reported where it was decoded.
+            if (element.Attribute("src")?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                Warn("HTML: an image that is not a data: URI is not read (nothing is fetched).");
+            }
+
             if (alt.Length > 0)
             {
                 AppendText(builder, alt, format);
@@ -1167,6 +1172,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         var comma = source.IndexOf(',', StringComparison.Ordinal);
         if (comma < 0)
         {
+            Warn("HTML: an image data: URI cannot be decoded.");
             return null;
         }
 
@@ -1176,10 +1182,14 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             "image/png" => ImageMediaType.Png,
             "image/jpeg" or "image/jpg" => ImageMediaType.Jpeg,
             "image/svg+xml" => ImageMediaType.Svg,
+
+            // Converted to PNG below (ADR-0053).
+            "image/gif" or "image/bmp" or "image/x-ms-bmp" or "image/tiff" => ImageMediaType.Png,
             _ => (ImageMediaType?)null,
         };
         if (type is null)
         {
+            Warn($"HTML: an image of the type '{header.Split(';')[0]}' is not read.");
             return null;
         }
 
@@ -1190,15 +1200,20 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             return null;
         }
 
+        byte[] bytes;
         try
         {
-            return header.Contains(";base64", StringComparison.Ordinal)
-                ? (System.Convert.FromBase64String(payload.Replace(" ", string.Empty, StringComparison.Ordinal)), type.Value)
-                : (Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload)), type.Value);
+            bytes = header.Contains(";base64", StringComparison.Ordinal)
+                ? System.Convert.FromBase64String(payload.Replace(" ", string.Empty, StringComparison.Ordinal))
+                : Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
         }
         catch (FormatException)
         {
+            Warn("HTML: an image data: URI cannot be decoded.");
             return null;
         }
+
+        // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another MIME type is taken as it is.
+        return ImageConversion.ForReading(bytes, type.Value, "HTML", "data: URI", Warn);
     }
 }

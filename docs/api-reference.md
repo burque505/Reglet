@@ -823,6 +823,13 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length? OffsetX { get; init; }` — Horizontal offset of a floating image; null means 0.
 - `Length? OffsetY { get; init; }` — Vertical offset of a floating image; null means 0.
 
+#### ImageConversion
+
+`static class ImageConversion` — Converts the raster formats Reglet does not embed as they are (BMP, GIF, TIFF) into PNG, which every writer takes (ADR-0053 phase 3). The readers of DOCX, ODT and HTML use it for such pictures.
+
+- `static bool CanConvert(ReadOnlySpan<byte> data)` — Whether the bytes start like a BMP, GIF or TIFF file (by their signature, not their extension).
+- `static byte[] ToPng(ReadOnlySpan<byte> data)` — Decodes a BMP (1–32 bits, RLE, bit fields), GIF (the first frame, with transparency) or baseline TIFF (the first page; uncompressed, PackBits, LZW or Deflate, strips or tiles; grey, palette, RGB, CMYK, with alpha) and encodes it as PNG.
+
 #### ImageCrop
 
 `readonly record struct ImageCrop` — cropping of an image (phase AA, AA02): the fraction cut off on each side (0 to 0.5 of the image size).

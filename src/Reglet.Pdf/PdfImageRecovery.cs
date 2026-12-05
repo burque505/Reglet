@@ -56,7 +56,7 @@ internal static class PdfImageRecovery
                 }
             }
 
-            return new ImageBlock(PngEncode(w, h, components.Value, samples, alpha), ImageMediaType.Png);
+            return new ImageBlock(PngEncoder.Encode(w, h, components.Value, samples, alpha), ImageMediaType.Png);
         }
         catch (Exception exception) when (exception is UnsupportedFeatureException or DocumentValidationException or ArgumentException or InvalidDataException)
         {
@@ -104,84 +104,5 @@ internal static class PdfImageRecovery
         }
 
         return null;
-    }
-
-    private static readonly uint[] CrcTable = BuildCrcTable();
-
-    private static uint[] BuildCrcTable()
-    {
-        var table = new uint[256];
-        for (uint n = 0; n < 256; n++)
-        {
-            var c = n;
-            for (var k = 0; k < 8; k++)
-            {
-                c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            }
-
-            table[n] = c;
-        }
-
-        return table;
-    }
-
-    private static void Chunk(Stream output, string type, byte[] data)
-    {
-        Span<byte> length = stackalloc byte[4];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(length, (uint)data.Length);
-        output.Write(length);
-        var typed = new byte[4 + data.Length];
-        System.Text.Encoding.ASCII.GetBytes(type, typed);
-        data.CopyTo(typed, 4);
-        output.Write(typed);
-        var crc = 0xFFFFFFFFu;
-        foreach (var b in typed)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(length, crc ^ 0xFFFFFFFFu);
-        output.Write(length);
-    }
-
-    private static byte[] PngEncode(int width, int height, int components, byte[] samples, byte[]? alpha)
-    {
-        var channels = components + (alpha is null ? 0 : 1);
-        var raw = new byte[height * (1 + width * channels)];
-        var o = 0;
-        for (var y = 0; y < height; y++)
-        {
-            raw[o++] = 0;
-            for (var x = 0; x < width; x++)
-            {
-                for (var c = 0; c < components; c++)
-                {
-                    raw[o++] = samples[(y * width + x) * components + c];
-                }
-
-                if (alpha is not null)
-                {
-                    raw[o++] = alpha[y * width + x];
-                }
-            }
-        }
-
-        using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            zlib.Write(raw);
-        }
-
-        using var png = new MemoryStream();
-        png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        var header = new byte[13];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header, (uint)width);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), (uint)height);
-        header[8] = 8;
-        header[9] = (byte)(components == 1 ? (alpha is null ? 0 : 4) : (alpha is null ? 2 : 6));
-        Chunk(png, "IHDR", header);
-        Chunk(png, "IDAT", compressed.ToArray());
-        Chunk(png, "IEND", []);
-        return png.ToArray();
     }
 }
