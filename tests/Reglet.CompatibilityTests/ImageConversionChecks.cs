@@ -17,6 +17,7 @@ internal static class ImageConversionChecks
             ReadersConvertPictures();
             RejectsDamagedAndHostileFiles();
             KeepsAuditCases();
+            KeepsSecondAuditCases();
             Console.WriteLine("Image conversion: all checks passed.");
             return 0;
         }
@@ -385,6 +386,53 @@ internal static class ImageConversionChecks
             var picture = blocks.OfType<ImageBlock>().Concat(blocks.OfType<Paragraph>().SelectMany(p => p.Inlines).OfType<InlineImage>().Select(inline => inline.Image)).Single();
             Require(picture.MediaType == ImageMediaType.Png && picture.Data.Span.SequenceEqual(ImageConversion.ToPng(bytes)), $"DOCX reads a {extension} part as PNG.");
         }
+    }
+
+    /// <summary>What the audit of the Swift port found in both ports.</summary>
+    private static void KeepsSecondAuditCases()
+    {
+        // Strips that all start at one offset and run to the end of the file (no byte counts): no copy per strip.
+        var oneColumn = new List<(ushort, ushort, uint[])> { (256, 3, [1]), (257, 4, [500_000]), (258, 3, [8]), (262, 3, [1]), (277, 3, [1]), (278, 3, [1]) };
+        var offsets = Enumerable.Repeat(DataAt, 500_000).ToArray();
+        using var zeros = new MemoryStream();
+        using (var zlib = new ZLibStream(zeros, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(new byte[1_000_000]);
+        }
+
+        var cases = new (string Name, byte[] File)[]
+        {
+            ("uncompressed", TiffWith([.. oneColumn, (273, 4, offsets)], new byte[2_000_000])),
+            ("Deflate", TiffWith([.. oneColumn, (259, 3, [8]), (273, 4, offsets)], [.. zeros.ToArray(), .. new byte[2_000_000]])),
+            ("fill order 2", TiffWith([.. oneColumn, (266, 3, [2]), (273, 4, offsets)], new byte[2_000_000])),
+        };
+        foreach (var (name, file) in cases)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                ImageConversion.Decode(file);
+            }
+            catch (ImageException)
+            {
+            }
+
+            Require(watch.Elapsed < TimeSpan.FromSeconds(5), $"Shared strips ({name}) are not quadratic ({watch.Elapsed.TotalSeconds:0.0} s).");
+        }
+
+        // A frame far off a zero screen is refused, not wrapped to a 1 × 1 picture.
+        byte[] offScreen = [.. "GIF89a"u8, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2C, 0xFF, 0xFF, 0xFF, 0xFF, 2, 0, 2, 0, 0, 2, 2, 0x4C, 0x01, 0, 0x3B];
+        Require(Refused(offScreen, TimeSpan.FromSeconds(1)), "A frame at 65535 on a zero screen is refused.");
+
+        // An SVG's raster fallback named .gif is converted, not typed PNG over GIF bytes.
+        var gif = File.ReadAllBytes(Path.Combine(Fixtures, "gif-plain.gif"));
+        var svg = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>");
+        var withFallback = new PortableDocument(new DocumentMetadata(), new Section(new ImageBlock(svg, ImageMediaType.Svg) { RasterFallback = new ImageBlock(ImageConversion.ToPng(gif), ImageMediaType.Png) }));
+        using var docx = new MemoryStream();
+        DocumentWriter.WriteAsync(withFallback, docx, DocumentFormat.Docx).GetAwaiter().GetResult();
+        var read = DocumentReader.Read(new MemoryStream(Replace(docx.ToArray(), "word/media/", gif, "gif", "image/gif")), DocumentFormat.Docx).Document.Sections[0].Blocks;
+        var svgImage = read.OfType<ImageBlock>().Concat(read.OfType<Paragraph>().SelectMany(p => p.Inlines).OfType<InlineImage>().Select(inline => inline.Image)).Single();
+        Require(svgImage.RasterFallback is { MediaType: ImageMediaType.Png } fallback && fallback.Data.Span.SequenceEqual(ImageConversion.ToPng(gif)), "An SVG's GIF fallback is converted.");
     }
 
     /// <summary>The package with its PNG picture under <paramref name="folder"/> replaced by other bytes, renamed and typed.</summary>

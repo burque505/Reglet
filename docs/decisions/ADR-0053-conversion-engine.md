@@ -143,6 +143,10 @@ model that is already there.
   picture are reported and left out); FillOrder 2, the Orientation tag, strips without byte counts, a GIF without a
   colour table (grey levels) and 16-bit palettes are decoded as libtiff and Pillow do; an HTML `data:` image that cannot
   be read is reported once.
+- **Audit of the Swift port** (same pixels as .NET on 89 inputs): strips that share their bytes and run to the end
+  of the file were copied per strip for Deflate and fill order 2 (quadratic; now read in place, copies bounded); a GIF
+  frame far off a zero-size screen wrapped to a 1 × 1 picture (now refused by the pixel limit); a GIF, BMP or TIFF
+  preview of an embedded object or raster fallback of an SVG in DOCX was typed PNG without being converted.
 
 ## Consequences
 

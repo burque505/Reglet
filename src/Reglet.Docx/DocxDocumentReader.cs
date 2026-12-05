@@ -1892,7 +1892,11 @@ public sealed class DocxDocumentReader : IDocumentReader
                     try
                     {
                         var bytes = resources.Media.Read(previewEntry, ResourceLimits.Default.MaxImageBytes);
-                        preview = bytes.Length > 0 ? new ImageBlock(bytes, MediaTypeOf(previewPath)!.Value) : null;
+
+                        // A GIF, BMP or TIFF preview is converted; the bytes decide the type.
+                        preview = bytes.Length > 0 && ImageConversion.ForReading(bytes, MediaTypeOf(previewPath)!.Value, "DOCX", previewPath, message => Warn(warnings, message)) is { } picture
+                            ? new ImageBlock(picture.Data, picture.Type)
+                            : null;
                     }
                     catch (DocumentValidationException)
                     {
@@ -2163,7 +2167,10 @@ public sealed class DocxDocumentReader : IDocumentReader
                     try
                     {
                         var fallbackBytes = resources.Media.Read(fallbackEntry, ResourceLimits.Default.MaxImageBytes);
-                        if (fallbackBytes.Length > 0) fallback = new ImageBlock(fallbackBytes, MediaTypeOf(fallbackPath)!.Value);
+                        if (fallbackBytes.Length > 0 && ImageConversion.ForReading(fallbackBytes, MediaTypeOf(fallbackPath)!.Value, "DOCX", fallbackPath, message => Warn(warnings, message)) is { } raster)
+                        {
+                            fallback = new ImageBlock(raster.Data, raster.Type);
+                        }
                     }
                     catch (DocumentValidationException)
                     {

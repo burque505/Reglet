@@ -490,8 +490,8 @@ internal static class GifDecoder
 {
     internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> data)
     {
-        var width = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
-        var height = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
         var flags = data[10];
         var position = 13;
         var global = Array.Empty<byte>();
@@ -546,7 +546,8 @@ internal static class GifDecoder
             // A screen of 0 × 0 (some encoders) takes the frame's size.
             if (width == 0 || height == 0)
             {
-                (width, height) = ((ushort)(left + frameWidth), (ushort)(top + frameHeight));
+                // Not wrapped to 16 bits: a frame far off a zero screen is refused by the pixel limit.
+                (width, height) = (left + frameWidth, top + frameHeight);
             }
 
             var pixels = ImageConversion.Allocate(width, height);
@@ -897,6 +898,7 @@ internal static class TiffDecoder
         var across = (width + blockWidth - 1) / blockWidth;
         var rowBytes = ((long)blockWidth * samples * bits + 7) / 8;
         var fillOrder = One(266, 1);
+        long copied = 0;
         for (var block = 0; block < offsets.Length; block++)
         {
             var x0 = block % across * blockWidth;
@@ -915,20 +917,28 @@ internal static class TiffDecoder
 
             // Only the rows inside the image are decoded.
             var rows = Math.Min(blockHeight, height - y0);
-            var stored = reader.Data.AsSpan((int)start, (int)length);
+            var source = reader.Data;
+            var offset = (int)start;
             if (fillOrder == 2)
             {
-                // Bits from least to most significant in each byte.
-                var reversed = stored.ToArray();
+                // Bits from least to most significant in each byte. Strips may share their bytes: the copies are
+                // bounded, or many strips over one long run would be quadratic.
+                copied += length;
+                if (copied > 4L * reader.Data.Length + 65536)
+                {
+                    throw new ImageException("TIFF: the strips overlap too much.");
+                }
+
+                var reversed = reader.Data.AsSpan(offset, (int)length).ToArray();
                 for (var b = 0; b < reversed.Length; b++)
                 {
                     reversed[b] = (byte)((reversed[b] * 0x0202020202UL & 0x010884422010UL) % 1023);
                 }
 
-                stored = reversed;
+                (source, offset) = (reversed, 0);
             }
 
-            var raw = Decompress(stored, compression, rowBytes * rows);
+            var raw = Decompress(source, offset, (int)length, compression, rowBytes * rows);
             if (predictor == 2)
             {
                 UndoPredictor(raw, rowBytes, (uint)rows, samples, bits, reader.Little);
@@ -1112,8 +1122,9 @@ internal static class TiffDecoder
     }
 
     /// <summary>One strip or tile, decompressed to at most <paramref name="expected"/> bytes.</summary>
-    private static byte[] Decompress(ReadOnlySpan<byte> data, uint compression, long expected)
+    private static byte[] Decompress(byte[] source, int offset, int length, uint compression, long expected)
     {
+        var data = source.AsSpan(offset, length);
         var output = new byte[expected];
         switch (compression)
         {
@@ -1127,7 +1138,8 @@ internal static class TiffDecoder
                 Lzw(data, output);
                 break;
             default:
-                using (var zlib = new ZLibStream(new MemoryStream(data.ToArray()), CompressionMode.Decompress))
+                // Read in place: strips that share their bytes must not copy them each time.
+                using (var zlib = new ZLibStream(new MemoryStream(source, offset, length, writable: false), CompressionMode.Decompress))
                 {
                     var read = 0;
                     int n;
