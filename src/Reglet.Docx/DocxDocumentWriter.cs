@@ -32,9 +32,16 @@ public sealed class DocxDocumentWriter : IDocumentWriter
         var warnings = new List<WriteWarning>();
         var handler = new UnsupportedFeatureHandler(effective.UnsupportedContent, warnings);
 
+        // Flat OPC holds the parts as XML that a reader serializes again: neither encryption nor a signature over the
+        // part bytes survives that.
+        if (effective.FlatOpc && (effective.Encryption is not null || effective.Signature is not null))
+        {
+            throw new DocumentValidationException("A Flat OPC file cannot be encrypted or signed; write a DOCX package for that.", nameof(options));
+        }
+
         // OF-E01/OF-E02: a signature and an encrypted container both need the whole package in
-        // memory, so it is built there first (the signature is added before the encryption).
-        if (effective.Encryption is not null || effective.Signature is not null)
+        // memory, so it is built there first (the signature is added before the encryption). So does Flat OPC.
+        if (effective.Encryption is not null || effective.Signature is not null || effective.FlatOpc)
         {
             return WriterOutput.Write(
                 output,
@@ -51,6 +58,10 @@ public sealed class DocxDocumentWriter : IDocumentWriter
                     if (effective.Encryption is { } encryption)
                     {
                         DocxAgileEncryption.Encrypt(package, encryption, stream, cancellationToken);
+                    }
+                    else if (effective.FlatOpc)
+                    {
+                        stream.Write(DocxFlatOpc.FromPackage(package));
                     }
                     else
                     {

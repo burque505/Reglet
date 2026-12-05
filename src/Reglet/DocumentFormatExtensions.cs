@@ -13,7 +13,7 @@ internal static class DocumentFormatExtensions
         if (string.IsNullOrEmpty(extension))
         {
             throw new UnsupportedFeatureException(
-                "The file has no extension. Allowed are .docx, .odt, .pdf, .html, .md and .txt.");
+                "The file has no extension. Allowed are .docx, .odt, .pdf, .html, .md, .txt and .xml.");
         }
 
         return extension.ToLowerInvariant() switch
@@ -24,8 +24,9 @@ internal static class DocumentFormatExtensions
             ".html" or ".htm" => DocumentFormat.Html,
             ".md" or ".markdown" => DocumentFormat.Markdown,
             ".txt" => DocumentFormat.Text,
+            ".xml" => DocumentFormat.FlatOpc,
             _ => throw new UnsupportedFeatureException(
-                $"Unknown file extension '{extension.ToLowerInvariant()}'. Allowed are .docx, .odt, .pdf, .html, .md and .txt."),
+                $"Unknown file extension '{extension.ToLowerInvariant()}'. Allowed are .docx, .odt, .pdf, .html, .md, .txt and .xml."),
         };
     }
 }

@@ -56,6 +56,12 @@ public sealed class DocxDocumentReader : IDocumentReader
             // survive a rewrite (phase AF, AF05). Own buffer, so the foreign stream stays open.
             var sourcePackage = ReaderGuard.ReadAllBounded(input, "DOCX");
 
+            // A Flat OPC file (one XML file, ADR-0053) is read as the package it describes, which is also the source.
+            if (DocxFlatOpc.IsXml(sourcePackage))
+            {
+                sourcePackage = DocxFlatOpc.ToPackage(sourcePackage);
+            }
+
             // OF-E01: an encrypted DOCX is a compound file; the package inside it is the source.
             if (DocxAgileEncryption.IsEncrypted(sourcePackage))
             {

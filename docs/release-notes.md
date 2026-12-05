@@ -25,6 +25,12 @@ await DocumentWriter.WriteAsync(DocumentReader.Read("report.docx").Document, "re
 - The MCP server's `create_document` now reads full Markdown (block quotes, code blocks, links, task lists) and also
   writes `.md` and `.txt`; `convert_document` and `read_document` take `.md` and `.txt`.
 
+### Word XML (Flat OPC)
+
+Word's "Word XML Document" (`.xml`), a DOCX package as one XML file, is read and written like DOCX
+(`DocumentFormat.FlatOpc`, `DocxWriteOptions.FlatOpc`). `DocxFlatOpc.ToDocx` and `FromDocx` convert between the two part
+by part, without changing anything.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

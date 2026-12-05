@@ -20,4 +20,7 @@ public enum DocumentFormat
 
     /// <summary>Plain text, a line per paragraph (<c>.txt</c>, ADR-0053).</summary>
     Text,
+
+    /// <summary>Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (<c>.xml</c>, ADR-0053).</summary>
+    FlatOpc,
 }

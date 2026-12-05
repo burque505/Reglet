@@ -853,6 +853,18 @@ placed by their offsets; written on the diagram path.
 - [ ] Swift port
 - [ ] Not read: footnotes, front matter, the language of a code block, an ordered list's start number, images from files or URLs
 
+## Flat OPC
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 2: a DOCX package as one XML file (Word's "Word XML Document").
+
+- [x] `DocxFlatOpc.ToDocx`/`FromDocx`: part by part, without the model; XML parts inline, others in Base64
+- [x] The DOCX reader reads Flat OPC by its content; `DocxWriteOptions.FlatOpc`; `DocumentFormat.FlatOpc` (`.xml`)
+- [x] Limits (part names, part count, decoded size, no DTD, depth); not with encryption or a signature
+- [x] Tests (`FlatOpcChecks`): every part back, validator, facade, round trip byte for byte, malformed and damaged files
+- [ ] Checked in Word (LibreOffice has no Flat OPC import)
+- [ ] `DocumentValidator` reads Flat OPC (today: convert with `DocxFlatOpc.ToDocx` first)
+- [ ] Swift port
+
 ## MCP server
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
@@ -870,7 +882,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

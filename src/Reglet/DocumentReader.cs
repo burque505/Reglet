@@ -40,7 +40,7 @@ public static class DocumentReader
 
         return format switch
         {
-            DocumentFormat.Docx => new DocxDocumentReader().Read(input, new DocxReadOptions { Password = password }, cancellationToken),
+            DocumentFormat.Docx or DocumentFormat.FlatOpc => new DocxDocumentReader().Read(input, new DocxReadOptions { Password = password }, cancellationToken),
             DocumentFormat.Odt => new OdtDocumentReader().Read(input, new OdtReadOptions { Password = password }, cancellationToken),
             DocumentFormat.Pdf => new PdfDocumentReader().Read(input, new PdfReadOptions { Password = password }, cancellationToken),
             _ => Dispatch(input, format, cancellationToken),
@@ -81,7 +81,7 @@ public static class DocumentReader
     private static ReadResult Dispatch(Stream input, DocumentFormat format, CancellationToken cancellationToken)
         => format switch
         {
-            DocumentFormat.Docx => new DocxDocumentReader().Read(input, cancellationToken),
+            DocumentFormat.Docx or DocumentFormat.FlatOpc => new DocxDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Odt => new OdtDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Pdf => new PdfDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Html => new HtmlDocumentReader().Read(input, cancellationToken),

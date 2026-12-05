@@ -54,6 +54,12 @@ public sealed record DocxWriteOptions : WriteOptions
     public DocxSignatureOptions? Signature { get; init; }
 
     /// <summary>
+    /// Writes the package as one XML file (Flat OPC, Word's "Word XML Document", <c>.xml</c>; ADR-0053) instead of a ZIP
+    /// package. Cannot be combined with <see cref="Encryption"/> or <see cref="Signature"/>.
+    /// </summary>
+    public bool FlatOpc { get; init; }
+
+    /// <summary>
     /// fonts to embed in the file: every style of the families the document uses that this
     /// collection holds is written obfuscated (<c>.odttf</c>) with <c>w:embedTrueTypeFonts</c>, so Word
     /// shows the text with them on a computer that does not have them. Fonts whose licence forbids

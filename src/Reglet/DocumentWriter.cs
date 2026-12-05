@@ -134,6 +134,7 @@ public static class DocumentWriter
         return format switch
         {
             DocumentFormat.Docx => new DocxDocumentWriter().WriteAsync(document, output, (DocxWriteOptions?)options, cancellationToken),
+            DocumentFormat.FlatOpc => new DocxDocumentWriter().WriteAsync(document, output, ((DocxWriteOptions?)options ?? DocxWriteOptions.Default) with { FlatOpc = true }, cancellationToken),
             DocumentFormat.Odt => new OdtDocumentWriter().WriteAsync(document, output, (OdtWriteOptions?)options, cancellationToken),
             DocumentFormat.Pdf => new PdfDocumentWriter().WriteAsync(document, output, (PdfWriteOptions?)options, cancellationToken),
             DocumentFormat.Html => new HtmlDocumentWriter().WriteAsync(document, output, (HtmlWriteOptions?)options, cancellationToken),
@@ -145,14 +146,14 @@ public static class DocumentWriter
 
     private static void ValidateOptions(DocumentFormat format, WriteOptions? options)
     {
-        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text))
+        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text or DocumentFormat.FlatOpc))
         {
             throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format.");
         }
 
         if (options is not null && (format switch
             {
-                DocumentFormat.Docx => options is not DocxWriteOptions,
+                DocumentFormat.Docx or DocumentFormat.FlatOpc => options is not DocxWriteOptions,
                 DocumentFormat.Odt => options is not OdtWriteOptions,
                 DocumentFormat.Pdf => options is not PdfWriteOptions,
                 DocumentFormat.Html => options is not HtmlWriteOptions,

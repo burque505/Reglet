@@ -37,20 +37,24 @@ try
 
     // Markdown in, every format out; the text comes back with its structure from DOCX and ODT.
     const string Markdown = "# Status\n\nAll **good**, *on time* and `ok`.\n\n- one\n- two\n\n1. first\n2. second\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\nNext page.";
-    foreach (var extension in new[] { "docx", "odt", "pdf", "html", "md", "txt" })
+    foreach (var extension in new[] { "docx", "xml", "odt", "pdf", "html", "md", "txt" })
     {
         var result = await tools.CreateDocumentAsync($"report.{extension}", Markdown, "Report");
         Check(result.StartsWith("Wrote ", StringComparison.Ordinal) && File.Exists(Path.Combine(root.FullName, $"report.{extension}")), $"create_document writes {extension}: {result}");
     }
 
-    foreach (var extension in new[] { "docx", "odt" })
+    foreach (var extension in new[] { "docx", "odt", "xml" })
     {
         var text = tools.ReadDocument($"report.{extension}");
         Check(text.Contains("# Status", StringComparison.Ordinal) && text.Contains("All good, on time and ok.", StringComparison.Ordinal)
             && text.Contains("- one", StringComparison.Ordinal) && text.Contains("| A | B |", StringComparison.Ordinal) && text.Contains("| 1 | 2 |", StringComparison.Ordinal)
             && text.Contains("Next page.", StringComparison.Ordinal), $"read_document of {extension} keeps the structure:\n{text}");
-        var report = tools.ValidateFile($"report.{extension}");
-        Check(report.Contains(": valid,", StringComparison.Ordinal), $"Created {extension} is valid: {report}");
+        // The validator reads packages, not Flat OPC (convert it with DocxFlatOpc.ToDocx first).
+        if (extension != "xml")
+        {
+            var report = tools.ValidateFile($"report.{extension}");
+            Check(report.Contains(": valid,", StringComparison.Ordinal), $"Created {extension} is valid: {report}");
+        }
     }
 
     var cut = tools.ReadDocument("report.docx", max_characters: 100);

@@ -19,7 +19,7 @@ public sealed class DocumentTools(PathPolicy paths)
     /// <summary>The <c>create_document</c> tool; see its description.</summary>
     [McpServerTool(Name = "create_document", OpenWorld = false), Description("Creates a DOCX, ODT, PDF, HTML, Markdown or text file (by the extension of output_path) from Markdown (CommonMark with GitHub tables, strikethrough and task lists): headings, **bold**, *italic*, ~~struck~~ and `code`, links, bullet, numbered and task lists, block quotes, code blocks, pipe tables, and --- for a page break.")]
     public async Task<string> CreateDocumentAsync(
-        [Description("The file to write, ending in .docx, .odt, .pdf, .html, .md or .txt.")] string output_path,
+        [Description("The file to write, ending in .docx, .xml, .odt, .pdf, .html, .md or .txt.")] string output_path,
         [Description("The content as Markdown.")] string markdown,
         [Description("The document title (metadata).")] string? title = null,
         [Description("Replace the file if it exists.")] bool overwrite = false,
@@ -34,10 +34,10 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>convert_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, ODT, PDF, HTML, Markdown and plain text; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
+    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown and plain text; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
     public async Task<string> ConvertDocumentAsync(
-        [Description("The file to read (.docx, .odt, .pdf, .html, .md or .txt).")] string input_path,
-        [Description("The file to write (.docx, .odt, .pdf, .html, .md or .txt).")] string output_path,
+        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md or .txt).")] string input_path,
+        [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md or .txt).")] string output_path,
         [Description("Replace the output file if it exists.")] bool overwrite = false,
         CancellationToken cancellationToken = default)
     {
@@ -53,7 +53,7 @@ public sealed class DocumentTools(PathPolicy paths)
     /// <summary>The <c>read_document</c> tool; see its description.</summary>
     [McpServerTool(Name = "read_document", ReadOnly = true, OpenWorld = false), Description("Reads a DOCX, ODT, PDF, HTML, Markdown or text file and returns its content as Markdown-like text: headings, paragraphs, lists and tables.")]
     public string ReadDocument(
-        [Description("The file to read (.docx, .odt, .pdf, .html, .md or .txt).")] string path,
+        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md or .txt).")] string path,
         [Description("The most characters to return (default 20000).")] int max_characters = DefaultMaxCharacters,
         CancellationToken cancellationToken = default)
     {

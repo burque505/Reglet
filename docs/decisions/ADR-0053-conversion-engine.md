@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phase 1 done.
+phase. Phases 1 and 2 done.
 
 ## Context
 
@@ -94,6 +94,29 @@ model that is already there.
   strikethrough after a letter, and plain text that looks like a URL or e-mail address read back as a link (the writer
   escapes the `.` of `www.`, the `:` of `http://` and the `@`; escaped characters never join an autolink). Fixed in both
   with tests.
+
+## Phase 2: Flat OPC (2026-12-05)
+
+- **`DocxFlatOpc`** in `Reglet.Docx` converts between a DOCX package and Flat OPC (Word's "Word XML Document", one
+  `pkg:package` with a `pkg:part` per part, its name and content type; XML parts inline in `pkg:xmlData`, others in
+  Base64 in `pkg:binaryData`; the `mso-application` instruction lets Windows open it with Word). The conversion is part by
+  part, without the model: every part comes back (XML parts equal as XML, binary parts byte for byte).
+- **Reading:** the DOCX reader recognises Flat OPC by its content (XML instead of a ZIP or compound file) and reads the
+  package it describes, which is also the preserved source: an unchanged document is written back as that package.
+  `DocumentFormat.FlatOpc` with the extension `.xml` in the facade.
+- **Writing:** `DocxWriteOptions.FlatOpc` writes the package as Flat OPC. Not with encryption or a signature: the parts
+  are XML that a reader serializes again, so a signature over their bytes would not hold.
+- **Checks:** part names absolute without empty or dot segments, no part twice, at most 10,000 parts, the decoded size
+  limit of the other packages, no DTD, the XML depth limit; malformed and damaged files are a
+  `DocumentValidationException`. LibreOffice has no Flat OPC import, so there is no foreign reader here; the restored
+  package passes the validator, and Word is left to the product owner's check.
+- **Audit:** namespaces declared above a part's root (on `pkg:package` or `pkg:xmlData`) are carried into the part, so
+  `mc:Ignorable` keeps its prefixes; a part with more than one element is a validation error; the file is refused
+  beyond the decoded limit plus Base64 and markup before it is parsed; signature parts and their origin are left out
+  of Flat OPC (they cover part bytes that Flat OPC does not keep); line ends in text are written as character
+  references; duplicate content type entries are taken as the reader takes them; UTF-16 files are recognised. Comments
+  and processing instructions outside a part's root element cannot be held by `pkg:xmlData` and are lost.
+
 
 ## Consequences
 

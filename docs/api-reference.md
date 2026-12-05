@@ -24,6 +24,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Html = 3` — HTML (a subset, ADR-0032).
 - `Markdown = 4` — Markdown: CommonMark with the GitHub tables, strikethrough, task list and autolink extensions (`.md`, ADR-0053).
 - `Text = 5` — Plain text, a line per paragraph (`.txt`, ADR-0053).
+- `FlatOpc = 6` — Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (`.xml`, ADR-0053).
 
 #### DocumentReader
 
@@ -2008,6 +2009,13 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `string Password { get; }` — The password that opens the document.
 - `int SpinCount { get; init; }` — the number of hash iterations of the key derivation. Default is 100000, the value Word writes; a higher value makes guessing the password slower.
 
+#### DocxFlatOpc
+
+`static class DocxFlatOpc` — Flat OPC (ADR-0053 phase 2): a DOCX package as one XML file, as Word saves a "Word XML Document" (`.xml`). Each part is a `pkg:part` with its name and content type, XML parts inline (`pkg:xmlData`), the others in Base64 (`pkg:binaryData`). The conversion keeps every part as it is, without going through the model.
+
+- `static void FromDocx(Stream docx, Stream flat)` — Converts a DOCX package into a Flat OPC file.
+- `static void ToDocx(Stream flat, Stream docx)` — Converts a Flat OPC file into a DOCX package.
+
 #### DocxProtection
 
 `enum DocxProtection` — editing protection of a DOCX document (phase AD, AD03), stored in `settings.xml` as `w:documentProtection`. This is protection without encryption; the user can remove it.
@@ -2081,6 +2089,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length? HyphenationZone { get; init; }` — the distance between the word and the hyphen (phase AJ, BJ01); the default is the Word default of 0.25 inch. Only used with `DocxWriteOptions.AutoHyphenation`.
 - `DocxEncryptionOptions? Encryption { get; init; }` — optional encryption of the package (OF-E01): the DOCX is wrapped in an ECMA-376 agile encrypted container and opens with the password only.
 - `DocxSignatureOptions? Signature { get; init; }` — optional digital signature (OF-E02): the finished package gets an OPC signature part with an XML signature over its parts. With `DocxWriteOptions.Encryption` the signature is added before the package is encrypted.
+- `bool FlatOpc { get; init; }` — Writes the package as one XML file (Flat OPC, Word's "Word XML Document", `.xml`; ADR-0053) instead of a ZIP package. Cannot be combined with `DocxWriteOptions.Encryption` or `DocxWriteOptions.Signature`.
 - `FontCollection? EmbeddedFonts { get; init; }` — fonts to embed in the file: every style of the families the document uses that this collection holds is written obfuscated (`.odttf`) with `w:embedTrueTypeFonts`, so Word shows the text with them on a computer that does not have them. Fonts whose licence forbids embedding are skipped and reported. Not applied to a document that adopts a source package.
 - `IReadOnlyCollection<string>? EditableRanges { get; init; }` — names of bookmark ranges (a `Bookmark` with its `BookmarkEnd`) that stay editable for everyone while `DocxWriteOptions.Protection` is on: they are wrapped in `w:permStart` and `w:permEnd`. A name without a bookmark range is reported and ignored. Editing groups of single users are not modelled.
 
