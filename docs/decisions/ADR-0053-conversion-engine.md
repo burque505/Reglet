@@ -184,7 +184,11 @@ model that is already there.
   (TextEdit's reader). The 41 DOCX files of the example gallery, written as RTF and read by LibreOffice, give the same
   words as the plain text writer, apart from footnote numbers and a date field the text writer leaves out. The writer
   fuzzer covers RTF (5,000 seeds: ASCII, balanced groups); 200,000 paragraphs and a table of 20,000 rows are written in
-  0.7 s. Word is left to the product owner's check.
+  0.7 s. Word (checked by the product owner on 2026-12-07) shows the sample as written: heading, character
+  formatting, Unicode and emoji, tab and line break, footnote, page reference, nested list, merged, coloured and nested
+  cells, picture, comment and tracked changes, header with page number, footnote text, footer, landscape section
+  and title. A link keeps the formatting of its runs, as in
+  DOCX: neither writer adds Word's blue underlined link style.
 - **Found on the way:** the plain text writer numbered every list `1.`, `2.` … whatever its format, start and level; it
   now follows the level's format and start, a nested list its own level, and lists of one definition continue (as Word
   saves plain text). List number formatting moved from the PDF renderer to Core (`ListNumbers`, `ListCounters`) and is
