@@ -16,6 +16,16 @@ internal static class PdfDocumentBuilder
         PdfWriteOptions options,
         UnsupportedFeatureHandler handler,
         CancellationToken cancellationToken)
+        => BuildAsync(document, output, options, handler, cancellationToken, pause: null).GetAwaiter().GetResult();
+
+    /// <summary>Builds the PDF; with a <paramref name="pause"/> it gives control back during the layout.</summary>
+    public static async ValueTask<int> BuildAsync(
+        PortableDocument document,
+        Stream output,
+        PdfWriteOptions options,
+        UnsupportedFeatureHandler handler,
+        CancellationToken cancellationToken,
+        LayoutPause? pause)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(output);
@@ -89,6 +99,7 @@ internal static class PdfDocumentBuilder
             IReadOnlyList<int>? pages = null;
             int? totalPages = null;
             IReadOnlyDictionary<string, int>? bookmarkPages = null;
+            var lastCount = 0;
             for (var pass = 0; pass < 3; pass++)
             {
                 var collected = new List<int>();
@@ -103,7 +114,7 @@ internal static class PdfDocumentBuilder
                 var passHandler = handler.Fork();
                 using (var scratch = new CountingStream(kept ?? Stream.Null))
                 {
-                    count = BuildCore(
+                    count = await BuildCoreAsync(
                         document,
                         scratch,
                         options,
@@ -115,7 +126,9 @@ internal static class PdfDocumentBuilder
                             needsPageCount ? totalPages ?? 0 : null,
                             needsPageRefs ? bookmarkPages : null,
                             needsPageRefs ? collectedBookmarks : null),
-                        final: false);
+                        final: false,
+                        pause,
+                        expectedPages: lastCount).ConfigureAwait(false);
                 }
 
                 var stable = (!needsToc || (pages is not null && pages.SequenceEqual(collected)))
@@ -129,6 +142,7 @@ internal static class PdfDocumentBuilder
                     return count;
                 }
 
+                lastCount = count;
                 pages = needsToc ? collected : null;
                 totalPages = needsPageCount ? count : null;
                 bookmarkPages = needsPageRefs ? collectedBookmarks : null;
@@ -138,13 +152,16 @@ internal static class PdfDocumentBuilder
                 }
             }
 
-            return BuildCore(
+            return await BuildCoreAsync(
                 document, output, options, handler, cancellationToken,
                 new LayoutPass(pages, null, totalPages, bookmarkPages, null),
-                final: true);
+                final: true,
+                pause,
+                expectedPages: lastCount).ConfigureAwait(false);
         }
 
-        return BuildCore(document, output, options, handler, cancellationToken, LayoutPass.None, final: true);
+        return await BuildCoreAsync(document, output, options, handler, cancellationToken, LayoutPass.None, final: true, pause, expectedPages: 0)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -237,14 +254,16 @@ internal static class PdfDocumentBuilder
         return false;
     }
 
-    private static int BuildCore(
+    private static async ValueTask<int> BuildCoreAsync(
         PortableDocument document,
         Stream output,
         PdfWriteOptions options,
         UnsupportedFeatureHandler handler,
         CancellationToken cancellationToken,
         LayoutPass pass,
-        bool final)
+        bool final,
+        LayoutPause? pause,
+        int expectedPages)
     {
         var file = new PdfFileWriter(output);
 
@@ -359,6 +378,12 @@ internal static class PdfDocumentBuilder
         // character formatting) by a renderer of their own, so that their state (floating
         // images, list spacing) does not mix with the body.
         var bandBlocks = new PdfBlockRenderer(renderer, images, pageHandler, outline, [], numbering, fields: fields, hyphenation: options.Hyphenation, band: true, applyDefaults: document.SourcePackage is null);
+        if (options.Progress is { } progress)
+        {
+            // Total is the page count of the previous layout pass, 0 while it is unknown.
+            renderer.PageStarted = page => progress.Report(new WriteProgress("page", page, expectedPages));
+        }
+
         renderer.BandRenderer = bandContent => bandBlocks.RenderBand(
             bandContent, document.Defaults, document.Styles, document.SourceStyles ?? []);
 
@@ -379,13 +404,14 @@ internal static class PdfDocumentBuilder
                 sectionBlocks = sectionBlocks.Take(sectionBlocks.Count - 1).ToList();
             }
 
-            blocks.Render(
+            await blocks.RenderAsync(
                 sectionBlocks,
                 document.Defaults,
                 document.CharacterStyles,
                 document.Styles,
                 document.SourceStyles ?? [],
-                cancellationToken);
+                cancellationToken,
+                pause).ConfigureAwait(false);
 
             // The paragraph the DOCX writer puts at a section end and after a table that ends the body, set as Word does.
             if (sectionIndex + 1 < document.Sections.Count

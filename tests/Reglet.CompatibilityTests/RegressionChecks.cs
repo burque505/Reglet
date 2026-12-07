@@ -31,6 +31,7 @@ internal static class RegressionChecks
             PdfSpacesEastAsianTextWithLoneSurrogates();
             PdfShortensLongChartLabelsQuickly();
         PdfWritesNumbersAsTheFormatDoes();
+        PdfLayoutPausesWhenAskedTo();
             DocxRestartsNumberingPerList();
             DocxDerivesListLevelFromNesting();
             DocxUsesUniqueDrawingIds();
@@ -198,6 +199,92 @@ internal static class RegressionChecks
         var lineHeight = DocumentDefaults.Default.FontSize.Points * Typography.LineHeightFactor;
         Require(Math.Abs(TextY(without, "After") - TextY(withBlank, "After") - lineHeight - Typography.ParagraphSpaceAfter.Points) < 0.01,
             "An empty paragraph occupies one line plus paragraph spacing.");
+    }
+
+    /// <summary>
+    /// In the browser the PDF and paged HTML writers give control back while they lay out, so the page can draw; the
+    /// result is the same, cancelling stops between pages and the progress counts pages (turned on here for the check).
+    /// </summary>
+    private static void PdfLayoutPausesWhenAskedTo()
+    {
+        var footer = new HeaderFooter([new Paragraph([new TextRun("Page "), new PageNumberField(), new TextRun(" of "), new PageCountField()])]);
+        var rows = Enumerable.Range(1, 1500).Select(i => new TableRow([new TableCell($"Row {i}"), new TableCell($"Text of row {i} that is long enough to wrap in its cell")]));
+        var items = Enumerable.Range(1, 600).Select(i => new ListItem(new Paragraph(new TextRun($"Item {i}"))));
+        var document = new PortableDocument(new DocumentMetadata { Created = new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero) },
+            [new Section([new TableBlock(rows), new ListBlock("bullets", items)]) { Footer = footer }])
+        {
+            Numbering = [new NumberingDefinition("bullets", [new NumberingLevel { Kind = ListKind.Bullet }])],
+        };
+
+        byte[] Write(IProgress<WriteProgress>? progress, CancellationToken token, bool pausing, out bool completedAtOnce)
+        {
+            LayoutPause.ForChecks = pausing;
+            try
+            {
+                using var output = new MemoryStream();
+                var task = new PdfDocumentWriter().WriteAsync(document, output, new PdfWriteOptions { Progress = progress }, token);
+                completedAtOnce = task.IsCompleted;
+                task.GetAwaiter().GetResult();
+                return output.ToArray();
+            }
+            finally
+            {
+                LayoutPause.ForChecks = false;
+            }
+        }
+
+        var plain = Write(null, default, pausing: false, out var plainAtOnce);
+        var pages = new ProgressRecorder();
+        var paused = Write(pages, default, pausing: true, out var pausedAtOnce);
+        Require(plainAtOnce && !pausedAtOnce, "a write pauses only when pausing is on");
+        Require(plain.AsSpan().SequenceEqual(paused), "the paused layout writes the same PDF");
+        var counted = pages.Items.Where(item => item.Step == "page").ToList();
+        Require(counted.Count > 40 && counted[^1].Total == counted[^1].Completed, $"the second pass counts its pages against the first: {counted.LastOrDefault()}");
+
+        using var cancel = new CancellationTokenSource();
+        var cancelling = new ProgressRecorder(item =>
+        {
+            if (item is { Step: "page", Completed: 3 })
+            {
+                cancel.Cancel();
+            }
+        });
+        var stopped = false;
+        try
+        {
+            Write(cancelling, cancel.Token, pausing: true, out _);
+        }
+        catch (OperationCanceledException)
+        {
+            stopped = true;
+        }
+
+        Require(stopped && cancelling.Items.Count(item => item.Step == "page") <= 4, "cancelling stops the layout at the next page");
+
+        LayoutPause.ForChecks = true;
+        try
+        {
+            using var html = new MemoryStream();
+            var htmlPages = new ProgressRecorder();
+            new PdfDocumentWriter().WriteHtmlAsync(document, html, new PdfWriteOptions { Progress = htmlPages }).GetAwaiter().GetResult();
+            var painted = htmlPages.Items.Where(item => item.Step == "html page").ToList();
+            Require(painted.Count == counted[^1].Total && painted[^1].Completed == painted[^1].Total, "paged HTML counts the pages it paints");
+        }
+        finally
+        {
+            LayoutPause.ForChecks = false;
+        }
+    }
+
+    private sealed class ProgressRecorder(Action<WriteProgress>? onReport = null) : IProgress<WriteProgress>
+    {
+        public List<WriteProgress> Items { get; } = [];
+
+        public void Report(WriteProgress value)
+        {
+            Items.Add(value);
+            onReport?.Invoke(value);
+        }
     }
 
     /// <summary>Numbers in content streams are written by hand as the format "0.###" writes them.</summary>

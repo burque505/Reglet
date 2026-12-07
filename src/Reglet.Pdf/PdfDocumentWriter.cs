@@ -15,6 +15,8 @@ public sealed class PdfDocumentWriter : IDocumentWriter
     /// a seekable stream is written synchronously; the returned
     /// <see cref="Task{WriteResult}"/> is already completed. A non-seekable stream
     /// (e.g. an HTTP response body) is built in memory and transferred asynchronously.
+    /// In the browser (WebAssembly) the layout gives control back about every 50 ms, so the page can draw and react
+    /// while a long document is written, and a cancelled token stops it between pages; await the task there.
     /// </remarks>
     public Task<WriteResult> WriteAsync(
         PortableDocument document,
@@ -41,11 +43,12 @@ public sealed class PdfDocumentWriter : IDocumentWriter
                 + " It is not written to the PDF.");
         }
 
-        if (effective.Signature is not null)
+        // BJ02: the signature covers the written bytes, so the document is built in memory, signed and then
+        // transferred. In the browser the layout gives control back between pages, so it is built in memory too.
+        var pause = LayoutPause.Create(cancellationToken);
+        if (effective.Signature is not null || pause is not null)
         {
-            // BJ02: the signature covers the written bytes, so the document is built in
-            // memory, signed and then transferred.
-            return WriteSignedAsync(document, output, effective, handler, warnings, cancellationToken);
+            return WriteBufferedAsync(document, output, effective, handler, warnings, pause, cancellationToken);
         }
 
         // The PDF needs the current stream position when writing; non-seekable targets
@@ -77,26 +80,26 @@ public sealed class PdfDocumentWriter : IDocumentWriter
         => PdfHtmlWriter.WriteAsync(document, output, options, html ?? PdfHtmlOptions.Default, cancellationToken);
 
     /// <summary>
-    /// builds the document in memory, signs it and transfers the result (phase BJ, BJ02).
+    /// builds the document in memory (signed, phase BJ, BJ02; or pausing in the browser) and transfers the result.
     /// </summary>
-    private static async Task<WriteResult> WriteSignedAsync(
+    private static async Task<WriteResult> WriteBufferedAsync(
         PortableDocument document,
         Stream output,
         PdfWriteOptions options,
         UnsupportedFeatureHandler handler,
         List<WriteWarning> warnings,
+        LayoutPause? pause,
         CancellationToken cancellationToken)
     {
+        var stopwatch = options.CollectMetrics ? System.Diagnostics.Stopwatch.StartNew() : null;
         using var buffer = new MemoryStream();
-        var pages = PdfDocumentBuilder.Build(document, buffer, options, handler, cancellationToken);
+        var pages = await PdfDocumentBuilder.BuildAsync(document, buffer, options, handler, cancellationToken, pause).ConfigureAwait(false);
         var length = buffer.Length;
         buffer.Position = 0;
         await buffer.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
         return new WriteResult(warnings)
         {
-            Metrics = options.CollectMetrics
-                ? new WriteMetrics { Pages = pages, Bytes = length }
-                : null,
+            Metrics = stopwatch is null ? null : new WriteMetrics { Duration = stopwatch.Elapsed, Pages = pages, Bytes = length },
         };
     }
 

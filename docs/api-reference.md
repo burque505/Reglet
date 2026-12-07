@@ -1962,7 +1962,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `ResourceLimits Limits { get; init; }` — Configurable resource and document limits.
 - `bool CollectMetrics { get; init; }` — whether `WriteResult.Metrics` (duration, pages, bytes) is collected. Default is `false`.
 - `bool StreamNonSeekableOutput { get; init; }` — whether a non-seekable target is written directly instead of building the output completely in memory build-up. Benefit: no complete intermediate buffer (important for large documents). Prerequisite: the target allows synchronous write access; if the build aborts off, already-written data can remain in the target. Default is `false`.
-- `IProgress<WriteProgress>? Progress { get; init; }` — optional progress receiver (phase AE, AE01); the writers report the completed sections.
+- `IProgress<WriteProgress>? Progress { get; init; }` — optional progress receiver (phase AE, AE01); the writers report the completed sections ("section"). The PDF writer also reports every page as it starts ("page", with the page count of the previous layout pass as total, 0 while unknown; a document with a table of contents or page count is laid out twice and counts again), and paged HTML every page it paints ("html page").
 
 #### WriteProgress
 

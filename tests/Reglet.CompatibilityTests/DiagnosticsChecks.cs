@@ -78,7 +78,9 @@ internal static class DiagnosticsChecks
             var collector = new Collector();
             new PdfDocumentWriter().WriteAsync(document, buffer, new PdfWriteOptions { Progress = collector })
                 .GetAwaiter().GetResult();
-            Require(collector.Items.Count == 2, "AE01: PDF reports two sections.");
+            Require(collector.Items.Count(item => item.Step == "section") == 2, "AE01: PDF reports two sections.");
+            Require(collector.Items.Where(item => item.Step == "page").Select(item => item.Completed).SequenceEqual(Enumerable.Range(1, 2)),
+                "PDF reports every page as it starts.");
         }
     }
 

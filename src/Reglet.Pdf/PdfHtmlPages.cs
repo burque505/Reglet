@@ -28,8 +28,9 @@ internal static class PdfHtmlWriter
         var result = await new PdfDocumentWriter().WriteAsync(document, buffer, pdf, cancellationToken).ConfigureAwait(false);
         var warnings = result.Warnings.ToList();
         var fonts = PdfDocumentBuilder.ResolveFonts(pdf);
-        var html = PdfDocumentReader.PagesToHtml(
-            buffer.ToArray(), document.Metadata, fonts, settings, new UnsupportedFeatureHandler(pdf.UnsupportedContent, warnings), cancellationToken);
+        var html = await PdfDocumentReader.PagesToHtmlAsync(
+            buffer.ToArray(), document.Metadata, fonts, settings, new UnsupportedFeatureHandler(pdf.UnsupportedContent, warnings),
+            pdf.Progress, LayoutPause.Create(cancellationToken), cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(new UTF8Encoding(false).GetBytes(html), cancellationToken).ConfigureAwait(false);
         return new WriteResult(warnings.DistinctBy(warning => warning.Message));
     }
@@ -37,8 +38,15 @@ internal static class PdfHtmlWriter
 
 public sealed partial class PdfDocumentReader
 {
-    internal static string PagesToHtml(
-        byte[] data, DocumentMetadata metadata, FontCollection? fonts, PdfHtmlOptions settings, UnsupportedFeatureHandler handler, CancellationToken cancellationToken)
+    internal static async ValueTask<string> PagesToHtmlAsync(
+        byte[] data,
+        DocumentMetadata metadata,
+        FontCollection? fonts,
+        PdfHtmlOptions settings,
+        UnsupportedFeatureHandler handler,
+        IProgress<WriteProgress>? progress,
+        LayoutPause? pause,
+        CancellationToken cancellationToken)
     {
         var file = PdfFile.Load(data);
         if (file.Dictionary(file.Trailer.Get("Root")) is not { } catalog
@@ -54,10 +62,16 @@ public sealed partial class PdfDocumentReader
         var p = settings.ClassPrefix;
         var painter = new HtmlPagePainter(file, fonts, p, p + Convert.ToHexString(SHA256.HashData(data))[..8].ToLowerInvariant(), handler);
         var body = new StringBuilder();
-        foreach (var page in pages)
+        for (var index = 0; index < pages.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            painter.Paint(page, body);
+            if (pause is not null)
+            {
+                await pause.PauseIfDueAsync().ConfigureAwait(false);
+            }
+
+            painter.Paint(pages[index], body);
+            progress?.Report(new WriteProgress("html page", index + 1, pages.Count));
         }
 
         var html = new StringBuilder();

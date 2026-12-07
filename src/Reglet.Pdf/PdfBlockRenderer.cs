@@ -168,6 +168,20 @@ internal sealed class PdfBlockRenderer
         IReadOnlyList<ParagraphStyle> paragraphStyles,
         IReadOnlyList<ParagraphStyle> sourceStyles,
         CancellationToken cancellationToken)
+        => RenderAsync(blocks, defaults, characterStyles, paragraphStyles, sourceStyles, cancellationToken, pause: null).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Renders the body blocks; with a <paramref name="pause"/> it gives control back between blocks and between the
+    /// rows and items of a table or list at the top (without one it completes synchronously).
+    /// </summary>
+    public async ValueTask RenderAsync(
+        IReadOnlyList<Block> blocks,
+        DocumentDefaults defaults,
+        IReadOnlyList<CharacterStyle> characterStyles,
+        IReadOnlyList<ParagraphStyle> paragraphStyles,
+        IReadOnlyList<ParagraphStyle> sourceStyles,
+        CancellationToken cancellationToken,
+        LayoutPause? pause)
     {
         ArgumentNullException.ThrowIfNull(blocks);
         ArgumentNullException.ThrowIfNull(defaults);
@@ -181,7 +195,26 @@ internal sealed class PdfBlockRenderer
             cancellationToken.ThrowIfCancellationRequested();
             _carriedAfter = _lastAfter;
             _lastAfter = 0;
-            RenderBlock(blocks[index], indent: 0, listLevel: 0, index + 1 < blocks.Count ? blocks[index + 1] : null);
+            if (pause is null)
+            {
+                RenderBlock(blocks[index], indent: 0, listLevel: 0, index + 1 < blocks.Count ? blocks[index + 1] : null);
+            }
+            else
+            {
+                await pause.PauseIfDueAsync().ConfigureAwait(false);
+                switch (blocks[index])
+                {
+                    case TableBlock table:
+                        await RenderTableAsync(table, pause).ConfigureAwait(false);
+                        break;
+                    case ListBlock list:
+                        await RenderListAsync(list, parentLevel: 0, pause).ConfigureAwait(false);
+                        break;
+                    default:
+                        RenderBlock(blocks[index], indent: 0, listLevel: 0, index + 1 < blocks.Count ? blocks[index + 1] : null);
+                        break;
+                }
+            }
             if (blocks[index] is not (Paragraph or Heading))
             {
                 _lastAfter = 0;
@@ -1623,6 +1656,9 @@ internal sealed class PdfBlockRenderer
     }
 
     private void RenderList(ListBlock list, int parentLevel)
+        => RenderListAsync(list, parentLevel, pause: null).GetAwaiter().GetResult();
+
+    private async ValueTask RenderListAsync(ListBlock list, int parentLevel, LayoutPause? pause)
     {
         // The level follows the actual nesting; NestingLevel can increase it.
         var level = Math.Max(list.NestingLevel, parentLevel + 1);
@@ -1640,6 +1676,11 @@ internal sealed class PdfBlockRenderer
             : 0;
         foreach (var item in list.Items)
         {
+            if (pause is not null)
+            {
+                await pause.PauseIfDueAsync().ConfigureAwait(false);
+            }
+
             number++;
 
             // A new item restarts the deeper levels, as Word and LibreOffice count them.
@@ -1706,12 +1747,15 @@ internal sealed class PdfBlockRenderer
     private double _tableIndent;
 
     private void RenderTable(TableBlock table)
+        => RenderTableAsync(table, pause: null).GetAwaiter().GetResult();
+
+    private async ValueTask RenderTableAsync(TableBlock table, LayoutPause? pause)
     {
         var outerIndent = _tableIndent;
         _tableIndent = table.LeftIndent?.Points ?? 0;
         try
         {
-            RenderTableRows(table);
+            await RenderTableRowsAsync(table, pause).ConfigureAwait(false);
         }
         finally
         {
@@ -1719,9 +1763,9 @@ internal sealed class PdfBlockRenderer
         }
     }
 
-    private void RenderTableRows(TableBlock table)
+    private async ValueTask RenderTableRowsAsync(TableBlock table, LayoutPause? pause)
     {
-        var rows = LayoutTable(table, _page.ContentWidth, depth: 0);
+        var rows = await LayoutTableAsync(table, _page.ContentWidth, depth: 0, pause).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return;
@@ -1748,6 +1792,11 @@ internal sealed class PdfBlockRenderer
         _page.BeginContainer("Table");
         for (var index = 0; index < rows.Count; index++)
         {
+            if (pause is not null)
+            {
+                await pause.PauseIfDueAsync().ConfigureAwait(false);
+            }
+
             if (rows[index].KeepHeight > _page.CursorY - _page.ContentBottom && !_page.IsAtPageTop)
             {
                 NewTablePage(repeatHeader && index >= headerCount ? header : null);
@@ -1769,6 +1818,9 @@ internal sealed class PdfBlockRenderer
     /// nested tables). The layout does not depend on the page position.
     /// </summary>
     private List<RowLayout> LayoutTable(TableBlock table, double availableWidth, int depth)
+        => LayoutTableAsync(table, availableWidth, depth, pause: null).GetAwaiter().GetResult();
+
+    private async ValueTask<List<RowLayout>> LayoutTableAsync(TableBlock table, double availableWidth, int depth, LayoutPause? pause)
     {
         var result = new List<RowLayout>();
         var logicalColumns = TableLayout.LogicalColumns(table);
@@ -1800,6 +1852,11 @@ internal sealed class PdfBlockRenderer
         var coveredAtEnd = new bool[logicalColumns];
         foreach (var row in table.Rows)
         {
+            if (pause is not null)
+            {
+                await pause.PauseIfDueAsync().ConfigureAwait(false);
+            }
+
             var conditional = row.IsHeader ? style?.HeaderBackground : TableConditionalStyle.IsBanded(table, rowIndex) ? style?.BandBackground : null;
             if (rowIndex == table.Rows.Count - 1 && !row.IsHeader && style?.LastRowBackground is { } lastRowBackground)
             {

@@ -157,6 +157,9 @@ internal sealed class PdfPageRenderer
     /// they occupy. Set by the document builder; while it runs the renderer is in band mode:
     /// page and column breaks and tagging do not apply there, the whole band is one artifact.
     /// </summary>
+    /// <summary>Called with the number of a page as it starts (for the progress of a write).</summary>
+    public Action<int>? PageStarted { get; set; }
+
     public Func<IReadOnlyList<Block>, double>? BandRenderer { get; set; }
 
     /// <summary>
@@ -1401,6 +1404,7 @@ internal sealed class PdfPageRenderer
             throw new DocumentValidationException($"PDF: the document needs more than {MaxPages} pages (ResourceLimits.MaxPages).");
         }
 
+        PageStarted?.Invoke(_pageObjects.Count + 1);
         _pageNumber++;
         if (_lineNumbering is { Restart: LineNumberRestart.NewPage })
         {
