@@ -55,6 +55,12 @@ internal sealed class PdfResourceManager
         // shortcut: a form drawn on the page still points at the shared dictionary with every image; split it if SVG pages get extracted often.
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(content);
+        if (_images.Count == 0)
+        {
+            Write(tokens, []);
+            return;
+        }
+
         var drawn = Regex.Matches(Encoding.Latin1.GetString(content), @"/((?:Im|Fm)\d+)\s+Do\b")
             .Select(match => match.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
         Write(tokens, _images.Where(entry => drawn.Contains(entry.Name)).ToList());
