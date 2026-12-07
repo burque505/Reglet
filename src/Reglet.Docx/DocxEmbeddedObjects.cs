@@ -22,7 +22,7 @@ internal static class DocxEmbeddedObjects
 
     /// <summary>Writes the data and preview part of every embedded object of the body and registers them.</summary>
     internal static Dictionary<EmbeddedObject, Parts> Register(
-        OpcPackageWriter package, PortableDocument document, ref int relationshipIndex)
+        OpcPackageWriter package, PortableDocument document, UnsupportedFeatureHandler handler, ref int relationshipIndex)
     {
         var result = new Dictionary<EmbeddedObject, Parts>(ReferenceEqualityComparer.Instance);
         var number = 0;
@@ -40,6 +40,13 @@ internal static class DocxEmbeddedObjects
                 new OpcRelationship(dataId, isOle ? OleObjectRelationship : PackageRelationship, dataPart["word/".Length..]));
 
             var preview = obj.Preview;
+            if (preview?.MediaType == ImageMediaType.Svg)
+            {
+                // Word shows no SVG in the VML picture of an object.
+                handler.Report("DOCX: the SVG preview of an embedded object (from an EMF or WMF) is written as a placeholder.");
+                preview = null;
+            }
+
             var (previewExtension, previewType) = preview?.MediaType == ImageMediaType.Jpeg
                 ? ("jpeg", DocxConstants.JpegContentType)
                 : ("png", DocxConstants.PngContentType);

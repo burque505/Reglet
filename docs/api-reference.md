@@ -539,7 +539,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length Height { get; }` — The size on the page.
 - `string ProgId { get; init; }` — The OLE program id (`Excel.Sheet.12`); may be empty.
 - `string FileExtension { get; init; }` — The file extension of a `EmbeddedObjectKind.Package` part without the dot (`xlsx`); letters and digits, at most 8. `bin` by default; an `EmbeddedObjectKind.OleStorage` is always `bin`.
-- `ImageBlock? Preview { get; init; }` — The preview picture (PNG or JPEG), or null.
+- `ImageBlock? Preview { get; init; }` — The preview picture (PNG, JPEG, or SVG as the readers make of an EMF or WMF preview), or null. ODT writes an SVG preview as it is, DOCX as a placeholder.
 
 #### EmbeddedObjectKind
 
@@ -826,10 +826,12 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### ImageConversion
 
-`static class ImageConversion` — Converts the raster formats Reglet does not embed as they are (BMP, GIF, TIFF) into PNG, which every writer takes (ADR-0053 phase 3). The readers of DOCX, ODT and HTML use it for such pictures.
+`static class ImageConversion` — Converts the raster formats Reglet does not embed as they are (BMP, GIF, TIFF) into PNG, which every writer takes (ADR-0053 phase 3), and the metafiles EMF and WMF into SVG (phase 6). The readers of DOCX, ODT, RTF and HTML use it for such pictures.
 
 - `static bool CanConvert(ReadOnlySpan<byte> data)` — Whether the bytes start like a BMP, GIF or TIFF file (by their signature, not their extension).
+- `static bool IsMetafile(ReadOnlySpan<byte> data)` — Whether the bytes start like an EMF or WMF picture (placeable or not).
 - `static byte[] ToPng(ReadOnlySpan<byte> data)` — Decodes a BMP (1–32 bits, RLE, bit fields), GIF (the first frame, with transparency) or baseline TIFF (the first page; uncompressed, PackBits, LZW or Deflate, strips or tiles; grey, palette, RGB, CMYK, with alpha) and encodes it as PNG.
+- `static byte[] ToSvg(ReadOnlySpan<byte> data, ICollection<string>? warnings = null)` — Translates an EMF or WMF picture into SVG: lines, curves, shapes, text and bitmaps of its GDI records, with pens, brushes (solid and hatched), fonts, clipping and mappings. EMF+ records, gradient fills, pattern brushes, raster operations other than copy and region outlines are not translated.
 
 #### ImageCrop
 

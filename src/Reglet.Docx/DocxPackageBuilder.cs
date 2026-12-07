@@ -72,7 +72,7 @@ internal static class DocxPackageBuilder
         var headerFooters = RegisterHeadersFooters(package, document, media, ref nextRelationshipIndex);
         var xmlBehavior = options.InvalidXmlCharacters;
         var charts = RegisterCharts(package, document, xmlBehavior, ref nextRelationshipIndex);
-        var embeddedObjects = DocxEmbeddedObjects.Register(package, document, ref nextRelationshipIndex);
+        var embeddedObjects = DocxEmbeddedObjects.Register(package, document, handler, ref nextRelationshipIndex);
         var evenAndOddHeaders = document.Sections.Any(section => section.EvenHeader is not null || section.EvenFooter is not null);
 
         // AF08: keep the source numbering definitions. The generated lists are placed above the

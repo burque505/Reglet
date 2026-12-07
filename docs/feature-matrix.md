@@ -770,7 +770,7 @@ placed by their offsets; written on the diagram path.
 [ADR-0029](decisions/ADR-0029-embedded-objects.md): `EmbeddedObject` block (`ProgId`, `Kind` `OleStorage`|`Package`, opaque `Data`, `FileExtension`, size, optional PNG/JPEG `Preview`). Never opened, run or rendered beyond the preview picture.
 
 - [x] Model: `EmbeddedObject`, `EmbeddedObjectKind`
-- [x] DOCX: `w:object` with `v:shape`/`v:imagedata` and `o:OLEObject`; data in `word/embeddings/` (`oleObjectN.bin` or `PackageN.<ext>`); read back; EMF/WMF preview dropped and reported, placeholder written
+- [x] DOCX: `w:object` with `v:shape`/`v:imagedata` and `o:OLEObject`; data in `word/embeddings/` (`oleObjectN.bin` or `PackageN.<ext>`); read back; EMF/WMF preview read as SVG (ADR-0053 phase 6) and written as a placeholder
 - [x] ODT: `draw:object-ole` in a frame with the preview in `ObjectReplacements/`; `Package` objects reported and omitted
 - [x] PDF: preview drawn at the object size
 - [x] Reported: linked objects, objects in header/footer/notes/comments, missing data parts
@@ -875,6 +875,16 @@ placed by their offsets; written on the diagram path.
 - [ ] Not decoded: TIFF with JPEG or fax compression, separate planes, floating point; animation (first frame only)
 - [ ] Swift port
 
+## EMF and WMF
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 6: metafiles are read as SVG and drawn in the PDF as vectors.
+
+- [x] `ImageConversion.ToSvg`/`IsMetafile` (Core): GDI records of EMF and WMF (placeable or not) with map modes, world transformations, pens, solid, hatched and pattern brushes (average colour), palettes, all line, curve and shape records, path brackets, clipping, text with fonts, alignment, escapement and cell widths, bitmaps (also AlphaBlend)
+- [x] DOCX and ODT pictures and embedded-object previews, RTF `\emfblip`/`\wmetafile`; inline SVG drawn as vectors in the PDF
+- [x] Size limits and pixel budget; tests with LibreOffice pictures, hand-built records and damaged files (`MetafileChecks`); compared with LibreOffice on its 84 test metafiles
+- [ ] Not translated (reported): EMF+ records (a dual picture uses its GDI records), gradient fills, raster operations other than copy, AND and OR, framed and inverted regions, flood fills, WMF device-dependent bitmaps
+- [ ] Swift port
+
 ## RTF
 
 [ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 4: RTF 1.9 written (`DocumentFormat.Rtf`, `.rtf`) in a new project `Reglet.Rtf` (depends on `Core` only); phase 5: read (`RtfDocumentReader`).
@@ -888,7 +898,8 @@ placed by their offsets; written on the diagram path.
 - [ ] Not written (reported): page borders, cropping, charts, equations, shapes, positioned areas, form fields, diagrams, embedded objects; a table of contents is a field without entries
 - [x] Checked in Word (2026-12-07)
 - [x] Read: code pages and Unicode, character and paragraph formatting, headings, lists (list table and WordPad's `\pn`), tables with merged and nested cells, PNG and JPEG pictures, links, fields, bookmarks, footnotes, comments, tracked changes, headers and footers, sections, metadata (`RtfReadChecks`: Reglet's, LibreOffice's and macOS's RTF, damaged files)
-- [ ] Not read (reported): WMF/EMF pictures (phase 6), shapes and text boxes, embedded objects (their picture is read), a table of contents with entries (read as text)
+- [x] WMF/EMF pictures read as SVG (phase 6)
+- [ ] Not read (reported): shapes and text boxes, embedded objects (their picture is read), a table of contents with entries (read as text)
 - [ ] Swift port
 
 ## MCP server
@@ -908,7 +919,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

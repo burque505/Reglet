@@ -122,7 +122,6 @@ internal static class EmbeddedObjectChecks
             () => new EmbeddedObject(ReadOnlyMemory<byte>.Empty, EmbeddedObjectKind.OleStorage, Length.FromPoints(1), Length.FromPoints(1)),
             () => new EmbeddedObject(Ole, (EmbeddedObjectKind)9, Length.FromPoints(1), Length.FromPoints(1)),
             () => new EmbeddedObject(Ole, EmbeddedObjectKind.OleStorage, Length.FromPoints(0), Length.FromPoints(1)),
-            () => new EmbeddedObject(Ole, EmbeddedObjectKind.OleStorage, Length.FromPoints(1), Length.FromPoints(1)) { Preview = new ImageBlock("<svg/>"u8.ToArray(), ImageMediaType.Svg) },
             () => new EmbeddedObject(Ole, EmbeddedObjectKind.Package, Length.FromPoints(1), Length.FromPoints(1)) { FileExtension = "x.y" },
         };
         foreach (var create in invalid)
@@ -193,7 +192,7 @@ internal static class EmbeddedObjectChecks
     {
         var source = Write(Doc(Ole1()), DocumentFormat.Docx, out _);
 
-        // An EMF preview (what Word writes) is dropped and reported, the object stays.
+        // A preview part that is missing is dropped and reported, the object stays.
         var emf = Patch(source, (name, text) => name switch
         {
             "word/_rels/document.xml.rels" => text.Replace("media/object1.png", "media/object1.emf"),
@@ -201,7 +200,7 @@ internal static class EmbeddedObjectChecks
         });
         var emfRead = Read(emf, DocumentFormat.Docx);
         Require(Objects(emfRead.Document) is [{ Preview: null }], "The object stays without its preview.");
-        Require(emfRead.Warnings.Any(w => w.Message.Contains("not a PNG or JPEG")), "The dropped preview is reported.");
+        Require(emfRead.Warnings.Any(w => w.Message.Contains("preview")), $"The dropped preview is reported ({string.Join(" | ", emfRead.Warnings.Select(w => w.Message))}).");
         var rewritten = Write(emfRead.Document, DocumentFormat.Docx, out _);
         Require(Names(rewritten).Contains("word/media/object1.png") && Objects(Read(rewritten, DocumentFormat.Docx).Document).Length == 1, "A placeholder is written.");
 

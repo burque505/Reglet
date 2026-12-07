@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <rect x="10" y="10" width="120" height="80" fill="#3366cc" stroke="#000" stroke-width="3"/>
+  <ellipse cx="220" cy="60" rx="60" ry="40" fill="#ff9900"/>
+  <polygon points="300,20 380,20 340,90" fill="#33aa33" stroke="#004400" stroke-width="2"/>
+  <path d="M20 150 C 80 100, 140 200, 200 150" fill="none" stroke="#cc0000" stroke-width="4"/>
+  <polyline points="220,120 260,180 300,130 340,190" fill="none" stroke="#663399" stroke-width="2"/>
+  <text x="20" y="260" font-family="Arial" font-size="28" fill="#222">Metafile Text Ärger</text>
+  <rect x="260" y="220" width="100" height="60" rx="12" fill="none" stroke="#0099cc" stroke-width="2" stroke-dasharray="6,4"/>
+</svg>

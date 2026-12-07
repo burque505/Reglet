@@ -2573,17 +2573,12 @@ public sealed class OdtDocumentReader : IDocumentReader
             try
             {
                 var bytes = context.Media.Read(previewEntry, ResourceLimits.Default.MaxImageBytes);
-                if (bytes.AsSpan().StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 }))
+
+                // PNG and JPEG as they are, BMP, GIF and TIFF as PNG, EMF and WMF as SVG, an SVG as it is; other bytes (SVM) are reported.
+                var declared = SvgMetadata.Read(bytes) is not null ? ImageMediaType.Svg : ImageMediaType.Png;
+                if (ImageConversion.ForReading(bytes, declared, "ODT", previewName, message => Warn(context.Warnings, message)) is { } picture)
                 {
-                    preview = new ImageBlock(bytes, ImageMediaType.Png);
-                }
-                else if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xD8, 0xFF }))
-                {
-                    preview = new ImageBlock(bytes, ImageMediaType.Jpeg);
-                }
-                else
-                {
-                    Warn(context.Warnings, $"ODT: the preview of the embedded object '{name}' is not a PNG or JPEG and is dropped.");
+                    preview = new ImageBlock(picture.Data, picture.Type);
                 }
             }
             catch (DocumentValidationException)
@@ -2774,8 +2769,8 @@ public sealed class OdtDocumentReader : IDocumentReader
             ".jpg" or ".jpeg" => ImageMediaType.Jpeg,
             ".svg" => ImageMediaType.Svg,
 
-            // Converted to PNG when read (ADR-0053).
-            ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" => ImageMediaType.Png,
+            // Converted when read (ADR-0053): rasters to PNG, metafiles to SVG; the bytes decide.
+            ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" or ".emf" or ".wmf" => ImageMediaType.Png,
             _ => null,
         };
 

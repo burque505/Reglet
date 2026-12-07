@@ -34,6 +34,9 @@ The readers treat every file as untrusted:
   span from a file to it, because the writers lay out a span cell by cell.
 - **SVG:** one conversion draws at most 250,000 elements, repeated `<use>` references included (each level of
   references can multiply the work tenfold below the depth limit); the rest is left out with a warning.
+- **EMF and WMF:** the SVG a metafile becomes is limited to `MaxImageBytes` and the bitmaps of one picture to
+  `MaxImagePixels` together; 1,024 saved device contexts and 16 nested clipping regions are kept, damaged records are
+  skipped with a warning and a record size past the end stops the picture.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

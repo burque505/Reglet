@@ -89,21 +89,9 @@ public sealed class EmbeddedObject : Block
 
     private readonly string _fileExtension = "bin";
 
-    /// <summary>The preview picture (PNG or JPEG), or null.</summary>
-    /// <exception cref="ArgumentException">The picture is an SVG.</exception>
-    public ImageBlock? Preview
-    {
-        get => _preview;
-        init
-        {
-            if (value is { MediaType: ImageMediaType.Svg })
-            {
-                throw new ArgumentException("The preview of an embedded object must be a PNG or JPEG.", nameof(Preview));
-            }
-
-            _preview = value;
-        }
-    }
-
-    private readonly ImageBlock? _preview;
+    /// <summary>
+    /// The preview picture (PNG, JPEG, or SVG as the readers make of an EMF or WMF preview), or null. ODT writes an
+    /// SVG preview as it is, DOCX as a placeholder.
+    /// </summary>
+    public ImageBlock? Preview { get; init; }
 }

@@ -1893,7 +1893,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                     {
                         var bytes = resources.Media.Read(previewEntry, ResourceLimits.Default.MaxImageBytes);
 
-                        // A GIF, BMP or TIFF preview is converted; the bytes decide the type.
+                        // A GIF, BMP or TIFF preview becomes PNG, an EMF or WMF one SVG; the bytes decide the type.
                         preview = bytes.Length > 0 && ImageConversion.ForReading(bytes, MediaTypeOf(previewPath)!.Value, "DOCX", previewPath, message => Warn(warnings, message)) is { } picture
                             ? new ImageBlock(picture.Data, picture.Type)
                             : null;
@@ -1905,7 +1905,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 }
                 else
                 {
-                    Warn(warnings, $"DOCX: the preview of the embedded object '{label}' is not a PNG or JPEG and is dropped.");
+                    Warn(warnings, $"DOCX: the preview of the embedded object '{label}' is not a picture that can be read and is dropped.");
                 }
             }
 
@@ -1994,8 +1994,8 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ".jpg" or ".jpeg" => ImageMediaType.Jpeg,
                 ".svg" => ImageMediaType.Svg,
 
-                // Converted to PNG when read (ADR-0053).
-                ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" => ImageMediaType.Png,
+                // Converted when read (ADR-0053): rasters to PNG, metafiles to SVG; the bytes decide.
+                ".gif" or ".bmp" or ".dib" or ".tif" or ".tiff" or ".emf" or ".wmf" => ImageMediaType.Png,
                 _ => null,
             };
 
@@ -2158,7 +2158,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             (bytes, mediaType) = picture;
 
             ImageBlock? fallback = null;
-            if (mediaType == ImageMediaType.Svg && rasterEmbed is not null && rasterEmbed != svgEmbed)
+            if (mediaType == ImageMediaType.Svg && svgEmbed is not null && rasterEmbed is not null && rasterEmbed != svgEmbed)
             {
                 if (resources.Relationships.TryGetValue(rasterEmbed, out var fallbackPath)
                     && resources.Zip.GetEntry(fallbackPath) is { } fallbackEntry
@@ -2167,7 +2167,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                     try
                     {
                         var fallbackBytes = resources.Media.Read(fallbackEntry, ResourceLimits.Default.MaxImageBytes);
-                        if (fallbackBytes.Length > 0 && ImageConversion.ForReading(fallbackBytes, MediaTypeOf(fallbackPath)!.Value, "DOCX", fallbackPath, message => Warn(warnings, message)) is { } raster)
+                        if (fallbackBytes.Length > 0 && ImageConversion.ForReading(fallbackBytes, MediaTypeOf(fallbackPath)!.Value, "DOCX", fallbackPath, message => Warn(warnings, message)) is { Type: not ImageMediaType.Svg } raster)
                         {
                             fallback = new ImageBlock(raster.Data, raster.Type);
                         }

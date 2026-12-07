@@ -39,6 +39,10 @@ internal sealed class PdfBlockRenderer
     private const double UnderlineThicknessFactor = 0.05;
 
     private readonly PdfPageRenderer _page;
+    private readonly Dictionary<ImageBlock, SvgDrawing?> _vectorDrawings = new(ReferenceEqualityComparer.Instance);
+
+    // One picture an object, so that its drawing is converted once however often the object is laid out.
+    private readonly Dictionary<EmbeddedObject, ImageBlock> _previews = new(ReferenceEqualityComparer.Instance);
     private readonly PdfImageManager _images;
     private readonly PdfOutline _outline;
     private readonly IReadOnlyList<(int Level, string Text)> _headings;
@@ -439,12 +443,17 @@ internal sealed class PdfBlockRenderer
             return null;
         }
 
-        return new ImageBlock(preview.RawData, preview.MediaType)
+        if (!_previews.TryGetValue(embedded, out var image))
         {
-            Width = embedded.Width,
-            Height = embedded.Height,
-            AltText = embedded.ProgId.Length > 0 ? embedded.ProgId : null,
-        };
+            _previews[embedded] = image = new ImageBlock(preview.RawData, preview.MediaType)
+            {
+                Width = embedded.Width,
+                Height = embedded.Height,
+                AltText = embedded.ProgId.Length > 0 ? embedded.ProgId : null,
+            };
+        }
+
+        return image;
     }
 
     /// <summary>Renders the collected endnotes at the end of the document (phase Z, Z08).</summary>
@@ -901,8 +910,14 @@ internal sealed class PdfBlockRenderer
     /// Draws an SVG image as vector graphics (phase AA, AA03). The document subset of the
     /// converter is used; unsupported elements are reported.
     /// </summary>
-    private void RenderVectorImage(ImageBlock image, double indent = 0)
+    /// <summary>An SVG converted once (the resources it registers are the document's), null (reported) when it cannot be.</summary>
+    private SvgDrawing? VectorDrawing(ImageBlock image)
     {
+        if (_vectorDrawings.TryGetValue(image, out var cached))
+        {
+            return cached;
+        }
+
         _images.Check(image);
         var drawing = SvgConverter.TryConvert(image.RawData, _page.AlphaState, out var warnings, _page.RenderSvgText, _page.RegisterSvgGradient, _page.RegisterSvgPattern, (bytes, type) => _page.RegisterSvgImage(bytes, type) is { } image ? new PdfImageHandle(image.ResourceName, image.Width, image.Height) : null,
             _page.RegisterForm,
@@ -916,6 +931,16 @@ internal sealed class PdfBlockRenderer
         if (drawing is null)
         {
             _handler.Report("PDF: the SVG image could not be converted.");
+        }
+
+        _vectorDrawings[image] = drawing;
+        return drawing;
+    }
+
+    private void RenderVectorImage(ImageBlock image, double indent = 0)
+    {
+        if (VectorDrawing(image) is not { } drawing)
+        {
             return;
         }
 
@@ -3151,10 +3176,21 @@ internal sealed class PdfBlockRenderer
 
             if (inline is InlineImage inlineImage)
             {
+                // An inline SVG (also an EMF or WMF read as one) is drawn as vectors; its raster fallback stands in when it cannot be.
+                if (inlineImage.Image.MediaType == ImageMediaType.Svg && VectorDrawing(inlineImage.Image) is { } vector
+                    && ImageLayout.Resolve(inlineImage.Image) is var (vectorWidth, vectorHeight) && vectorWidth.Points > 0 && vectorHeight.Points > 0)
+                {
+                    var vectorFit = Math.Min(1, Math.Min(_page.ContentWidth / vectorWidth.Points, _page.ContentHeight * 0.9 / vectorHeight.Points));
+                    var (vectorFont, vectorSize, vectorColor) = PlainRunFormat(null, headingSize, paragraphStyle);
+                    atoms.Add(new TextAtom("\uFFFC", vectorFont, vectorSize, vectorColor,
+                        Image: new InlineImageBox(null, vectorWidth.Points * vectorFit, vectorHeight.Points * vectorFit, inlineImage.Image.Crop, inlineImage.Image.AltText, vector)));
+                    continue;
+                }
+
                 var image = inlineImage.Image.MediaType == ImageMediaType.Svg ? inlineImage.Image.RasterFallback : inlineImage.Image;
                 if (image is null)
                 {
-                    _handler.Report("PDF: an inline SVG image without a raster fallback is left out.");
+                    _handler.Report("PDF: an inline SVG image that cannot be drawn and has no raster fallback is left out.");
                     continue;
                 }
 
@@ -4154,7 +4190,17 @@ internal sealed class PdfBlockRenderer
                 }
 
                 DrawCropped(image.Crop, image.Width, image.Height, imageLeft, baseline,
-                    (drawWidth, drawHeight, drawX, drawY) => _page.DrawImage(image.Handle.ResourceName, drawWidth, drawHeight, drawX, drawY));
+                    (drawWidth, drawHeight, drawX, drawY) =>
+                    {
+                        if (image.Vector is { } drawing)
+                        {
+                            _page.DrawVector(drawing, drawWidth, drawHeight, drawX, drawY);
+                        }
+                        else
+                        {
+                            _page.DrawImage(image.Handle!.ResourceName, drawWidth, drawHeight, drawX, drawY);
+                        }
+                    });
                 if (image.AltText is { Length: > 0 })
                 {
                     _page.EndMarkedContent();
@@ -4598,7 +4644,8 @@ internal sealed class PdfBlockRenderer
         double Gap = 0);
 
     /// <summary>An image in a line: drawn on the baseline at its size.</summary>
-    private sealed record InlineImageBox(PdfImageHandle Handle, double Width, double Height, ImageCrop? Crop, string? AltText);
+    /// <summary>An inline picture: a raster image's handle, or an SVG's drawing.</summary>
+    private sealed record InlineImageBox(PdfImageHandle? Handle, double Width, double Height, ImageCrop? Crop, string? AltText, SvgDrawing? Vector = null);
 
     /// <summary>Height above the baseline: the ascender, or for an image its height and the font's line gap above it.</summary>
     private static double AtomAscent(TextAtom atom)

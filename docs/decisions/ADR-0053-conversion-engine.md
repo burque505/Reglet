@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 5 done.
+phase. Phases 1 to 6 done.
 
 ## Context
 
@@ -259,6 +259,59 @@ model that is already there.
   refuses, a negative space before and more than 12 columns rejected the whole file (now a warning or the nearest
   value); a picture in a field result (`INCLUDEPICTURE`) was replaced by the field. Not changed: a field nested in a
   field's code joins its result into the outer code.
+
+## Phase 6: EMF and WMF (2026-12-07)
+
+- **Translated to SVG, not to a new drawing model.** SVG is the vector picture the model already has: the PDF writer
+  draws it as vectors through its SVG converter, and DOCX, ODT and HTML write it. A metafile therefore becomes an
+  `ImageBlock` of type SVG when it is read, sized in points as its frame (EMF) or placeable bounds (WMF) say.
+  `ImageConversion.ToSvg(bytes, warnings)` and `IsMetafile` (Core: `Metafile`, `MetafileCanvas`, `EmfPlayer`,
+  `WmfPlayer`) are public, as `ToPng` is.
+- **The translation** plays the GDI records into a device context: map modes (fixed, isotropic, anisotropic), window
+  and viewport, world transformations, SaveDC/RestoreDC; pens (cosmetic and geometric, styles, user dashes, caps,
+  joins, miter limit), solid and hatched brushes (an SVG pattern), pattern brushes as the average colour of their
+  bitmap (reported unless it is one colour), palettes; lines, polylines, polygons, poly-polygons, Béziers, PolyDraw,
+  rectangles, round rectangles, ellipses, arcs, chords, pies, AngleArc (arcs become Bézier curves before the
+  transformation, so a sheared mapping stays exact); path brackets filled, stroked or used as a clip; clipping by
+  rectangles, excluded rectangles, regions and paths (nested `<g clip-path>`); text (ExtTextOut, TextOut,
+  SmallTextOut) with font, weight, italic, underline, strike-out, escapement, alignment, the current position, cell
+  widths (one `<text>` stretched to their sum, or one a character when the widths jump or ETO_PDY moves glyphs up),
+  an opaque or clipping rectangle, the code page of the font's character set and the Symbol font's Greek letters;
+  bitmaps (StretchDIBits, BitBlt, StretchBlt, SetDIBitsToDevice, AlphaBlend with the bitmap's alpha, WMF StretchDIB,
+  DIBBitBlt, DIBStretchBlt, PatBlt) as embedded PNG, JPEG or PNG bits as they are; SRCAND and SRCPAINT stand in as
+  white and black made clear.
+- **Not translated (reported once a kind):** EMF+ records (a dual picture is drawn from its GDI records; one that only
+  EMF+ draws is refused), gradient fills, other raster operations, framed and inverted regions, flood fills,
+  PolyTextOut, WMF device-dependent bitmaps and region clips, text given as glyph numbers, widened paths. A hatched
+  pen is drawn in its colour.
+- **Readers:** DOCX and ODT parts named `.emf`/`.wmf` (the bytes decide), RTF `\emfblip` and `\wmetafile` (sized by
+  `\picwgoal`/`\pichgoal`), and the preview of an embedded object in DOCX and ODT. `EmbeddedObject.Preview` may now be
+  an SVG: ODT writes it as the object's replacement, DOCX writes a placeholder and reports it (Word shows no SVG in
+  the VML picture of an object). The PDF draws an inline SVG as vectors now too, its raster fallback only standing in
+  when it cannot be converted.
+- **Sizes:** an EMF without a frame takes its bounds; a WMF without a placeable header takes its first window in
+  screen pixels (96 an inch), or else what its records draw; a window with a negative extent turns its axis round.
+- **Checks:** `MetafileChecks`: a picture drawn by LibreOffice (`--convert-to emf|wmf` from an SVG) keeps its shapes,
+  colours and text; hand-built records for each feature (mappings, world transformation, arc directions, pies, round
+  rectangles, hatches, geometric pens, clipping with SaveDC, path brackets, rotated and stretched text, bitmaps with
+  source rectangles and alpha, PatBlt, palettes, PolyDraw, SmallTextOut, pattern brushes, EMF+); the DOCX, ODT and
+  RTF readers; the PDF draws without image objects. Compared by eye with LibreOffice on the 84 EMF and WMF files of
+  its own test suite: the same pictures except where LibreOffice draws EMF+ or what is reported above (and
+  AngleArc, which LibreOffice turns by SetArcDirection and GDI does not).
+- **Limits:** the translation is bounded by `MaxImageBytes` (an SVG beyond it is refused) and the bitmaps of one
+  picture by `MaxImagePixels` together; 1,024 saved device contexts and 16 nested clips; damaged records are skipped
+  and reported, a record size past the end stops the picture. 1,200 damaged copies give an SVG that parses or an
+  `ImageException`.
+- **Found on the way:** the SVG converter ignores `transform` on `<image>` (the translation places pictures through a
+  group); `-0` no longer appears in numbers it writes. The RTF reader dropped a damaged metafile without a word; it
+  reports it now.
+- **Audit** (after the phase, by an independent review): six findings fixed with a test each: an overflowing
+  character count, an `int.MinValue` source size and a short font record escaped as other exceptions (every damage
+  is now reported and the record skipped, or an `ImageException`); text placed a character at a time summed its
+  widths again for each character (quadratic, now running sums and the size checked per character); an open path did
+  not count against the size limit; a full WMF object table was searched for each new object (now a set of free
+  slots). The PDF also converted an object's SVG preview again each time it was laid out. Not changed: an ODT
+  preview is parsed as SVG before it is decoded.
 
 ## Consequences
 

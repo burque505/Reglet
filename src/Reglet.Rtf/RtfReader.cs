@@ -954,29 +954,7 @@ internal sealed class RtfReader
                 _fontId = value;
                 return true;
             case "fcharset" when _state.Destination == Destination.FontTable:
-                _fontCodePage = value switch
-                {
-                    0 => 1252,
-                    1 or 2 => 0,
-                    77 => 10000,
-                    128 => 932,
-                    129 => 949,
-                    130 => 1361,
-                    134 => 936,
-                    136 => 950,
-                    161 => 1253,
-                    162 => 1254,
-                    163 => 1258,
-                    177 => 1255,
-                    178 => 1256,
-                    186 => 1257,
-                    204 => 1251,
-                    222 => 874,
-                    238 => 1250,
-                    254 => 437,
-                    255 => 850,
-                    _ => 0,
-                };
+                _fontCodePage = Charsets.CodePage(value);
                 return true;
             case "cpg" when _state.Destination == Destination.FontTable:
                 _fontCodePage = value;
@@ -1161,9 +1139,10 @@ internal sealed class RtfReader
 
         switch (word)
         {
-            case "pngblip": picture.Kind = ImageMediaType.Png; break;
-            case "jpegblip": picture.Kind = ImageMediaType.Jpeg; break;
-            case "emfblip" or "wmetafile" or "macpict" or "pmmetafile" or "dibitmap" or "wbitmap": picture.Kind = null; break;
+            case "pngblip": picture.Kind = ImageMediaType.Png; picture.Metafile = false; break;
+            case "jpegblip": picture.Kind = ImageMediaType.Jpeg; picture.Metafile = false; break;
+            case "emfblip" or "wmetafile": picture.Kind = null; picture.Metafile = true; break;
+            case "macpict" or "pmmetafile" or "dibitmap" or "wbitmap": picture.Kind = null; picture.Metafile = false; break;
             case "picwgoal": picture.Width = value; break;
             case "pichgoal": picture.Height = value; break;
             case "picscalex": picture.ScaleX = value; break;
@@ -2081,9 +2060,10 @@ internal sealed class RtfReader
 
     private void AddPicture(PictureBuilder picture)
     {
-        if (picture.Kind is not (ImageMediaType.Png or ImageMediaType.Jpeg) || _state.Destination is not (Destination.Body or Destination.ShapeInstance))
+        if ((picture.Kind is not (ImageMediaType.Png or ImageMediaType.Jpeg) && !picture.Metafile)
+            || _state.Destination is not (Destination.Body or Destination.ShapeInstance))
         {
-            Warn("RTF: a picture other than PNG or JPEG (WMF, EMF, bitmap) is left out.");
+            Warn("RTF: a picture other than PNG, JPEG, EMF or WMF (a bitmap, PICT) is left out.");
             return;
         }
 
@@ -2094,11 +2074,34 @@ internal sealed class RtfReader
             throw new DocumentValidationException("RTF: the pictures are too large.", "input");
         }
 
+        if (picture.Metafile)
+        {
+            // ADR-0053 phase 6: an EMF or WMF becomes SVG, sized as the picture says.
+            if (!ImageConversion.IsMetafile(data))
+            {
+                Warn("RTF: a damaged picture is left out.");
+                return;
+            }
+
+            if (ImageConversion.ForReading(data, ImageMediaType.Png, "RTF", "picture", Warn) is not { Type: ImageMediaType.Svg } svg)
+            {
+                return;
+            }
+
+            data = svg.Data;
+            picture.Kind = ImageMediaType.Svg;
+        }
+
         Length? Size(int goal, int scale) => goal > 0 ? Length.FromPoints(goal * (scale > 0 ? scale : 100) / 100.0 / 20.0) : null;
         try
         {
-            ImageMetadataReader.Read(data, picture.Kind.Value);
-            Inline(new InlineImage(data, picture.Kind.Value, Size(picture.Width, picture.ScaleX), Size(picture.Height, picture.ScaleY)));
+            var kind = picture.Kind!.Value;
+            if (kind != ImageMediaType.Svg)
+            {
+                ImageMetadataReader.Read(data, kind);
+            }
+
+            Inline(new InlineImage(data, kind, Size(picture.Width, picture.ScaleX), Size(picture.Height, picture.ScaleY)));
         }
         catch (Exception exception) when (exception is ArgumentException or DocumentValidationException or ImageException or InvalidDataException or IndexOutOfRangeException)
         {
@@ -2579,6 +2582,9 @@ internal sealed class RtfReader
         public MemoryStream Data { get; } = new();
 
         public ImageMediaType? Kind { get; set; }
+
+        /// <summary>An EMF (<c>\emfblip</c>) or WMF (<c>\wmetafile</c>), translated to SVG.</summary>
+        public bool Metafile { get; set; }
 
         public int Width { get; set; }
 

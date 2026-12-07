@@ -5,10 +5,27 @@ namespace Reglet;
 
 /// <summary>
 /// Converts the raster formats Reglet does not embed as they are (BMP, GIF, TIFF) into PNG, which every writer takes
-/// (ADR-0053 phase 3). The readers of DOCX, ODT and HTML use it for such pictures.
+/// (ADR-0053 phase 3), and the metafiles EMF and WMF into SVG (phase 6). The readers of DOCX, ODT, RTF and HTML use
+/// it for such pictures.
 /// </summary>
 public static class ImageConversion
 {
+    /// <summary>Whether the bytes start like an EMF or WMF picture (placeable or not).</summary>
+    public static bool IsMetafile(ReadOnlySpan<byte> data) => Metafile.IsMetafile(data);
+
+    /// <summary>
+    /// Translates an EMF or WMF picture into SVG: lines, curves, shapes, text and bitmaps of its GDI records, with
+    /// pens, brushes (solid and hatched), fonts, clipping and mappings. EMF+ records, gradient fills, pattern brushes,
+    /// raster operations other than copy and region outlines are not translated.
+    /// </summary>
+    /// <param name="data">The metafile.</param>
+    /// <param name="warnings">Receives what is not translated; null to ignore it.</param>
+    /// <returns>The SVG, sized in points as the picture.</returns>
+    /// <exception cref="ImageException">The bytes are not a metafile, it has no size, holds EMF+ records only or its
+    /// translation exceeds <see cref="ResourceLimits.MaxImageBytes"/>.</exception>
+    public static byte[] ToSvg(ReadOnlySpan<byte> data, ICollection<string>? warnings = null)
+        => Metafile.ToSvg(data, message => warnings?.Add(message));
+
     /// <summary>Whether the bytes start like a BMP, GIF or TIFF file (by their signature, not their extension).</summary>
     public static bool CanConvert(ReadOnlySpan<byte> data) => Detect(data) is not RasterFormat.None;
 
@@ -33,11 +50,24 @@ public static class ImageConversion
 
     /// <summary>
     /// For the readers: the picture and its type as the bytes show it, whatever the part name or MIME type said. BMP,
-    /// GIF and TIFF become PNG (frames or pages after the first reported); PNG and JPEG keep their bytes; an SVG declared
+    /// GIF and TIFF become PNG (frames or pages after the first reported), EMF and WMF SVG; PNG and JPEG keep their bytes; an SVG declared
     /// as such stays SVG. Null, with a warning, for a picture that cannot be read: a writer would fail on it.
     /// </summary>
     internal static (byte[] Data, ImageMediaType Type)? ForReading(byte[] data, ImageMediaType declared, string format, string name, Action<string> warn)
     {
+        if (Metafile.IsMetafile(data))
+        {
+            try
+            {
+                return (Metafile.ToSvg(data, message => warn($"{format}: in the picture '{name}', {message}.")), ImageMediaType.Svg);
+            }
+            catch (ImageException exception)
+            {
+                warn($"{format}: the image '{name}' cannot be read ({exception.Message}).");
+                return null;
+            }
+        }
+
         if (CanConvert(data))
         {
             try

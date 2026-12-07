@@ -184,7 +184,7 @@ internal static class RtfReadChecks
         var binary = Read(Encoding.Latin1.GetBytes(@"{\rtf1{\pict\pngblip\bin" + png.Length + " ").Concat(png).Concat(Encoding.Latin1.GetBytes(@"}\par}")).ToArray());
         Require(((Paragraph)binary.Document.Sections[0].Blocks[0]).Inlines.OfType<InlineImage>().Any(), "a picture in \\bin");
         var metafile = Read(@"{\rtf1{\pict\wmetafile8 0102}\par}");
-        Require(metafile.Warnings.Any(warning => warning.Message.Contains("WMF", StringComparison.Ordinal)), "a metafile is reported");
+        Require(metafile.Warnings.Any(warning => warning.Message.Contains("damaged picture", StringComparison.Ordinal)), "a damaged metafile is reported");
     }
 
     private static void RefusesWhatIsNotRtf()

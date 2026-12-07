@@ -39,10 +39,9 @@ internal static class OdtEmbeddedObjects
         foreach (var (obj, name) in objects)
         {
             package.AddBinaryPart(name, OleMediaType, obj.RawData);
-            var jpeg = obj.Preview?.MediaType == ImageMediaType.Jpeg;
             package.AddBinaryPart(
                 "ObjectReplacements/" + name,
-                jpeg ? "image/jpeg" : "image/png",
+                obj.Preview?.MediaType switch { ImageMediaType.Jpeg => "image/jpeg", ImageMediaType.Svg => OdtNamespaces.SvgContentType, _ => "image/png" },
                 obj.Preview is { } preview ? preview.RawData : EmbeddedObject.PlaceholderPreviewPng);
         }
     }
