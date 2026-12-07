@@ -2,6 +2,8 @@ using System.Diagnostics;
 
 namespace Reglet;
 
+// shortcut: the column widths of a table and a single paragraph are measured in one piece (about 20 ms for 4,000 rows
+// on a desktop), with no pause inside; add pause points there if a browser stalls on them.
 /// <summary>
 /// Gives control back to the host while a long document is laid out, so a browser can draw and react between pages:
 /// WebAssembly runs .NET on the page's only thread. Elsewhere a write stays synchronous, as documented.

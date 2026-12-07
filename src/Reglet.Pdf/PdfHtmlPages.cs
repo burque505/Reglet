@@ -856,7 +856,8 @@ public sealed partial class PdfDocumentReader
 
         private static string M(Matrix m) => $"matrix({N(m.A)} {N(m.B)} {N(m.C)} {N(m.D)} {N(m.E)} {N(m.F)})";
 
-        private static string N(double value) => (Math.Round(value, 3) is var rounded && rounded == 0 ? 0 : rounded).ToString("0.###", CultureInfo.InvariantCulture);
+        private static string N(double value) => PdfContentWriter.FastNumber(value)
+            ?? (Math.Round(value, 3) is var rounded && rounded == 0 ? 0 : rounded).ToString("0.###", CultureInfo.InvariantCulture);
     }
 
     private readonly record struct Matrix(double A, double B, double C, double D, double E, double F)

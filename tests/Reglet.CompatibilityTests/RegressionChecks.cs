@@ -309,6 +309,12 @@ internal static class RegressionChecks
         {
             var written = PdfContentWriter.Number(value);
             Require(written == Reference(value), $"number {value:R}: {written}, the format gives {Reference(value)}");
+            if (PdfContentWriter.FastNumber(value) is { } fast)
+            {
+                // Paged HTML rounds to even first; away from a midpoint that is the same.
+                var html = (Math.Round(value, 3) is var rounded && rounded == 0 ? 0 : rounded).ToString("0.###", CultureInfo.InvariantCulture);
+                Require(fast == html, $"number {value:R} in paged HTML: {fast}, the format gives {html}");
+            }
         }
     }
 

@@ -422,8 +422,22 @@ internal sealed class PdfContentWriter
 
     internal static string Number(double value)
     {
-        // Thousandths written by hand: the custom format string was a large part of writing a page. Near a midpoint
-        // the format's 15-digit rounding may decide differently, so there (and for huge values or NaN) it is used.
+        if (FastNumber(value) is { } fast)
+        {
+            return fast;
+        }
+
+        var text = value.ToString("0.###", CultureInfo.InvariantCulture);
+        return text is "-0" or "" ? "0" : text;
+    }
+
+    /// <summary>
+    /// Thousandths written by hand: the custom format string was a large part of writing a page. Near a midpoint the
+    /// format's 15-digit rounding (or a rounding to even) may decide differently, so there, and for huge values or NaN,
+    /// it gives null.
+    /// </summary>
+    internal static string? FastNumber(double value)
+    {
         var scaled = value * 1000;
         if (Math.Abs(scaled) < 1e9 && Math.Abs(scaled - Math.Floor(scaled) - 0.5) > 1e-4)
         {
@@ -469,7 +483,6 @@ internal sealed class PdfContentWriter
             return new string(buffer[position..]);
         }
 
-        var text = value.ToString("0.###", CultureInfo.InvariantCulture);
-        return text is "-0" or "" ? "0" : text;
+        return null;
     }
 }

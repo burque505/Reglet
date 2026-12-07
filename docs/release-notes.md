@@ -65,7 +65,8 @@ continues a list of the same numbering, as Word saves plain text; it numbered ev
 - Faster PDF and paged HTML. A document with a table of contents, a page count ("page x of y") or page references was
   laid out three times and is now laid out twice: the last counting pass becomes the document once its numbers are
   stable (it is kept in memory for that). Text without right-to-left letters skips the bidi algorithm, and numbers in
-  content streams are formatted by hand. A 4,000-row table with "page x of y" went from 1.0 s to 0.57 s as PDF.
+  content streams and paged HTML are formatted by hand. A 4,000-row table with "page x of y" went from 1.0 s to 0.57 s
+  as PDF and from 1.14 s to 0.72 s as paged HTML.
 - In the browser (WebAssembly) `WriteAsync` and `WriteHtmlAsync` for PDF and paged HTML no longer freeze the page:
   the layout gives control back about every 50 ms (between blocks, table rows and list items), so the browser draws
   and reacts, and a cancelled token stops the write between pages. Outside the browser nothing changes: a seekable
