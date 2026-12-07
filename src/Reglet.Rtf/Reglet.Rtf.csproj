@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>RTF (Rich Text Format 1.9) writer for Reglet.</Description>
+    <Description>RTF (Rich Text Format 1.9) writer and reader for Reglet.</Description>
   </PropertyGroup>
 
   <ItemGroup>

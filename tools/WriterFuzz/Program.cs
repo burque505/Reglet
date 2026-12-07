@@ -69,8 +69,8 @@ for (var seed = first; seed < first + count; seed++)
             Report(seed, "check " + format, exception);
         }
 
-        // HTML is not read back here; RTF is written only (ADR-0053 phase 4).
-        if (format is DocumentFormat.Html or DocumentFormat.Rtf)
+        // HTML is not read back here.
+        if (format is DocumentFormat.Html)
         {
             continue;
         }

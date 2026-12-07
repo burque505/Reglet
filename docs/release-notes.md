@@ -46,7 +46,13 @@ await DocumentWriter.WriteAsync(DocumentReader.Read("report.docx").Document, "re
 
 Formatting, styles, lists, tables with merged and nested cells, pictures, links, fields, footnotes, comments, tracked
 changes, headers, footers and sections come through; LibreOffice and TextEdit read them. What RTF has no form for here
-(charts, equations, shapes, form fields) is reported. Reading RTF follows in a later release.
+(charts, equations, shapes, form fields) is reported.
+
+RTF files are read as well (ADR-0053 phase 5):
+`DocumentReader.Read("letter.rtf")`. Text in any Windows code page or Unicode, formatting, headings, lists, tables with
+merged and nested cells, PNG and JPEG pictures, links, fields, bookmarks, footnotes, comments, tracked changes,
+headers, footers, sections and document properties come into the model; WMF and EMF pictures, shapes and text boxes
+are reported.
 
 The plain text writer now numbers list items in the format and from the start of their level (`a.`, `II.`, `5.`), and
 continues a list of the same numbering, as Word saves plain text; it numbered every list `1.`, `2.` before.

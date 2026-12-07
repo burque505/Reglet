@@ -90,7 +90,9 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             rtf.Append(@"\red").Append(color.Red).Append(@"\green").Append(color.Green).Append(@"\blue").Append(color.Blue).Append(';');
         }
 
-        rtf.Append("}\n").Append(styles).Append(lists);
+        // The default character formatting, so a reader knows the size the runs are written against.
+        rtf.Append("}\n{\\*\\defchp\\f0\\fs").Append(Math.Max(1, (int)Math.Round(document.Defaults.FontSize.Points * 2))).Append("}\n");
+        rtf.Append(styles).Append(lists);
         if (_authors.Count > 1)
         {
             rtf.Append(@"{\*\revtbl");
@@ -933,6 +935,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         // A note's paragraphs are not in the table or list around its reference.
         var (depth, inBody, last) = (_tableDepth, _inBody, _lastParagraphEnd);
         (_tableDepth, _inBody) = (0, false);
+        _pendingBreak = null;
         var marked = false;
         using (_spacing.EnterCompact())
         {
@@ -956,7 +959,8 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             }
         }
 
-        (_tableDepth, _inBody, _lastParagraphEnd) = (depth, inBody, last);
+        // A break left at the end of the note has no paragraph after it in the note; it must not move into the text.
+        (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak) = (depth, inBody, last, null);
         _out.Append('}');
     }
 

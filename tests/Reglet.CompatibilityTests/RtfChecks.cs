@@ -5,7 +5,7 @@ using Reglet;
 /// <summary>RTF written (ADR-0053 phase 4): the structure of the file, the facade, and what LibreOffice and macOS read.</summary>
 internal static class RtfChecks
 {
-    private const string Soffice = "/Applications/LibreOffice.app/Contents/MacOS/soffice";
+    internal const string Soffice = "/Applications/LibreOffice.app/Contents/MacOS/soffice";
 
     internal static int Run()
     {
@@ -36,7 +36,7 @@ internal static class RtfChecks
         }
     }
 
-    private const string Unicode = "Grüße – Ελληνικά 日本語 😀";
+    internal const string Unicode = "Grüße – Ελληνικά 日本語 😀";
 
     private static void EscapesText()
     {
@@ -54,7 +54,7 @@ internal static class RtfChecks
     private static ListBlock Bullets(params ListItem[] items) => new("Bullets", items);
 
     /// <summary>A document with every kind of content the writer maps.</summary>
-    private static PortableDocument Sample()
+    internal static PortableDocument Sample()
     {
         var nested = new TableBlock([new TableRow(new TableCell("inner 1"), new TableCell("inner 2"))]);
         var table = new TableBlock(
@@ -190,17 +190,7 @@ internal static class RtfChecks
             var path = Path.Combine(directory.FullName, "sample.rtf");
             DocumentWriter.WriteAsync(Sample(), path).GetAwaiter().GetResult();
             Require(File.ReadAllText(path).StartsWith(@"{\rtf1", StringComparison.Ordinal), "written through the facade");
-            var refused = false;
-            try
-            {
-                DocumentReader.Read(path);
-            }
-            catch (UnsupportedFeatureException)
-            {
-                refused = true;
-            }
-
-            Require(refused, "reading RTF is refused until phase 5");
+            CheckSample(DocumentReader.Read(path).Document, "read through the facade");
             var wrongOptions = false;
             try
             {
@@ -257,44 +247,51 @@ internal static class RtfChecks
                 process.WaitForExit(120_000);
             }
 
-            var document = DocumentReader.Read(Path.Combine(work.FullName, "sample.docx")).Document;
-            var blocks = document.Sections[0].Blocks;
-            Require(document.Sections.Count == 2 && document.Sections[1].Orientation == PageOrientation.Landscape, "two sections, the second landscape: " + document.Sections.Count);
-            Require(blocks[0] is Heading { Level: HeadingLevel.Level1 } heading && Text(heading.Inlines) == "Report title", "the heading: " + blocks[0]);
-            var styled = (Paragraph)blocks[1];
-            var runs = styled.Inlines.OfType<TextRun>().ToList();
-            Require(Text(styled.Inlines).Contains(Unicode, StringComparison.Ordinal), "Unicode text: " + Text(styled.Inlines));
-            Require(runs.Any(run => run.Text == "bold" && run.Bold == true) && runs.Any(run => run.Text == "italic" && run.Italic == true), "bold and italic");
-            Require(runs.Any(run => run.Text == "red 14pt" && run.Color == Color.FromHex("#CC0000") && run.FontSize?.Points == 14), "colour and size");
-            Require(runs.Any(run => run.Text == "mono" && run.FontFamily == "Courier New"), "font");
-            Require(runs.Any(run => run.Text == "2" && run.Baseline == TextBaseline.Superscript), "superscript");
-            Require(styled.Style.Alignment == TextAlignment.Justify && Math.Abs((styled.Style.LeftIndent?.Points ?? 0) - 18) < 0.1, "alignment and indent");
-            var links = (Paragraph)blocks[2];
-            Require(links.Inlines.OfType<Hyperlink>().Any(link => link.Target == "https://example.com/a?b=1"), "the link");
-            Require(links.Inlines.OfType<Footnote>().Any(note => Text(((Paragraph)note.Blocks[0]).Inlines).Contains("The footnote text.", StringComparison.Ordinal)), "the footnote");
-            Require(links.Inlines.OfType<Bookmark>().Any(bookmark => bookmark.Name == "target"), "the bookmark");
-            var lists = blocks.OfType<ListBlock>().ToList();
-            Require(lists.Count > 0 && document.Numbering.Any(definition => definition.Name == lists[0].NumberingName && definition.Levels[0].Kind == ListKind.Number), "a numbered list");
-            Require(lists.Sum(list => list.Items.Count) >= 3, "the list items: " + lists.Sum(list => list.Items.Count));
-            var table = blocks.OfType<TableBlock>().First();
-            Require(table.Rows.Count == 3 && table.Rows[0].IsHeader, "the table rows and its header: " + table.Rows.Count);
-            Require(table.Rows[1].Cells[0].ColumnSpan == 2 && table.Rows[1].Cells[1].RowSpan == 2, "merged cells");
-            Require(table.Rows[1].Cells[0].Background == Color.FromHex("#FFEE88"), "cell background");
-            Require(table.Rows[2].Cells.Any(cell => cell.Blocks.OfType<TableBlock>().Any()), "the nested table");
-            Require(blocks.OfType<ImageBlock>().Any() || blocks.OfType<Paragraph>().Any(paragraph => paragraph.Inlines.OfType<InlineImage>().Any()), "the picture");
-            var review = blocks.OfType<Paragraph>().First(paragraph => Text(paragraph.Inlines).StartsWith("Reviewed", StringComparison.Ordinal));
-            Require(review.Inlines.OfType<Comment>().Any(comment => comment.Author == "Ann Example" && comment.Paragraphs[0] == "Check this."), "the comment");
-            Require(review.Inlines.OfType<TrackedChange>().Any(change => change.Kind == TrackedChangeKind.Insertion && change.Author == "Bob"), "the insertion");
-            Require(review.Inlines.OfType<TrackedChange>().Any(change => change.Kind == TrackedChangeKind.Deletion), "the deletion");
-            Require(document.Sections[0].Header is { } header && header.Blocks.OfType<Paragraph>().Any(paragraph => paragraph.Inlines.OfType<PageNumberField>().Any()), "the header with its page number");
-            Require(Math.Abs(document.Sections[0].Margins.Left.Points - Length.FromCentimeters(2).Points) < 0.5, "the margins");
-            Require(document.Metadata.Title == "RTF sample", "the title");
+            CheckSample(DocumentReader.Read(Path.Combine(work.FullName, "sample.docx")).Document, "LibreOffice");
         }
         finally
         {
             work.Delete(recursive: true);
         }
     }
+
+    /// <summary>The sample as a reader gives it back: the RTF written by Reglet, or the file LibreOffice made of it.</summary>
+    internal static void CheckSample(PortableDocument document, string what, bool headerRow = true)
+    {
+        var blocks = document.Sections[0].Blocks;
+        Require(what, document.Sections.Count == 2 && document.Sections[1].Orientation == PageOrientation.Landscape, "two sections, the second landscape: " + document.Sections.Count);
+        Require(what, blocks[0] is Heading { Level: HeadingLevel.Level1 } heading && Text(heading.Inlines) == "Report title", "the heading: " + blocks[0]);
+        var styled = (Paragraph)blocks[1];
+        var runs = styled.Inlines.OfType<TextRun>().ToList();
+        Require(what, Text(styled.Inlines).Contains(Unicode, StringComparison.Ordinal), "Unicode text: " + Text(styled.Inlines));
+        Require(what, runs.Any(run => run.Text == "bold" && run.Bold == true) && runs.Any(run => run.Text == "italic" && run.Italic == true), "bold and italic");
+        Require(what, runs.Any(run => run.Text == "red 14pt" && run.Color == Color.FromHex("#CC0000") && run.FontSize?.Points == 14), "colour and size");
+        Require(what, runs.Any(run => run.Text == "mono" && run.FontFamily == "Courier New"), "font");
+        Require(what, runs.Any(run => run.Text == "2" && run.Baseline == TextBaseline.Superscript), "superscript");
+        Require(what, styled.Style.Alignment == TextAlignment.Justify && Math.Abs((styled.Style.LeftIndent?.Points ?? 0) - 18) < 0.1, "alignment and indent");
+        var links = (Paragraph)blocks[2];
+        Require(what, links.Inlines.OfType<Hyperlink>().Any(link => link.Target == "https://example.com/a?b=1"), "the link");
+        Require(what, links.Inlines.OfType<Footnote>().Any(note => Text(((Paragraph)note.Blocks[0]).Inlines).Contains("The footnote text.", StringComparison.Ordinal)), "the footnote");
+        Require(what, links.Inlines.OfType<Bookmark>().Any(bookmark => bookmark.Name == "target"), "the bookmark");
+        var lists = blocks.OfType<ListBlock>().ToList();
+        Require(what, lists.Count > 0 && document.Numbering.Any(definition => definition.Name == lists[0].NumberingName && definition.Levels[0].Kind == ListKind.Number), "a numbered list");
+        Require(what, lists.Sum(list => list.Items.Count) >= 3, "the list items: " + lists.Sum(list => list.Items.Count));
+        var table = blocks.OfType<TableBlock>().First();
+        Require(what, table.Rows.Count == 3 && (table.Rows[0].IsHeader || !headerRow), "the table rows and its header: " + table.Rows.Count);
+        Require(what, table.Rows[1].Cells[0].ColumnSpan == 2 && table.Rows[1].Cells[1].RowSpan == 2, "merged cells");
+        Require(what, table.Rows[1].Cells[0].Background == Color.FromHex("#FFEE88"), "cell background");
+        Require(what, table.Rows[2].Cells.Any(cell => cell.Blocks.OfType<TableBlock>().Any()), "the nested table");
+        Require(what, blocks.OfType<ImageBlock>().Any() || blocks.OfType<Paragraph>().Any(paragraph => paragraph.Inlines.OfType<InlineImage>().Any()), "the picture");
+        var review = blocks.OfType<Paragraph>().First(paragraph => Text(paragraph.Inlines).StartsWith("Reviewed", StringComparison.Ordinal));
+        Require(what, review.Inlines.OfType<Comment>().Any(comment => comment.Author == "Ann Example" && comment.Paragraphs[0] == "Check this."), "the comment");
+        Require(what, review.Inlines.OfType<TrackedChange>().Any(change => change.Kind == TrackedChangeKind.Insertion && change.Author == "Bob"), "the insertion");
+        Require(what, review.Inlines.OfType<TrackedChange>().Any(change => change.Kind == TrackedChangeKind.Deletion), "the deletion");
+        Require(what, document.Sections[0].Header is { } header && header.Blocks.OfType<Paragraph>().Any(paragraph => paragraph.Inlines.OfType<PageNumberField>().Any()), "the header with its page number");
+        Require(what, Math.Abs(document.Sections[0].Margins.Left.Points - Length.FromCentimeters(2).Points) < 0.5, "the margins");
+        Require(what, document.Metadata.Title == "RTF sample", "the title");
+    }
+
+    private static void Require(string what, bool condition, string message) => Require(condition, what + ": " + message);
 
     /// <summary>The findings of the phase audit, each with its case.</summary>
     private static void KeepsAuditCases()

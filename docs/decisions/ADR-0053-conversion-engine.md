@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 4 done.
+phase. Phases 1 to 5 done.
 
 ## Context
 
@@ -151,8 +151,7 @@ model that is already there.
 ## Phase 4: RTF written (2026-12-07)
 
 - **Package `Reglet.Rtf`** (Core only, in the facade) with `RtfDocumentWriter` and `RtfWriteOptions`;
-  `DocumentFormat.Rtf` (`.rtf`). Reading follows in phase 5: until then `DocumentReader` refuses `.rtf` with an
-  `UnsupportedFeatureException`. The MCP tools `create_document` and `convert_document` write `.rtf`.
+  `DocumentFormat.Rtf` (`.rtf`). Reading followed in phase 5. The MCP tools `create_document` and `convert_document` write `.rtf`.
 - **The file** is RTF 1.9 in ASCII: `\ansicpg1252`, everything beyond ASCII as `\uN?` (`\uc1`), so readers without
   Unicode show `?` instead of wrong characters. Fonts, colours, lists and revision authors are collected while the body
   is written, and the header tables hold what the body used.
@@ -202,6 +201,64 @@ model that is already there.
   with a backslash was cut; a semicolon in a font, style or author name ended its entry. Also: a list in a table cell
   starts at the top level again, overlapping tracked changes give a run to the change opened last, and the plain text
   writer keeps writing a list without a numbering definition as bullets.
+
+## Phase 5: RTF read (2026-12-07)
+
+- **`RtfDocumentReader`** in `Reglet.Rtf`; `DocumentReader` reads `.rtf` and the MCP tools `read_document` and
+  `convert_document` take it. One pass over the bytes with a stack of group states (character and paragraph formatting,
+  destination, the context: body, note or header), no tree of the file in memory; a second pass only when the file
+  has comments with a range, to know each comment before its range starts.
+- **Text:** `\ansicpg`, the font's `\fcharset` and `\mac` pick the code page for `\'hh` (Windows code pages through
+  `CodePagesEncodingProvider`, double-byte ones included); `\u` with the fallback skipped by `\uc`, surrogate pairs;
+  `\upr` takes its Unicode part; special characters (`\~`, `\-`, `\_`, dashes, quotes, `\tab`, `\line`); control
+  characters are dropped, a lone surrogate becomes U+FFFD.
+- **Formatting:** runs with font, size, colour, bold, italic, underline, strike, caps, small caps, hidden, super- and
+  subscript, raised and lowered text, spacing, highlight and language; a value equal to the document default
+  (`\deff`, `\defchp`) is not repeated in every run. Paragraphs with alignment, indents, spacing, line spacing, keep
+  options, tab stops, borders and shading; a heading by `\outlinelevel`, the style's outline level or a style named
+  `heading N`; the paragraph's style name.
+- **Lists** from the list and override tables (format, start, level text, indent per level), and WordPad's older
+  `\pn` lists; a paragraph after an item with the item's text indent continues it. **Tables:** the grid is the union of
+  all `\cellx` edges, so a wider cell spans columns; `\clmgf`/`\clmrg` and `\clvmgf`/`\clvmrg` merge; nested tables
+  from `\itap`, `\nestcell`, `\nestrow` and `\nesttableprops`; header rows, row heights, cell backgrounds, vertical
+  alignment and borders (one table border when all cells agree); Word's default position (`\trleft` = -gap) is no
+  indent. **Pictures:** PNG and JPEG from `\pict` in hex or `\bin`, with size and scale; the `\shppict` picture wins
+  over its `\nonshppict` fallback; WMF, EMF and other kinds are reported (phase 6).
+- **Fields:** `HYPERLINK` (with `\l`) becomes a link if the target is allowed (as the other readers decide), `PAGE`,
+  `NUMPAGES`, `DATE` without a picture switch, `PAGEREF`, `DOCPROPERTY`, `DOCVARIABLE` and `XE` their inlines, any
+  other field keeps its code and result. A `TOC` field without entries becomes a table of contents; one with entries
+  stays as their text, with a warning. Bookmarks (a range or a point), footnotes and endnotes, comments with author,
+  initials, text and range (`\atrfstart`/`\atrfend`) or at a point, tracked insertions and deletions with author and
+  date (`\revtbl`, DTTM). Headers and footers (first page with `\titlepg`, even pages with `\facingp`) carry over
+  to the next section as in Word, an empty one ends them; sections with page size, orientation, margins, columns,
+  line numbers, page numbering and start type; title, subject, author, keywords, creation date, language, custom
+  properties (`\userprops`) and document variables.
+- **Limits** (`docs/hardening.md`): source size as for every reader, groups 1024 deep, tables 64 deep, text, blocks
+  and table cells as `ResourceLimits`, pictures by the media budget; a file that does not start with `{\rtf` is
+  refused. Everything else damaged is read as far as it goes: a missing `}` closes at the end.
+- **Checks:** `RtfReadChecks`: the phase 4 sample written by Reglet, by LibreOffice (from the DOCX) and by macOS
+  (`textutil`, from the DOCX) read back with its features (LibreOffice's RTF drops the header row mark, its DOCX keeps
+  it); hand-written RTF for code pages and Shift-JIS, `\u`/`\uc`, special characters, paragraph formatting, Word's
+  table layout, WordPad lists, a list continuation, fields, a point comment, header inheritance and first-page headers,
+  `\bin` pictures and a metafile; 1,500 damaged copies of the sample (bytes changed, cut, pieces of RTF inserted)
+  each read or refused with a `DocumentValidationException` in under 2 s; 200,000 paragraphs in 0.3 s and 20,000 rows
+  in 0.2 s. The writer fuzzer reads every RTF it writes (3,000 seeds, no finding); its documents keep their words
+  through RTF except where the writer reports or cannot place content (nested notes, comments in notes, a cell beyond
+  the grid) and where RTF has no grid of its own (a span over columns no row splits reads as one column). The gallery's
+  37 readable DOCX files written as RTF by Reglet read back with the same words as the DOCX; written by LibreOffice,
+  36 do (LibreOffice writes the form example's fields as plain text). RTF saved by Word itself is not checked yet.
+- **Found on the way:** the writer now writes `\defchp` with the default font size (readers otherwise assume 12 pt)
+  and drops a page or column break left at the end of a footnote instead of moving it into the text after it. The
+  list collector of the DOCX reader moved to Core (`BlockCollector`) and is shared.
+- **Audit** (after the phase, by an independent review with 30,000 mutated files): seven findings fixed with a test
+  each: row definitions with thousands of `\cellx` edges made every row that wide outside the cell limit (now at most
+  1,000 edges a row, and the cells they add count, as do the tables nested cells open); each `\tx` copied the tab stops
+  before it (at most 64 a paragraph, as in Word); a group inside a style or font entry (Word's `\keycode`, `\panose`)
+  started a new entry, so a style with a keyboard shortcut made body text a heading and a Japanese font lost its
+  character set; page and column breaks and sections did not count against the block limit; an index entry the model
+  refuses, a negative space before and more than 12 columns rejected the whole file (now a warning or the nearest
+  value); a picture in a field result (`INCLUDEPICTURE`) was replaced by the field. Not changed: a field nested in a
+  field's code joins its result into the outer code.
 
 ## Consequences
 

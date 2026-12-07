@@ -39,6 +39,9 @@ The readers treat every file as untrusted:
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object
   streams must not themselves be compressed. A stack overflow, which would terminate the
   process, is thereby excluded.
+- **RTF:** a file must start with `{\rtf`; groups nest at most 1024 deep and tables 64 deep; text, blocks and
+  table cells are bounded as `ResourceLimits` gives them, pictures (hex or `\bin`) by the media budget above. The
+  reader keeps no tree of the file, so a damaged file costs one pass: an unclosed group closes at the end of the file.
 - **Style chains:** DOCX `w:basedOn` and ODT `style:parent-style-name` chains are resolved once
   per style, iteratively and memoized, so a file with tens of thousands of chained styles reads in
   linear time without a deep recursion; a missing or cyclic parent ends the chain.

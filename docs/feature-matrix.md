@@ -877,7 +877,7 @@ placed by their offsets; written on the diagram path.
 
 ## RTF
 
-[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 4: RTF 1.9 written (`DocumentFormat.Rtf`, `.rtf`) in a new project `Reglet.Rtf` (depends on `Core` only).
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 4: RTF 1.9 written (`DocumentFormat.Rtf`, `.rtf`) in a new project `Reglet.Rtf` (depends on `Core` only); phase 5: read (`RtfDocumentReader`).
 
 - [x] Paragraphs and runs with their resolved formatting; style sheet with Normal, headings and named paragraph styles
 - [x] Lists through the list table (nine levels, format, start, suffix), with `\listtext` for readers without lists
@@ -886,8 +886,9 @@ placed by their offsets; written on the diagram path.
 - [x] Comments with their range, tracked insertions and deletions, headers and footers (first, even), sections, metadata
 - [x] Checked with LibreOffice (read back as DOCX) and macOS TextEdit; the gallery's documents; writer fuzzing (`RtfChecks`)
 - [ ] Not written (reported): page borders, cropping, charts, equations, shapes, positioned areas, form fields, diagrams, embedded objects; a table of contents is a field without entries
-- [ ] Checked in Word
-- [ ] RTF read (phase 5)
+- [x] Checked in Word (2026-12-07)
+- [x] Read: code pages and Unicode, character and paragraph formatting, headings, lists (list table and WordPad's `\pn`), tables with merged and nested cells, PNG and JPEG pictures, links, fields, bookmarks, footnotes, comments, tracked changes, headers and footers, sections, metadata (`RtfReadChecks`: Reglet's, LibreOffice's and macOS's RTF, damaged files)
+- [ ] Not read (reported): WMF/EMF pictures (phase 6), shapes and text boxes, embedded objects (their picture is read), a table of contents with entries (read as text)
 - [ ] Swift port
 
 ## MCP server
@@ -907,7 +908,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written: [RTF](#rtf)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

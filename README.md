@@ -2,10 +2,10 @@
 
 <h1 align="center">Reglet</h1>
 
-<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF, HTML and Markdown files, write RTF and fill PDF forms in .NET — with no dependencies.</b></p>
+<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files and fill PDF forms in .NET — with no dependencies.</b></p>
 
 Reglet builds documents from one format-neutral model and writes them as **DOCX** (Word), **ODT** (LibreOffice),
-**PDF**, **HTML**, **Markdown**, plain text and **RTF**. It reads the same formats back (RTF not yet), so it also converts between them. Beside documents it writes
+**PDF**, **HTML**, **Markdown**, plain text and **RTF**. It reads the same formats back, so it also converts between them. Beside documents it writes
 and reads **workbooks** for Excel (XLSX) and LibreOffice Calc (ODS), and it **validates** DOCX, XLSX, ODT, ODS and PDF
 files against their standards. It
 needs nothing but the .NET base class library: no Office installation, no LibreOffice, no browser, no native
@@ -97,7 +97,7 @@ silently.
 | PDF | Embedded fonts with an East Asian font and fallback fonts for characters the named font lacks, PDF/A, encryption, digital signatures (incl. PAdES), form fields (written, and existing forms read, filled and flattened with `PdfForm`), watermarks, merge and split, text extraction, structure recovery (PDF to DOCX), pages drawn at fixed coordinates with text measurement (`PdfCanvas`), inspection of fonts and images for tests |
 | HTML | Simple editable HTML in and out (`<style>` rules by type, class and id applied; margins as paragraph spacing, `table-layout: fixed`, absolute table widths; `HtmlDocumentReader.ToXhtml` turns HTML 4 into XHTML; form controls as fillable form fields; tables read as a browser shows them, with percent column widths; page number fields read from `<span data-field="page">`); a page-faithful preview with the PDF's layout and embedded fonts, as a page or a fragment for a host page |
 | Markdown and text | Markdown in and out: CommonMark (651 of the 652 spec examples) with GitHub tables, strikethrough, task lists and autolinks; read the way HTML is read, written with emphasis, links, lists, code blocks, quotes, pipe tables and images as `data:` URIs. Plain text as Word reads and saves it: a line per paragraph, list markers, tab-separated cells (`Reglet.Markdown`, ADR-0053) |
-| RTF | Rich Text Format written from the same model: formatting, styles, lists, tables with merged and nested cells, pictures, links, fields, footnotes, comments, tracked changes, headers, footers and sections; checked with LibreOffice and TextEdit (`Reglet.Rtf`, ADR-0053) |
+| RTF | Rich Text Format written from and read into the same model: formatting, styles, lists, tables with merged and nested cells, pictures, links, fields, footnotes, comments, tracked changes, headers, footers and sections; checked with Word, LibreOffice and TextEdit; RTF from LibreOffice, TextEdit, WordPad-style lists and Word-style tables is read (`Reglet.Rtf`, ADR-0053) |
 | Word XML | Flat OPC (Word's "Word XML Document", `.xml`): read and written like DOCX, or converted to and from DOCX part by part (`DocxFlatOpc`) |
 | Security | Encrypted DOCX and ODT, signed DOCX and ODT, limits against malicious input |
 | Validation | `DocumentValidator` checks DOCX, XLSX, ODT/ODS and PDF files for what Word, Excel, LibreOffice and PDF readers reject: package structure, content types and relationships, the ECMA-376 schemas with Office's markup compatibility, ODF mimetype, manifest and the ODF 1.3/1.4 RELAX NG schemas, PDF cross-references, page tree, content streams and fonts; findings with part and line (`Reglet.Validation`) |

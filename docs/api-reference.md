@@ -25,11 +25,11 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Markdown = 4` — Markdown: CommonMark with the GitHub tables, strikethrough, task list and autolink extensions (`.md`, ADR-0053).
 - `Text = 5` — Plain text, a line per paragraph (`.txt`, ADR-0053).
 - `FlatOpc = 6` — Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (`.xml`, ADR-0053).
-- `Rtf = 7` — Rich Text Format 1.9 (`.rtf`, ADR-0053); written only, reading follows in a later phase.
+- `Rtf = 7` — Rich Text Format 1.9 (`.rtf`, ADR-0053), read and written.
 
 #### DocumentReader
 
-`static class DocumentReader` — entry point of the library: reads a DOCX, ODT, PDF, HTML, Markdown or text file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
+`static class DocumentReader` — entry point of the library: reads a DOCX, ODT, PDF, HTML, Markdown, RTF or text file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
 
 - `static DocumentFormat FormatFromPath(string path)` — Determines the source format from a file extension (normalized).
 - `static ReadResult Read(string path, CancellationToken cancellationToken = default)` — Reads a file into the content model based on the file extension.
@@ -2685,6 +2685,13 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 ## Reglet.Rtf
 
 ### Reglet
+
+#### RtfDocumentReader
+
+`sealed class RtfDocumentReader : IDocumentReader` — Reads RTF into a `PortableDocument` (ADR-0053 phase 5): paragraphs and headings with their character and paragraph formatting, lists (list table and the older `\pn` lists), tables with merged and nested cells, PNG and JPEG pictures, links, bookmarks, fields with their result, footnotes and endnotes, comments, tracked changes, headers and footers, sections and document properties. What the model cannot hold is reported as a warning.
+
+- `new RtfDocumentReader()`
+- `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
 
 #### RtfDocumentWriter
 
