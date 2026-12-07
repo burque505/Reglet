@@ -37,6 +37,11 @@ The readers treat every file as untrusted:
 - **EMF and WMF:** the SVG a metafile becomes is limited to `MaxImageBytes` and the bitmaps of one picture to
   `MaxImagePixels` together; 1,024 saved device contexts and 16 nested clipping regions are kept, damaged records are
   skipped with a warning and a record size past the end stops the picture.
+- **PDF pages as images:** the image is limited to `MaxImagePixels`; one page may cost a billion units of work (a
+  pixel or edge crossing one, an operator 16, a form 10,000 plus its bytes), after which the rest is left out with a
+  warning; a path keeps a million points, a fill or stroke four million once flattened and outlined, clip masks 256 MB
+  a page, 1,024 graphics states are saved, forms nest 16 deep, a dash pattern has at most 64 entries and a subpath at
+  most 200,000 dash pieces (more draw it solid).
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

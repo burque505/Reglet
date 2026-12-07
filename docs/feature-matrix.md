@@ -875,6 +875,16 @@ placed by their offsets; written on the diagram path.
 - [ ] Not decoded: TIFF with JPEG or fax compression, separate planes, floating point; animation (first frame only)
 - [ ] Swift port
 
+## Rasterizer
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 7a: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
+
+- [x] `PdfRasterizer.RenderPage`/`RenderPages`/`CountPages`: any PDF's pages at a resolution, crop box and rotation
+- [x] Filled and stroked paths with anti-aliasing, non-zero and even-odd, caps, joins, miter limit, dashes, hairlines and stroke adjustment; clipping; form XObjects; annotation appearances; grey, RGB, CMYK, ICC, indexed colours; constant opacity
+- [x] Limits for pixels, work, path size, nesting; hand-made pages, hostile and damaged files, comparison with poppler (`RasterChecks`)
+- [ ] Text (7b); images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c)
+- [ ] Swift port
+
 ## EMF and WMF
 
 [ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 6: metafiles are read as SVG and drawn in the PDF as vectors.
@@ -919,7 +929,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image, paths: [Rasterizer](#rasterizer)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

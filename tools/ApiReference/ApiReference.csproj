@@ -13,6 +13,7 @@
     <ProjectReference Include="..\..\src\Reglet.Xlsx\Reglet.Xlsx.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Ods\Reglet.Ods.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Validation\Reglet.Validation.csproj" />
+    <ProjectReference Include="..\..\src\Reglet.Imaging\Reglet.Imaging.csproj" />
   </ItemGroup>
 
 </Project>

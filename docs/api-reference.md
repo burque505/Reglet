@@ -2709,6 +2709,37 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `new RtfWriteOptions()`
 - `static RtfWriteOptions Default { get; }` — The default options.
 
+## Reglet.Imaging
+
+### Reglet
+
+#### PdfPageImage
+
+`sealed record PdfPageImage` — A page drawn as a PNG image.
+
+- `new PdfPageImage(byte[] Png, int Width, int Height, IReadOnlyList<ReadWarning> Warnings)` — A page drawn as a PNG image.
+- `byte[] Png { get; init; }` — The PNG file: RGB on white, no transparency.
+- `int Width { get; init; }` — Its width in pixels.
+- `int Height { get; init; }` — Its height in pixels.
+- `IReadOnlyList<ReadWarning> Warnings { get; init; }` — What the page holds and the image leaves out.
+
+#### PdfRasterOptions
+
+`sealed record PdfRasterOptions` — Options for `PdfRasterizer`.
+
+- `new PdfRasterOptions()`
+- `static PdfRasterOptions Default { get; }` — The default options: 96 pixels an inch, no password.
+- `double Resolution { get; init; }` — Pixels an inch (1 to 2,400); 96 by default, as a screen shows a page at 100 %.
+- `string? Password { get; init; }` — The password of an encrypted PDF, or null.
+
+#### PdfRasterizer
+
+`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phase 7a): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity. Text, images, shadings and patterns are not drawn yet and are reported.
+
+- `static int CountPages(Stream pdf, PdfRasterOptions? options = null)` — Counts the pages of a PDF.
+- `static PdfPageImage RenderPage(Stream pdf, int pageNumber, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws one page.
+- `static IReadOnlyList<PdfPageImage> RenderPages(Stream pdf, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws every page.
+
 ## Reglet.Fonts
 
 ### Reglet

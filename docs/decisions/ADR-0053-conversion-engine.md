@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 6 done.
+phase. Phases 1 to 6 and 7a done.
 
 ## Context
 
@@ -312,6 +312,47 @@ model that is already there.
   not count against the size limit; a full WMF object table was searched for each new object (now a set of free
   slots). The PDF also converted an object's SVG preview again each time it was laid out. Not changed: an ODT
   preview is parsed as SVG before it is decoded.
+
+## Phase 7a: Rasterizer, paths (2026-12-07)
+
+- **Package `Reglet.Imaging`** (Core, Fonts, Pdf; not in the facade) with `PdfRasterizer.RenderPage`, `RenderPages`
+  and `CountPages` (a `Stream`, `PdfRasterOptions` with resolution and password) and `PdfPageImage` (PNG, size,
+  warnings). It draws the content stream of a page, so it takes any PDF, not only Reglet's; DOCX, ODT and HTML follow
+  in 7c through the PDF writer. The MCP server gets a tool then, when a page shows its text.
+- **The rasterizer** is a scanline coverage rasterizer: 16 sample lines a pixel row, each crossed exactly in x, the
+  non-zero and even-odd rules, so edges are anti-aliased in both directions. Curves are flattened to 0.2 pixels.
+  Strokes are outlined in user space (a stretched mapping stretches the line) as polygons that all turn the same way
+  and are united by the non-zero rule: butt, round and square caps, miter (with the limit), round and bevel joins,
+  dash patterns with phase. As in Acrobat and poppler no line is thinner than a pixel, and lines up to 1.5 pixels are
+  drawn one pixel wide through pixel centres (stroke adjustment). Colours are composited over white in RGB.
+- **The content:** `q`/`Q`, `cm`, line state, `gs` (line state, dashes, constant opacity `CA`/`ca`), path operators,
+  all fill and stroke operators, `W`/`W*` (a rectangle clips by its box, any other shape by a coverage mask), grey,
+  RGB, CMYK, ICC-based (by component count), Cal, indexed, separation and DeviceN (grey by ink, reported) colours,
+  form XObjects (matrix, box, resources) and the normal appearance of visible annotations (form fields, stamps).
+  The page is the crop box, else the media box, turned by `/Rotate`; one pixel more where the size has a fraction, as
+  poppler counts.
+- **Not drawn yet (reported):** text (7b), images, shadings and patterns (7c); blend modes are drawn as Normal and
+  soft masks are not applied (7c).
+- **Limits** (`docs/hardening.md`): the image within `MaxImagePixels`; a page may cost a billion units of work
+  (a pixel or an edge crossing one, an operator 16, a form 10,000 and its bytes; then the rest is left out with a
+  warning, about 2.5 seconds on a laptop), a path a million points, a fill or stroke four million points once
+  flattened and outlined, clip masks 256 MB a page (cut to the shape's box; beyond that a clip stands in by its box),
+  1,024 saved states, forms 16 deep, dash patterns of 64 entries and 200,000 pieces a subpath.
+- **Checks:** `RasterChecks`: pixels of hand-made pages for fills, both rules, anti-aliasing, curves, colours,
+  opacity, widths, caps, joins, the miter limit, dashes, stretched and hair lines, clips, forms, annotations, rotated
+  and cropped pages, resolution; hostile pages (200,000 full-page fills, 100,000 `q`, a path of 1.1 million points,
+  3,000 shaped clips, forms drawing themselves a hundred times each, 1,024 nested shaped clips, a dashed stroke of
+  500,000 subpaths, a million annotations) end within the limits in under three seconds each; 1,500 damaged pages give an image or a `DocumentValidationException`.
+  With `REGLET_PDFTOPPM` a page of curves, rules, joins, dashes, clips and a rotation matches poppler (mean
+  difference 1.4 of 255). The 84 metafile pages of phase 6 drawn in 2 to 35 ms each at 50 dpi, their shapes as
+  poppler draws them.
+- **Audit:** six findings, all fixed: operators, forms, annotations and lookups decoded did not count as work (forms
+  drawing themselves ran exponentially); a clip mask of the whole page for each saved state; strokes and flattening
+  unbounded before the fill; the hairline test used the mean scale (a line stretched 100 times across drew one pixel
+  wide); a zero-area path of straight sides clipped as its box; coordinates near 1e308 gave NaN coverage. Smaller:
+  empty rows counted nothing, the crop box was not cut to the media box, a form without a box took the caller's
+  pending `W`. The work weights were measured in the Release build that CI runs (Debug is five times slower).
+- **Found on the way:** `PdfDocumentReader.ReadContents` is shared with the rasterizer.
 
 ## Consequences
 

@@ -1,0 +1,932 @@
+namespace Reglet;
+
+/// <summary>Runs a page's content stream onto RGB pixels (ADR-0053 phase 7a: paths, clipping, forms, colours).</summary>
+internal sealed class PdfPagePainter
+{
+    private const int MaxFormDepth = 16;
+    private const int MaxSavedStates = 1024;
+    private const int MaxOperands = 4096;
+
+    /// <summary>The points one painting operation may flatten and outline into (dashes and joins included).</summary>
+    private const int MaxShapePoints = 4_000_000;
+
+    /// <summary>The bytes of clip masks one page may allocate; further clips stand in by their bounding box.</summary>
+    private const long MaxMaskBytes = 256L * 1024 * 1024;
+
+    /// <summary>How far a curve's chords may stray from it, in pixels.</summary>
+    private const double Tolerance = 0.2;
+
+    /// <summary>The work one page may cost (pixels and edge crossings visited); a hostile file could ask for more.</summary>
+    internal static long MaxWork { get; set; } = 1_000_000_000;
+
+    private readonly PdfFile _file;
+    private readonly int _width;
+    private readonly int _height;
+    private readonly byte[] _pixels;
+    private readonly ScanlineRasterizer _raster;
+    private readonly Action<string> _warn;
+    private readonly CancellationToken _cancellationToken;
+    private GraphicsState _state = new();
+    private RasterPath _path = new();
+    private bool? _pendingClip;
+    private long _work;
+    private long _operations;
+    private long _maskBytes;
+    private bool _stopped;
+
+    public PdfPagePainter(PdfFile file, int width, int height, Action<string> warn, CancellationToken cancellationToken)
+    {
+        _file = file;
+        _width = width;
+        _height = height;
+        _pixels = new byte[(long)width * height * 3];
+        Array.Fill(_pixels, (byte)255);
+        _raster = new ScanlineRasterizer(width, height);
+        _warn = warn;
+        _cancellationToken = cancellationToken;
+    }
+
+    private sealed class GraphicsState
+    {
+        public Affine Ctm = Affine.Identity;
+        public ColorSpace FillSpace = ColorSpace.Gray;
+        public ColorSpace StrokeSpace = ColorSpace.Gray;
+        public (double R, double G, double B)? FillColor = (0, 0, 0);
+        public (double R, double G, double B)? StrokeColor = (0, 0, 0);
+        public double LineWidth = 1;
+        public int Cap;
+        public int Join;
+        public double MiterLimit = 10;
+        public double[] Dashes = [];
+        public double DashPhase;
+        public double FillAlpha = 1;
+        public double StrokeAlpha = 1;
+
+        /// <summary>The clip as a rectangle in pixels and, for any other shape, a coverage mask.</summary>
+        public (double X0, double Y0, double X1, double Y1)? ClipBox;
+        public Mask? ClipMask;
+
+        public GraphicsState Clone() => (GraphicsState)MemberwiseClone();
+    }
+
+    /// <summary>Clip coverage for the pixels of a box; outside it nothing is visible.</summary>
+    private sealed record Mask(int X, int Y, int Width, int Height, byte[] Data)
+    {
+        public byte At(int x, int y)
+            => x >= X && x < X + Width && y >= Y && y < Y + Height ? Data[(long)(y - Y) * Width + (x - X)] : (byte)0;
+    }
+
+    /// <summary>A colour space as far as the rasterizer maps it to RGB.</summary>
+    private sealed record ColorSpace(string Kind, int Components, ColorSpace? Base = null, int High = 0, byte[]? Lookup = null)
+    {
+        public static readonly ColorSpace Gray = new("Gray", 1);
+        public static readonly ColorSpace Rgb = new("RGB", 3);
+        public static readonly ColorSpace Cmyk = new("CMYK", 4);
+        public static readonly ColorSpace Pattern = new("Pattern", 0);
+
+        public double[] Initial => Kind switch
+        {
+            "CMYK" => [0, 0, 0, 1],
+            "Spot" => Enumerable.Repeat(1.0, Components).ToArray(),
+            _ => new double[Components],
+        };
+    }
+
+    public void Run(byte[] content, PdfDictionary? resources, Affine device)
+    {
+        _state = new GraphicsState { Ctm = device };
+        Execute(content, resources, depth: 0);
+    }
+
+    public byte[] ToPng() => PngEncoder.Encode(_width, _height, 3, _pixels, null);
+
+    /// <summary>Draws the normal appearance of each visible annotation (form fields, stamps, comments' icons).</summary>
+    public void DrawAnnotations(PdfDictionary page, Affine device)
+    {
+        if (_file.Array(page.Get("Annots")) is not { } annotations)
+        {
+            return;
+        }
+
+        foreach (var item in annotations.Items)
+        {
+            Spend(1);
+            if (_stopped || _file.Dictionary(item) is not { } annotation || _file.Name(annotation.Get("Subtype")) == "Popup")
+            {
+                continue;
+            }
+
+            // Hidden (2) and NoView (32) annotations are not shown.
+            if (((_file.Integer(annotation.Get("F")) ?? 0) & (2 | 32)) != 0
+                || _file.Dictionary(annotation.Get("AP")) is not { } appearances
+                || Numbers(annotation.Get("Rect"), 4) is not { } rect)
+            {
+                continue;
+            }
+
+            var normal = appearances.Get("N");
+            var form = _file.GetStream(normal)
+                ?? (_file.Name(annotation.Get("AS")) is { } state ? _file.GetStream(_file.Dictionary(normal)?.Get(state)) : null);
+            if (form is null)
+            {
+                continue;
+            }
+
+            // ISO 32000-1, 12.5.5: the form's box, through its matrix, is fitted into the annotation's rectangle.
+            var matrix = Matrix(form.Dictionary.Get("Matrix")) ?? Affine.Identity;
+            if (Numbers(form.Dictionary.Get("BBox"), 4) is not { } box)
+            {
+                continue;
+            }
+
+            var corners = new[] { matrix.Apply(box[0], box[1]), matrix.Apply(box[2], box[1]), matrix.Apply(box[0], box[3]), matrix.Apply(box[2], box[3]) };
+            var (left, right) = (corners.Min(point => point.X), corners.Max(point => point.X));
+            var (bottom, top) = (corners.Min(point => point.Y), corners.Max(point => point.Y));
+            var (rectLeft, rectBottom) = (Math.Min(rect[0], rect[2]), Math.Min(rect[1], rect[3]));
+            var (rectWidth, rectHeight) = (Math.Abs(rect[2] - rect[0]), Math.Abs(rect[3] - rect[1]));
+            if (right - left <= 0 || top - bottom <= 0)
+            {
+                continue;
+            }
+
+            var fit = new Affine(rectWidth / (right - left), 0, 0, rectHeight / (top - bottom), 0, 0);
+            fit = fit with { E = rectLeft - left * fit.A, F = rectBottom - bottom * fit.D };
+            _state = new GraphicsState { Ctm = device.After(fit) };
+            DrawForm(form, null, depth: 0);
+        }
+    }
+
+    private void Execute(byte[] content, PdfDictionary? resources, int depth)
+    {
+        var parser = new PdfObjectParser(new PdfLexer(content));
+        var operands = new List<PdfValue>();
+        var saved = new Stack<GraphicsState>();
+        while (!_stopped)
+        {
+            var token = parser.Peek(0);
+            if (token.Kind == PdfTokenKind.EndOfFile)
+            {
+                break;
+            }
+
+            if (token.Kind != PdfTokenKind.Keyword)
+            {
+                if (operands.Count > MaxOperands)
+                {
+                    operands.Clear();
+                }
+
+                operands.Add(parser.ParseValue());
+                continue;
+            }
+
+            var operation = parser.Advance().Text!;
+            if (++_operations % 256 == 0)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            // Every operator costs (as much as a few pixels take), so that forms drawing forms cannot run on without painting.
+            Spend(16);
+
+            if (operation == "BI")
+            {
+                _warn("PDF raster: images are not drawn.");
+                PdfTextExtractor.SkipInlineImage(content, parser);
+            }
+            else
+            {
+                Operate(operation, operands, resources, saved, depth);
+            }
+
+            operands.Clear();
+        }
+    }
+
+    private void Operate(string operation, List<PdfValue> operands, PdfDictionary? resources, Stack<GraphicsState> saved, int depth)
+    {
+        double N(int index) => index < operands.Count ? operands[index] switch
+        {
+            PdfInteger integer => integer.Value,
+            PdfReal real => real.Value,
+            _ => double.NaN,
+        } : double.NaN;
+
+        bool Has(int count) => operands.Count >= count && Enumerable.Range(operands.Count - count, count).All(index => double.IsFinite(N(index)));
+
+        // Operands are taken from the end, as viewers do when a stream has stray values before them.
+        double A(int count, int index) => N(operands.Count - count + index);
+
+        switch (operation)
+        {
+            case "q":
+                if (saved.Count < MaxSavedStates)
+                {
+                    saved.Push(_state.Clone());
+                }
+                else
+                {
+                    _warn("PDF raster: graphics states nested too deep are not saved.");
+                }
+
+                break;
+            case "Q":
+                if (saved.Count > 0)
+                {
+                    _state = saved.Pop();
+                }
+
+                break;
+            case "cm" when Has(6):
+                _state.Ctm = _state.Ctm.After(new Affine(A(6, 0), A(6, 1), A(6, 2), A(6, 3), A(6, 4), A(6, 5)));
+                break;
+            case "w" when Has(1): _state.LineWidth = Math.Abs(A(1, 0)); break;
+            case "J" when Has(1): _state.Cap = (int)Math.Clamp(A(1, 0), 0, 2); break;
+            case "j" when Has(1): _state.Join = (int)Math.Clamp(A(1, 0), 0, 2); break;
+            case "M" when Has(1): _state.MiterLimit = Math.Max(1, A(1, 0)); break;
+            case "d" when operands.Count >= 2 && operands[^2] is PdfArray dashArray:
+                SetDash(dashArray, N(operands.Count - 1));
+                break;
+            case "gs" when operands.Count >= 1 && operands[^1] is PdfName stateName:
+                ApplyExtGState(Resource(resources, "ExtGState", stateName.Name));
+                break;
+
+            // Path construction.
+            case "m" when Has(2): _path.MoveTo(A(2, 0), A(2, 1)); break;
+            case "l" when Has(2): _path.LineTo(A(2, 0), A(2, 1)); break;
+            case "c" when Has(6): _path.CurveTo(A(6, 0), A(6, 1), A(6, 2), A(6, 3), A(6, 4), A(6, 5)); break;
+            case "v" when Has(4) && _path.Current is { } current: _path.CurveTo(current.X, current.Y, A(4, 0), A(4, 1), A(4, 2), A(4, 3)); break;
+            case "y" when Has(4): _path.CurveTo(A(4, 0), A(4, 1), A(4, 2), A(4, 3), A(4, 2), A(4, 3)); break;
+            case "h": _path.Close(); break;
+            case "re" when Has(4): _path.Rectangle(A(4, 0), A(4, 1), A(4, 2), A(4, 3)); break;
+
+            // Painting.
+            case "f" or "F": Fill(evenOdd: false); EndPath(); break;
+            case "f*": Fill(evenOdd: true); EndPath(); break;
+            case "S": Stroke(); EndPath(); break;
+            case "s": _path.Close(); Stroke(); EndPath(); break;
+            case "B": Fill(evenOdd: false); Stroke(); EndPath(); break;
+            case "B*": Fill(evenOdd: true); Stroke(); EndPath(); break;
+            case "b": _path.Close(); Fill(evenOdd: false); Stroke(); EndPath(); break;
+            case "b*": _path.Close(); Fill(evenOdd: true); Stroke(); EndPath(); break;
+            case "n": EndPath(); break;
+            case "W": _pendingClip = false; break;
+            case "W*": _pendingClip = true; break;
+
+            // Colour.
+            case "g" when Has(1): SetColor(fill: true, ColorSpace.Gray, [A(1, 0)]); break;
+            case "G" when Has(1): SetColor(fill: false, ColorSpace.Gray, [A(1, 0)]); break;
+            case "rg" when Has(3): SetColor(fill: true, ColorSpace.Rgb, [A(3, 0), A(3, 1), A(3, 2)]); break;
+            case "RG" when Has(3): SetColor(fill: false, ColorSpace.Rgb, [A(3, 0), A(3, 1), A(3, 2)]); break;
+            case "k" when Has(4): SetColor(fill: true, ColorSpace.Cmyk, [A(4, 0), A(4, 1), A(4, 2), A(4, 3)]); break;
+            case "K" when Has(4): SetColor(fill: false, ColorSpace.Cmyk, [A(4, 0), A(4, 1), A(4, 2), A(4, 3)]); break;
+            case "cs" or "CS" when operands.Count >= 1 && operands[^1] is PdfName spaceName:
+                var space = Space(spaceName.Name, resources);
+                SetColor(operation == "cs", space, space.Initial);
+                break;
+            case "sc" or "scn" or "SC" or "SCN":
+                var fill = operation[0] == 's';
+                var target = fill ? _state.FillSpace : _state.StrokeSpace;
+                if (target.Kind == "Pattern" || operands.Count > 0 && operands[^1] is PdfName)
+                {
+                    SetColor(fill, target, null);
+                }
+                else if (target.Components > 0 && Has(target.Components))
+                {
+                    SetColor(fill, target, Enumerable.Range(0, target.Components).Select(index => A(target.Components, index)).ToArray());
+                }
+
+                break;
+
+            // XObjects, text and the rest.
+            case "Do" when operands.Count >= 1 && operands[^1] is PdfName objectName:
+                DrawXObject(Resource(resources, "XObject", objectName.Name), resources, depth);
+                break;
+            case "Tj" or "TJ" or "'" or "\"":
+                _warn("PDF raster: text is not drawn.");
+                break;
+            case "sh":
+                _warn("PDF raster: shadings are not drawn.");
+                break;
+        }
+    }
+
+    private void EndPath()
+    {
+        if (_path.Overflowed)
+        {
+            _warn("PDF raster: paths with more than a million points are cut short.");
+        }
+
+        if (_pendingClip is { } evenOdd)
+        {
+            Clip(evenOdd);
+        }
+
+        _pendingClip = null;
+        _path = new RasterPath();
+    }
+
+    private void Fill(bool evenOdd)
+    {
+        if (_path.IsEmpty || !Invertible(_state.Ctm))
+        {
+            return;
+        }
+
+        if (_state.FillColor is not { } color)
+        {
+            _warn("PDF raster: patterns are not drawn.");
+            return;
+        }
+
+        if (Flatten(_state.Ctm, Tolerance) is not { } lines)
+        {
+            return;
+        }
+
+        _raster.Clear();
+        foreach (var (points, _) in lines)
+        {
+            if (points.Count > 2)
+            {
+                _raster.AddPolygon(points);
+            }
+        }
+
+        Paint(evenOdd, color, _state.FillAlpha);
+    }
+
+    private void Stroke()
+    {
+        var ctm = _state.Ctm;
+        if (_path.IsEmpty || !Invertible(ctm))
+        {
+            return;
+        }
+
+        if (_state.StrokeColor is not { } color)
+        {
+            _warn("PDF raster: patterns are not drawn.");
+            return;
+        }
+
+        // The stroke is outlined in user space, so that a stretched mapping widens it as it should.
+        var (a, b, c, d) = (ctm.A, ctm.B, ctm.C, ctm.D);
+        var sum = (a * a + b * b + c * c + d * d) / 2;
+        var maxScale = Math.Sqrt(sum + Math.Sqrt(Math.Pow((a * a + b * b - c * c - d * d) / 2, 2) + Math.Pow(a * c + b * d, 2)));
+        var tolerance = Tolerance / maxScale;
+
+        // No line is thinner than one pixel (a width of 0 included), as Acrobat and poppler draw them; thinner ones would fade.
+        // The widest a line can show is across the axis the mapping stretches most, the thinnest across the other.
+        var minScale = Math.Abs(a * d - b * c) / maxScale;
+        var width = Math.Max(_state.LineWidth, 1 / minScale);
+        var budget = MaxShapePoints;
+        List<List<(double X, double Y)>> outlines;
+        if (width * maxScale <= 1.5)
+        {
+            // A hairline is one pixel wide through pixel centres (stroke adjustment, as viewers do), else it smears over two rows.
+            if (Flatten(ctm, Tolerance) is not { } lines)
+            {
+                return;
+            }
+
+            foreach (var (points, _) in lines)
+            {
+                for (var index = 0; index < points.Count; index++)
+                {
+                    points[index] = (Math.Floor(points[index].X) + 0.5, Math.Floor(points[index].Y) + 0.5);
+                }
+            }
+
+            var scale = Math.Sqrt(Math.Abs(a * d - b * c));
+            var dashes = _state.Dashes.Select(dash => dash * scale).ToArray();
+            outlines = Stroker.Outline(lines, 1, _state.Cap, _state.Join, _state.MiterLimit, dashes, _state.DashPhase * scale, Tolerance, ref budget);
+        }
+        else
+        {
+            if (Flatten(Affine.Identity, tolerance) is not { } lines)
+            {
+                return;
+            }
+
+            outlines = Stroker.Outline(lines, width, _state.Cap, _state.Join, _state.MiterLimit, _state.Dashes, _state.DashPhase, tolerance, ref budget);
+            foreach (var polygon in outlines)
+            {
+                for (var index = 0; index < polygon.Count; index++)
+                {
+                    polygon[index] = ctm.Apply(polygon[index].X, polygon[index].Y);
+                }
+            }
+        }
+
+        if (budget < 0)
+        {
+            _warn("PDF raster: strokes of more than four million outline points are cut short.");
+        }
+
+        Spend(MaxShapePoints - Math.Max(budget, 0));
+        _raster.Clear();
+        foreach (var polygon in outlines)
+        {
+            _raster.AddPolygon(polygon);
+        }
+
+        Paint(evenOdd: false, color, _state.StrokeAlpha);
+    }
+
+    private void Paint(bool evenOdd, (double R, double G, double B) color, double alpha)
+    {
+        var (red, green, blue) = (Channel(color.R), Channel(color.G), Channel(color.B));
+        var box = _state.ClipBox;
+        var mask = _state.ClipMask;
+        var opacity = (float)Math.Clamp(alpha, 0, 1);
+        if (opacity <= 0)
+        {
+            return;
+        }
+
+        var (redByte, greenByte, blueByte) = ((byte)(red + 0.5f), (byte)(green + 0.5f), (byte)(blue + 0.5f));
+        var pixels = _pixels;
+        var imageWidth = _width;
+        Rasterize(evenOdd, (y, x0, x1, cover) =>
+        {
+            // The clip box limits the row and its columns; only its edge pixels are partly covered.
+            var rowCover = 1f;
+            var (first, last) = (x0, x1);
+            var (boxLeft, boxRight) = (0.0, (double)imageWidth);
+            if (box is { } clip)
+            {
+                rowCover = (float)Overlap(y, clip.Y0, clip.Y1);
+                if (rowCover <= 0)
+                {
+                    return;
+                }
+
+                (boxLeft, boxRight) = (clip.X0, clip.X1);
+                first = Math.Max(first, (int)Math.Floor(Math.Max(boxLeft, 0)));
+                last = Math.Min(last, (int)Math.Ceiling(Math.Min(boxRight, imageWidth)) - 1);
+            }
+
+            var rowOpacity = opacity * rowCover;
+            var pixel = (long)y * imageWidth;
+            for (var x = first; x <= last; x++)
+            {
+                var coverage = cover[x] * rowOpacity;
+                if (x < boxLeft + 1 || x + 1 > boxRight)
+                {
+                    coverage *= (float)Overlap(x, boxLeft, boxRight);
+                }
+
+                if (mask is not null)
+                {
+                    coverage *= mask.At(x, y) / 255f;
+                }
+
+                if (coverage <= 0)
+                {
+                    continue;
+                }
+
+                var at = (pixel + x) * 3;
+                if (coverage >= 1)
+                {
+                    pixels[at] = redByte;
+                    pixels[at + 1] = greenByte;
+                    pixels[at + 2] = blueByte;
+                }
+                else
+                {
+                    pixels[at] = Blend(pixels[at], red, coverage);
+                    pixels[at + 1] = Blend(pixels[at + 1], green, coverage);
+                    pixels[at + 2] = Blend(pixels[at + 2], blue, coverage);
+                }
+            }
+        });
+    }
+
+    private void Clip(bool evenOdd)
+    {
+        if (!Invertible(_state.Ctm) || Flatten(_state.Ctm, Tolerance) is not { } points)
+        {
+            _state.ClipBox = (0, 0, 0, 0);
+            _state.ClipMask = null;
+            return;
+        }
+
+        // An axis-aligned rectangle (the common case: tables, pages, forms) needs no mask.
+        if (points is [{ Points: var corners }] && Rectangle(corners) is { } rectangle)
+        {
+            IntersectBox(rectangle);
+            return;
+        }
+
+        // The mask covers the shape's box within the current clip only.
+        var all = points.SelectMany(line => line.Points).ToList();
+        var bounds = all.Count == 0
+            ? (0.0, 0.0, 0.0, 0.0)
+            : (all.Min(point => point.X), all.Min(point => point.Y), all.Max(point => point.X), all.Max(point => point.Y));
+        var current = _state.ClipBox ?? (0, 0, _width, _height);
+        var left = (int)Math.Clamp(Math.Floor(Math.Max(bounds.Item1, current.X0)), 0, _width);
+        var top = (int)Math.Clamp(Math.Floor(Math.Max(bounds.Item2, current.Y0)), 0, _height);
+        var right = (int)Math.Clamp(Math.Ceiling(Math.Min(bounds.Item3, current.X1)), 0, _width);
+        var bottom = (int)Math.Clamp(Math.Ceiling(Math.Min(bounds.Item4, current.Y1)), 0, _height);
+        if (_state.ClipMask is { } outer)
+        {
+            (left, top) = (Math.Max(left, outer.X), Math.Max(top, outer.Y));
+            (right, bottom) = (Math.Min(right, outer.X + outer.Width), Math.Min(bottom, outer.Y + outer.Height));
+        }
+
+        if (right <= left || bottom <= top)
+        {
+            _state.ClipBox = (0, 0, 0, 0);
+            _state.ClipMask = null;
+            return;
+        }
+
+        var size = (long)(right - left) * (bottom - top);
+        if (_maskBytes + size > MaxMaskBytes)
+        {
+            _warn("PDF raster: clips beyond the memory limit for masks clip by their bounding box.");
+            IntersectBox((left, top, right, bottom));
+            return;
+        }
+
+        _maskBytes += size;
+        Spend(size);
+        var data = new byte[size];
+        var width = right - left;
+        _raster.Clear();
+        foreach (var (polygon, _) in points)
+        {
+            if (polygon.Count > 2)
+            {
+                _raster.AddPolygon(polygon);
+            }
+        }
+
+        Rasterize(evenOdd, (y, x0, x1, cover) =>
+        {
+            if (y < top || y >= bottom)
+            {
+                return;
+            }
+
+            var row = (long)(y - top) * width;
+            for (var x = Math.Max(x0, left); x <= Math.Min(x1, right - 1); x++)
+            {
+                data[row + x - left] = (byte)(cover[x] * 255 + 0.5f);
+            }
+        });
+
+        var mask = new Mask(left, top, width, bottom - top, data);
+        if (_state.ClipMask is { } previous)
+        {
+            for (var y = top; y < bottom; y++)
+            {
+                for (var x = left; x < right; x++)
+                {
+                    var at = (long)(y - top) * width + x - left;
+                    data[at] = (byte)((data[at] * previous.At(x, y) + 127) / 255);
+                }
+            }
+        }
+
+        _state.ClipMask = mask;
+    }
+
+    private void IntersectBox((double X0, double Y0, double X1, double Y1) box)
+    {
+        var current = _state.ClipBox ?? (0, 0, _width, _height);
+        _state.ClipBox = (Math.Max(current.X0, box.X0), Math.Max(current.Y0, box.Y0), Math.Min(current.X1, box.X1), Math.Min(current.Y1, box.Y1));
+    }
+
+    /// <summary>The current path flattened, or null (with a warning) when it would exceed the point limit.</summary>
+    private List<(List<(double X, double Y)> Points, bool Closed)>? Flatten(Affine map, double tolerance)
+    {
+        var lines = _path.Flatten(map, tolerance, MaxShapePoints);
+        if (lines is null)
+        {
+            _warn("PDF raster: paths of more than four million points once curves are flattened are left out.");
+            return null;
+        }
+
+        Spend(lines.Sum(line => (long)line.Points.Count));
+        return lines;
+    }
+
+    private void Spend(long units)
+    {
+        _work += units;
+        if (_work > MaxWork && !_stopped)
+        {
+            _stopped = true;
+            _warn("PDF raster: the page draws more than the work limit allows; the rest is left out.");
+        }
+    }
+
+    private void Rasterize(bool evenOdd, Action<int, int, int, float[]> row)
+    {
+        if (!_stopped)
+        {
+            Spend(_raster.Fill(evenOdd, row, MaxWork - _work));
+        }
+    }
+
+    private void DrawXObject(PdfValue? value, PdfDictionary? resources, int depth)
+    {
+        if (_file.GetStream(value) is not { } stream)
+        {
+            return;
+        }
+
+        switch (_file.Name(stream.Dictionary.Get("Subtype")))
+        {
+            case "Form":
+                var saved = _state;
+                _state = saved.Clone();
+                DrawForm(stream, resources, depth);
+                _state = saved;
+                break;
+            case "Image":
+                _warn("PDF raster: images are not drawn.");
+                break;
+        }
+    }
+
+    /// <summary>A form XObject: its matrix, clipped to its box, with its own resources (or the caller's).</summary>
+    private void DrawForm(PdfStreamValue form, PdfDictionary? resources, int depth)
+    {
+        if (depth >= MaxFormDepth)
+        {
+            _warn("PDF raster: forms nested more than 16 deep are left out.");
+            return;
+        }
+
+        ReaderGuard.EnsureStack();
+        _state.Ctm = _state.Ctm.After(Matrix(form.Dictionary.Get("Matrix")) ?? Affine.Identity);
+        var outerPath = _path;
+        var outerClip = _pendingClip;
+        _path = new RasterPath();
+        _pendingClip = null;
+        if (Numbers(form.Dictionary.Get("BBox"), 4) is { } box)
+        {
+            _path.Rectangle(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+            _pendingClip = false;
+            EndPath();
+        }
+
+        // A form costs what decoding and setting it up takes, about ten thousand pixels' worth.
+        var content = _file.DecodeStream(form);
+        Spend(10_000 + content.Length);
+        Execute(content, _file.Dictionary(form.Dictionary.Get("Resources")) ?? resources, depth + 1);
+        _path = outerPath;
+        _pendingClip = outerClip;
+    }
+
+    private void SetDash(PdfArray array, double phase)
+    {
+        var values = array.Items.Select(_file.Number).ToArray();
+
+        // A pattern that cannot be drawn (negative, all zero, too long) draws a solid line, as viewers do.
+        if (values.Length > 64 || values.Any(value => value is not { } number || !double.IsFinite(number) || number < 0) || values.All(value => value == 0))
+        {
+            _state.Dashes = [];
+            return;
+        }
+
+        var dashes = values.Select(value => value!.Value).ToArray();
+        _state.Dashes = dashes.Length % 2 == 1 ? [.. dashes, .. dashes] : dashes;
+        _state.DashPhase = double.IsFinite(phase) ? phase : 0;
+    }
+
+    private void ApplyExtGState(PdfValue? value)
+    {
+        if (_file.Dictionary(value) is not { } state)
+        {
+            return;
+        }
+
+        if (_file.Number(state.Get("LW")) is { } width && double.IsFinite(width))
+        {
+            _state.LineWidth = Math.Abs(width);
+        }
+
+        if (_file.Integer(state.Get("LC")) is { } cap)
+        {
+            _state.Cap = (int)Math.Clamp(cap, 0, 2);
+        }
+
+        if (_file.Integer(state.Get("LJ")) is { } join)
+        {
+            _state.Join = (int)Math.Clamp(join, 0, 2);
+        }
+
+        if (_file.Number(state.Get("ML")) is { } miter && double.IsFinite(miter))
+        {
+            _state.MiterLimit = Math.Max(1, miter);
+        }
+
+        if (_file.Array(state.Get("D")) is { Items.Count: 2 } dash && _file.Array(dash.Items[0]) is { } pattern)
+        {
+            SetDash(pattern, _file.Number(dash.Items[1]) ?? 0);
+        }
+
+        if (_file.Number(state.Get("CA")) is { } strokeAlpha && double.IsFinite(strokeAlpha))
+        {
+            _state.StrokeAlpha = Math.Clamp(strokeAlpha, 0, 1);
+        }
+
+        if (_file.Number(state.Get("ca")) is { } fillAlpha && double.IsFinite(fillAlpha))
+        {
+            _state.FillAlpha = Math.Clamp(fillAlpha, 0, 1);
+        }
+
+        if (_file.Name(state.Get("BM")) is { } blend && blend is not ("Normal" or "Compatible"))
+        {
+            _warn("PDF raster: blend modes other than Normal are drawn as Normal.");
+        }
+
+        if (state.Get("SMask") is { } softMask && _file.Name(softMask) != "None")
+        {
+            _warn("PDF raster: soft masks are not applied.");
+        }
+    }
+
+    private void SetColor(bool fill, ColorSpace space, double[]? values)
+    {
+        var color = values is null || space.Kind == "Pattern" ? ((double, double, double)?)null : ToRgb(space, values);
+        if (fill)
+        {
+            (_state.FillSpace, _state.FillColor) = (space, color);
+        }
+        else
+        {
+            (_state.StrokeSpace, _state.StrokeColor) = (space, color);
+        }
+    }
+
+    private (double R, double G, double B) ToRgb(ColorSpace space, double[] values)
+    {
+        double V(int index) => index < values.Length ? Math.Clamp(values[index], 0, 1) : 0;
+        switch (space.Kind)
+        {
+            case "Gray":
+                return (V(0), V(0), V(0));
+            case "RGB":
+                return (V(0), V(1), V(2));
+            case "CMYK":
+                return ((1 - V(0)) * (1 - V(3)), (1 - V(1)) * (1 - V(3)), (1 - V(2)) * (1 - V(3)));
+            case "Indexed" when space.Base is { } baseSpace && space.Lookup is { } lookup:
+                var entry = (int)Math.Clamp(Math.Round(values.Length > 0 && double.IsFinite(values[0]) ? values[0] : 0), 0, space.High);
+                var components = new double[baseSpace.Components];
+                for (var index = 0; index < components.Length; index++)
+                {
+                    var at = entry * baseSpace.Components + index;
+                    components[index] = at < lookup.Length ? lookup[at] / 255.0 : 0;
+                }
+
+                return ToRgb(baseSpace, components);
+            case "Lab":
+                _warn("PDF raster: Lab colours are drawn grey.");
+                var lightness = values.Length > 0 && double.IsFinite(values[0]) ? Math.Clamp(values[0] / 100, 0, 1) : 0;
+                return (lightness, lightness, lightness);
+            default:
+                // Spot colours (Separation, DeviceN): the more ink, the darker.
+                _warn("PDF raster: spot colours are drawn grey.");
+                var ink = values.Where(double.IsFinite).Select(value => Math.Clamp(value, 0, 1)).DefaultIfEmpty(0).Max();
+                return (1 - ink, 1 - ink, 1 - ink);
+        }
+    }
+
+    private ColorSpace Space(string name, PdfDictionary? resources, int depth = 0)
+        => name switch
+        {
+            "DeviceGray" or "G" or "CalGray" => ColorSpace.Gray,
+            "DeviceRGB" or "RGB" or "CalRGB" => ColorSpace.Rgb,
+            "DeviceCMYK" or "CMYK" => ColorSpace.Cmyk,
+            "Pattern" => ColorSpace.Pattern,
+            _ => Resource(resources, "ColorSpace", name) is { } value ? Space(value, resources, depth) : ColorSpace.Gray,
+        };
+
+    private ColorSpace Space(PdfValue value, PdfDictionary? resources, int depth)
+    {
+        if (depth > 4)
+        {
+            return ColorSpace.Gray;
+        }
+
+        if (_file.Resolve(value) is PdfName name)
+        {
+            return Space(name.Name, null, depth + 1);
+        }
+
+        if (_file.Array(value) is not { Items.Count: > 0 } array || _file.Name(array.Items[0]) is not { } family)
+        {
+            return ColorSpace.Gray;
+        }
+
+        switch (family)
+        {
+            case "ICCBased" when array.Items.Count > 1 && _file.GetStream(array.Items[1]) is { } profile:
+                return (_file.Integer(profile.Dictionary.Get("N")) ?? 3) switch { 1 => ColorSpace.Gray, 4 => ColorSpace.Cmyk, _ => ColorSpace.Rgb };
+            case "CalRGB":
+                return ColorSpace.Rgb;
+            case "CalGray":
+                return ColorSpace.Gray;
+            case "Lab":
+                return new ColorSpace("Lab", 3);
+            case "Pattern":
+                return ColorSpace.Pattern;
+            case "Indexed" or "I" when array.Items.Count >= 4:
+                var baseSpace = Space(array.Items[1], resources, depth + 1);
+                var high = (int)Math.Clamp(_file.Integer(array.Items[2]) ?? 0, 0, 255);
+                var lookup = _file.Resolve(array.Items[3]) switch
+                {
+                    PdfString text => text.Bytes,
+                    PdfStreamValue stream => Decoded(stream),
+                    _ => [],
+                };
+                return new ColorSpace("Indexed", 1, baseSpace, high, lookup);
+            case "Separation":
+                return new ColorSpace("Spot", 1);
+            case "DeviceN" when array.Items.Count > 1:
+                return new ColorSpace("Spot", Math.Clamp(_file.Array(array.Items[1])?.Items.Count ?? 1, 1, 32));
+            default:
+                return Space(family, null, depth + 1);
+        }
+    }
+
+    private byte[] Decoded(PdfStreamValue stream)
+    {
+        var data = _file.DecodeStream(stream);
+        Spend(data.Length);
+        return data;
+    }
+
+    private PdfValue? Resource(PdfDictionary? resources, string category, string name)
+        => _file.Dictionary(resources?.Get(category))?.Get(name);
+
+    private double[]? Numbers(PdfValue? value, int count)
+    {
+        if (_file.Array(value) is not { } array || array.Items.Count != count)
+        {
+            return null;
+        }
+
+        var numbers = new double[count];
+        for (var index = 0; index < count; index++)
+        {
+            if (_file.Number(array.Items[index]) is not { } number || !double.IsFinite(number))
+            {
+                return null;
+            }
+
+            numbers[index] = number;
+        }
+
+        return numbers;
+    }
+
+    private Affine? Matrix(PdfValue? value)
+        => Numbers(value, 6) is { } m ? new Affine(m[0], m[1], m[2], m[3], m[4], m[5]) : null;
+
+    private static bool Invertible(Affine m)
+    {
+        var determinant = m.A * m.D - m.B * m.C;
+        return double.IsFinite(determinant) && Math.Abs(determinant) > 1e-12 && double.IsFinite(m.E) && double.IsFinite(m.F);
+    }
+
+    /// <summary>The rectangle a closed polygon of four corners with axis-aligned sides covers, or null.</summary>
+    private static (double X0, double Y0, double X1, double Y1)? Rectangle(List<(double X, double Y)> points)
+    {
+        if (points.Count is < 4 or > 5 || (points.Count == 5 && points[4] != points[0]))
+        {
+            return null;
+        }
+
+        // The sides run across and down in turn (a shape like 0 0, 10 0, 0 0, 0 10 encloses nothing).
+        for (var index = 0; index < 4; index++)
+        {
+            var (a, b) = (points[index], points[(index + 1) % 4]);
+            var across = Math.Abs(a.Y - b.Y) <= 1e-6 && Math.Abs(a.X - b.X) > 1e-6;
+            var down = Math.Abs(a.X - b.X) <= 1e-6 && Math.Abs(a.Y - b.Y) > 1e-6;
+            var wantAcross = (index % 2 == 0) == (Math.Abs(points[0].Y - points[1].Y) <= 1e-6);
+            if (!(wantAcross ? across : down))
+            {
+                return null;
+            }
+        }
+
+        var xs = points.Take(4).Select(point => point.X).ToArray();
+        var ys = points.Take(4).Select(point => point.Y).ToArray();
+        return (xs.Min(), ys.Min(), xs.Max(), ys.Max());
+    }
+
+    /// <summary>How much of the pixel <paramref name="at"/> (0 to 1) lies between <paramref name="from"/> and <paramref name="to"/>.</summary>
+    private static double Overlap(int at, double from, double to) => Math.Clamp(Math.Min(at + 1, to) - Math.Max(at, from), 0, 1);
+
+    private static float Channel(double value) => (float)(Math.Clamp(value, 0, 1) * 255);
+
+    private static byte Blend(byte under, float over, float coverage) => (byte)(under + (over - under) * coverage + 0.5f);
+}

@@ -5,3 +5,6 @@ using System.Runtime.CompilerServices;
 
 // The validator reads the cross-reference data without the reader's repair.
 [assembly: InternalsVisibleTo("Reglet.Validation")]
+
+// The rasterizer reads pages with the PDF reader's parser.
+[assembly: InternalsVisibleTo("Reglet.Imaging")]

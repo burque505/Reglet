@@ -658,7 +658,7 @@ public sealed partial class PdfDocumentReader : IDocumentReader
             };
     }
 
-    private static byte[] ReadContents(PdfFile file, PdfDictionary page)
+    internal static byte[] ReadContents(PdfFile file, PdfDictionary page)
     {
         var contents = page.Get("Contents");
         using var output = new MemoryStream();

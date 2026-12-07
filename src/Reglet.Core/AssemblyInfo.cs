@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Reglet.Markdown")]
 [assembly: InternalsVisibleTo("Reglet.Rtf")]
 [assembly: InternalsVisibleTo("Reglet.Pdf")]
+[assembly: InternalsVisibleTo("Reglet.Imaging")]
 [assembly: InternalsVisibleTo("Reglet.Xlsx")]
 [assembly: InternalsVisibleTo("Reglet.Ods")]
 [assembly: InternalsVisibleTo("Reglet.Validation")]
