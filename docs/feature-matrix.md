@@ -883,7 +883,7 @@ placed by their offsets; written on the diagram path.
 - [x] Filled and stroked paths with anti-aliasing, non-zero and even-odd, caps, joins, miter limit, dashes, hairlines and stroke adjustment; clipping; form XObjects; annotation appearances; grey, RGB, CMYK, ICC, indexed colours; constant opacity
 - [x] Limits for pixels, work, path size, nesting; hand-made pages, hostile and damaged files, comparison with poppler (`RasterChecks`)
 - [ ] Text (7b); images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c)
-- [ ] Swift port
+- [x] Swift port (`RegletImaging`)
 
 ## EMF and WMF
 
