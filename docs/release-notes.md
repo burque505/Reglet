@@ -57,6 +57,12 @@ continues a list of the same numbering, as Word saves plain text; it numbered ev
 - `page-break-before`/`page-break-after: always` (and `break-before`/`break-after: page`) are read as page breaks, so
   the page breaks the HTML writer writes come back.
 
+### PDF
+
+- A lone surrogate (from a damaged source) next to East Asian text no longer stops the PDF writer with an exception.
+- A chart with very long category labels is drawn quickly: the labels were shortened one character at a time, which
+  took seconds per chart and, for a chart in a header, minutes for a long document.
+
 ## 1.13.0
 
 ### Fill existing PDF forms

@@ -29,6 +29,7 @@ internal static class RegressionChecks
             PdfRendersEmptyParagraphAsBlankLine();
             PdfAlignsTableCells();
             PdfSpacesEastAsianTextWithLoneSurrogates();
+            PdfShortensLongChartLabelsQuickly();
             DocxRestartsNumberingPerList();
             DocxDerivesListLevelFromNesting();
             DocxUsesUniqueDrawingIds();
@@ -198,7 +199,7 @@ internal static class RegressionChecks
             "An empty paragraph occupies one line plus paragraph spacing.");
     }
 
-/// <summary>A lone surrogate (from a damaged source) next to East Asian text threw in the spacing between scripts (writer fuzzing, 2026-12-07).</summary>
+    /// <summary>A lone surrogate (from a damaged source) next to East Asian text threw in the spacing between scripts (writer fuzzing, 2026-12-07).</summary>
     private static void PdfSpacesEastAsianTextWithLoneSurrogates()
     {
         var document = new PortableDocument(new DocumentMetadata(), new Section(
@@ -206,6 +207,21 @@ internal static class RegressionChecks
         using var output = new MemoryStream();
         new PdfDocumentWriter().WriteAsync(document, output).GetAwaiter().GetResult();
         Require(output.Length > 0, "the PDF is written");
+    }
+
+    /// <summary>
+    /// A category label was shortened one character at a time, measuring the whole prefix each time: long labels took
+    /// seconds per chart, and a chart in a header is drawn on every page (writer fuzzing, 2026-12-07).
+    /// </summary>
+    private static void PdfShortensLongChartLabelsQuickly()
+    {
+        var label = new string('W', 20_000);
+        var chart = new Chart(ChartKind.Column, [new ChartSeries("S", Enumerable.Range(1, 10).Select(i => (double)i))], Enumerable.Repeat(label, 10));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var content = PdfContent(new PortableDocument(new DocumentMetadata(), new Section(chart)));
+        Require(watch.Elapsed < TimeSpan.FromSeconds(2), $"the chart is drawn quickly ({watch.ElapsedMilliseconds} ms)");
+        // The ellipsis is WinAnsi 0x85, written as the PDF octal escape \205.
+        Require(Regex.IsMatch(content, @"\(W+\\205\) Tj"), "the label is shortened with an ellipsis");
     }
 
     private static void PdfAlignsTableCells()

@@ -123,16 +123,23 @@ internal sealed class PdfChartPainter
             return text;
         }
 
-        for (var length = text.Length - 1; length > 0; length--)
+        // Binary search for the longest prefix that fits: trying every length measured a 5,000-character label
+        // millions of times, on every page that repeats the chart.
+        var (fits, tooLong) = (0, text.Length);
+        while (tooLong - fits > 1)
         {
-            var candidate = text[..length] + "…";
-            if (Width(candidate, size) <= available)
+            var length = (fits + tooLong) / 2;
+            if (Width(text[..length] + "…", size) <= available)
             {
-                return candidate;
+                fits = length;
+            }
+            else
+            {
+                tooLong = length;
             }
         }
 
-        return string.Empty;
+        return fits == 0 ? string.Empty : text[..fits] + "…";
     }
 
     private void Paint()
