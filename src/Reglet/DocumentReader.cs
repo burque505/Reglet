@@ -87,6 +87,7 @@ public static class DocumentReader
             DocumentFormat.Html => new HtmlDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Markdown => new MarkdownDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Text => new TextDocumentReader().Read(input, cancellationToken),
+            DocumentFormat.Rtf => throw new UnsupportedFeatureException("RTF is written only; reading it is not supported yet."),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown input format."),
         };
 }

@@ -1649,7 +1649,7 @@ internal sealed class PdfBlockRenderer
             }
 
             ListMarker? marker = new ListMarker(
-                spec.Kind == ListKind.Number ? FormatListNumber(number, spec.Format) + "." : Bullet(level),
+                spec.Kind == ListKind.Number ? ListNumbers.Format(number, spec.Format) + "." : Bullet(level),
                 markerX,
                 spec.NumberColor,
                 spec.NumberBold);
@@ -1695,59 +1695,6 @@ internal sealed class PdfBlockRenderer
         }
     }
 
-    private static string FormatListNumber(int number, ListNumberFormat format) => format switch
-    {
-        ListNumberFormat.LowerRoman => ToRoman(number).ToLowerInvariant(),
-        ListNumberFormat.UpperRoman => ToRoman(number),
-        ListNumberFormat.LowerLetter => ToLetters(number).ToLowerInvariant(),
-        ListNumberFormat.UpperLetter => ToLetters(number),
-        _ => number.ToString(CultureInfo.InvariantCulture),
-    };
-
-    private static string ToRoman(int number)
-    {
-        if (number is < 1 or > 3999)
-        {
-            return number.ToString(CultureInfo.InvariantCulture);
-        }
-
-        ReadOnlySpan<(int Value, string Text)> numerals =
-        [
-            (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
-            (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
-            (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
-        ];
-
-        var builder = new StringBuilder();
-        foreach (var (value, text) in numerals)
-        {
-            while (number >= value)
-            {
-                builder.Append(text);
-                number -= value;
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static string ToLetters(int number)
-    {
-        if (number < 1)
-        {
-            return number.ToString(CultureInfo.InvariantCulture);
-        }
-
-        var builder = new StringBuilder();
-        while (number > 0)
-        {
-            number--;
-            builder.Insert(0, (char)('A' + number % 26));
-            number /= 26;
-        }
-
-        return builder.ToString();
-    }
 
     /// <summary>The smallest gap a tab leaves before the following text, in ems.</summary>
     private const double MinTabGapEm = 0.25;
@@ -4520,7 +4467,7 @@ internal sealed class PdfBlockRenderer
             var number = spec.Start;
             foreach (var item in list.Items)
             {
-                var marker = new TextRun((spec.Kind == ListKind.Number ? FormatListNumber(number, spec.Format) + "." : bullet(level)) + "\t")
+                var marker = new TextRun((spec.Kind == ListKind.Number ? ListNumbers.Format(number, spec.Format) + "." : bullet(level)) + "\t")
                 {
                     Bold = spec.NumberBold,
                     Color = spec.NumberColor,

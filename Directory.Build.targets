@@ -51,7 +51,8 @@
       Pdf            -> Core, Fonts (embeds the fonts of Fonts)
       Html           -> Core
       Markdown       -> Core, Html (Markdown and plain text, ADR-0053)
-      Reglet   -> Core, Fonts, Docx, Odt, Pdf, Html, Markdown (Facade)
+      Rtf            -> Core (RTF, ADR-0053)
+      Reglet   -> Core, Fonts, Docx, Odt, Pdf, Html, Markdown, Rtf (Facade)
   -->
   <Target Name="ValidateProjectDependencyBoundaries"
           BeforeTargets="Build"
@@ -64,7 +65,9 @@
       <_DisallowedProjectReference Include="@(ProjectReference)"
         Condition="('$(MSBuildProjectName)' == 'Reglet.Docx' Or '$(MSBuildProjectName)' == 'Reglet.Odt' Or '$(MSBuildProjectName)' == 'Reglet.Pdf') And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Fonts'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"
-        Condition="'$(MSBuildProjectName)' == 'Reglet' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Fonts' And '%(ProjectReference.Filename)' != 'Reglet.Docx' And '%(ProjectReference.Filename)' != 'Reglet.Odt' And '%(ProjectReference.Filename)' != 'Reglet.Pdf' And '%(ProjectReference.Filename)' != 'Reglet.Html' And '%(ProjectReference.Filename)' != 'Reglet.Markdown'" />
+        Condition="'$(MSBuildProjectName)' == 'Reglet' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Fonts' And '%(ProjectReference.Filename)' != 'Reglet.Docx' And '%(ProjectReference.Filename)' != 'Reglet.Odt' And '%(ProjectReference.Filename)' != 'Reglet.Pdf' And '%(ProjectReference.Filename)' != 'Reglet.Html' And '%(ProjectReference.Filename)' != 'Reglet.Markdown' And '%(ProjectReference.Filename)' != 'Reglet.Rtf'" />
+      <_DisallowedProjectReference Include="@(ProjectReference)"
+        Condition="'$(MSBuildProjectName)' == 'Reglet.Rtf' And '%(ProjectReference.Filename)' != 'Reglet.Core'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"
         Condition="'$(MSBuildProjectName)' == 'Reglet.Markdown' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Html'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"

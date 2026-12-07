@@ -100,10 +100,8 @@ public sealed class TextDocumentWriter : IDocumentWriter
                 TableScan.ReportEmptyTables(document, handler, "Text");
                 var text = new StringBuilder();
                 var reported = new HashSet<string>(StringComparer.Ordinal);
-                var kinds = document.Numbering.ToDictionary(
-                    definition => definition.Name,
-                    definition => definition.Levels.Count > 0 ? definition.Levels[0].Kind : ListKind.Bullet,
-                    StringComparer.Ordinal);
+                var counters = new ListCounters();
+                var depth = 0;
                 void Report(string what)
                 {
                     if (reported.Add(what))
@@ -129,14 +127,21 @@ public sealed class TextDocumentWriter : IDocumentWriter
                                 prefix = Continuation(prefix);
                                 break;
                             case ListBlock list:
-                                var ordered = kinds.GetValueOrDefault(list.NumberingName, ListKind.Bullet) == ListKind.Number;
                                 // Inside an item a list takes the item's indentation; at the top its nesting level gives it.
                                 var indent = prefix.Length > 0 ? Continuation(prefix) : new string('\t', list.NestingLevel - 1);
-                                for (var i = 0; i < list.Items.Count; i++)
+
+                                // The number follows the level's format and start, and continues a list of the same definition.
+                                // A list without a definition stays a bullet list, as before.
+                                var definition = document.Numbering.FirstOrDefault(each => each.Name == list.NumberingName);
+                                var level = Math.Clamp(Math.Max(list.NestingLevel, depth + 1), 1, NumberingDefinition.MaxLevels);
+                                var parent = depth;
+                                depth = level;
+                                foreach (var item in list.Items)
                                 {
-                                    Blocks(list.Items[i].Blocks, indent + (ordered ? $"{i + 1}.\t" : "•\t"));
+                                    Blocks(item.Blocks, indent + (definition is null ? "•" : counters.Next(definition, level - 1, "•")) + "\t");
                                 }
 
+                                depth = parent;
                                 break;
                             case TableBlock table:
                                 foreach (var row in table.Rows)

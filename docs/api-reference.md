@@ -25,6 +25,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Markdown = 4` — Markdown: CommonMark with the GitHub tables, strikethrough, task list and autolink extensions (`.md`, ADR-0053).
 - `Text = 5` — Plain text, a line per paragraph (`.txt`, ADR-0053).
 - `FlatOpc = 6` — Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (`.xml`, ADR-0053).
+- `Rtf = 7` — Rich Text Format 1.9 (`.rtf`, ADR-0053); written only, reading follows in a later phase.
 
 #### DocumentReader
 
@@ -39,7 +40,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### DocumentWriter
 
-`static class DocumentWriter` — entry point of the library: writes an immutable `PortableDocument` to DOCX, ODT, PDF, HTML, Markdown or plain text. For a path the format is recognized from the extension, or specified explicitly for a stream.
+`static class DocumentWriter` — entry point of the library: writes an immutable `PortableDocument` to DOCX, ODT, PDF, HTML, Markdown, plain text or RTF. For a path the format is recognized from the extension, or specified explicitly for a stream.
 
 - `static DocumentFormat FormatFromPath(string path)` — Determines the output format from a file extension (normalized).
 - `static Task<WriteResult> WriteAsync(PortableDocument document, string path, CancellationToken cancellationToken = default)` — Writes the document to a file based on the file extension.
@@ -2680,6 +2681,24 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new TextWriteOptions()`
 - `static TextWriteOptions Default { get; }` — The default options.
+
+## Reglet.Rtf
+
+### Reglet
+
+#### RtfDocumentWriter
+
+`sealed class RtfDocumentWriter : IDocumentWriter` — Writes a `PortableDocument` as RTF 1.9 (ADR-0053 phase 4): sections with page size, margins, columns, headers and footers; paragraphs and headings with their formatting and named styles; lists through the list table; tables with merged and nested cells; PNG and JPEG pictures; links, bookmarks, fields, footnotes and endnotes, comments and tracked changes. Text outside the ANSI range is written as `\u` escapes.
+
+- `new RtfDocumentWriter()`
+- `Task<WriteResult> WriteAsync(PortableDocument document, Stream output, RtfWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the document as RTF to the stream.
+
+#### RtfWriteOptions
+
+`sealed record RtfWriteOptions : WriteOptions` — Options for the RTF writer (ADR-0053).
+
+- `new RtfWriteOptions()`
+- `static RtfWriteOptions Default { get; }` — The default options.
 
 ## Reglet.Fonts
 

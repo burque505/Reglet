@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\src\Reglet.Pdf\Reglet.Pdf.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Html\Reglet.Html.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Markdown\Reglet.Markdown.csproj" />
+    <ProjectReference Include="..\..\src\Reglet.Rtf\Reglet.Rtf.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Hyphenation\Reglet.Hyphenation.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Xlsx\Reglet.Xlsx.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Ods\Reglet.Ods.csproj" />

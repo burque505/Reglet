@@ -875,11 +875,26 @@ placed by their offsets; written on the diagram path.
 - [ ] Not decoded: TIFF with JPEG or fax compression, separate planes, floating point; animation (first frame only)
 - [ ] Swift port
 
+## RTF
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 4: RTF 1.9 written (`DocumentFormat.Rtf`, `.rtf`) in a new project `Reglet.Rtf` (depends on `Core` only).
+
+- [x] Paragraphs and runs with their resolved formatting; style sheet with Normal, headings and named paragraph styles
+- [x] Lists through the list table (nine levels, format, start, suffix), with `\listtext` for readers without lists
+- [x] Tables: column widths, header rows, horizontal and vertical merges, nested tables, borders, backgrounds, padding
+- [x] PNG and JPEG pictures (SVG through its raster fallback), links, bookmarks, fields, footnotes and endnotes
+- [x] Comments with their range, tracked insertions and deletions, headers and footers (first, even), sections, metadata
+- [x] Checked with LibreOffice (read back as DOCX) and macOS TextEdit; the gallery's documents; writer fuzzing (`RtfChecks`)
+- [ ] Not written (reported): page borders, cropping, charts, equations, shapes, positioned areas, form fields, diagrams, embedded objects; a table of contents is a field without entries
+- [ ] Checked in Word
+- [ ] RTF read (phase 5)
+- [ ] Swift port
+
 ## MCP server
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
 
-- [x] Tools: `create_document` (Markdown subset → DOCX/ODT/PDF/HTML), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`
+- [x] Tools: `create_document` (Markdown → DOCX/ODT/PDF/HTML/Markdown/text/RTF), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`
 - [x] Files only inside `--root` directories (no `..` or link escape), overwrite only on request, input errors as tool errors, logging on stderr
 - [x] Listed among nuget.org's MCP servers: package types `DotnetTool` and `McpServer`, `.mcp/server.json` (also the MCP registry description, `io.github.m-rehder/reglet`; not yet published to the registry)
 - [ ] Not offered: HTTP transport, resources, prompts, roots negotiated with the client
@@ -892,7 +907,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written: [RTF](#rtf)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

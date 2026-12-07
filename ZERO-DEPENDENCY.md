@@ -18,6 +18,7 @@ At runtime no Office programs, browsers or external processes are started.
 - `src/Reglet.Pdf`
 - `src/Reglet.Html`
 - `src/Reglet.Markdown`
+- `src/Reglet.Rtf`
 - `src/Reglet.Fonts`
 - `src/Reglet.Hyphenation`
 - `src/Reglet.Xlsx`

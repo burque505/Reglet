@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 3 done.
+phase. Phases 1 to 4 done.
 
 ## Context
 
@@ -147,6 +147,57 @@ model that is already there.
   of the file were copied per strip for Deflate and fill order 2 (quadratic; now read in place, copies bounded); a GIF
   frame far off a zero-size screen wrapped to a 1 × 1 picture (now refused by the pixel limit); a GIF, BMP or TIFF
   preview of an embedded object or raster fallback of an SVG in DOCX was typed PNG without being converted.
+
+## Phase 4: RTF written (2026-12-07)
+
+- **Package `Reglet.Rtf`** (Core only, in the facade) with `RtfDocumentWriter` and `RtfWriteOptions`;
+  `DocumentFormat.Rtf` (`.rtf`). Reading follows in phase 5: until then `DocumentReader` refuses `.rtf` with an
+  `UnsupportedFeatureException`. The MCP tools `create_document` and `convert_document` write `.rtf`.
+- **The file** is RTF 1.9 in ASCII: `\ansicpg1252`, everything beyond ASCII as `\uN?` (`\uc1`), so readers without
+  Unicode show `?` instead of wrong characters. Fonts, colours, lists and revision authors are collected while the body
+  is written, and the header tables hold what the body used.
+- **Formatting is stated in full.** Every paragraph starts with `\pard\plain` and states its resolved formatting
+  (named style, direct formatting, document defaults, as the PDF writer resolves them), every run its resolved character
+  formatting: RTF readers do not apply the style sheet to the text. The style sheet names Normal, `heading 1`–`6` (with
+  their outline level) and the document's paragraph styles, with their formatting for Word's style list; character
+  styles are resolved into the runs and not named.
+- **Mapping choices:** lists through the list table, one list per numbering definition with its nine levels (format,
+  start, suffix, bold or coloured number), the number also as `\listtext` for readers without list tables; lists of one
+  definition continue each other's numbers, as in DOCX. Tables as rows with `\cellx` edges from the shared column
+  layout; a horizontal merge is one wider cell, a vertical one `\clvmgf`/`\clvmrg`; nested tables with `\itap`,
+  `\nestcell` and `\nestrow`; an empty paragraph between two tables keeps them apart; cell padding in Word's reading
+  (`\clpadl` is the top). PNG and JPEG pictures as `\pngblip`/`\jpegblip`, an SVG through its raster fallback. A page
+  or column break starts the next paragraph, as Word writes it. Fields (`PAGE`, `NUMPAGES`, `DATE`, `DOCPROPERTY`,
+  `DOCVARIABLE`, `PAGEREF`, general fields with their result), links as `HYPERLINK` fields (`\l` for `#bookmark`),
+  bookmarks, index entries, footnotes and endnotes, comments as annotations over their range, tracked insertions and
+  deletions with author and date, headers and footers (first page, even pages), sections with page size, orientation,
+  margins, columns, line numbers, page number start and start type; title, subject, author, keywords, creation date,
+  custom properties and document variables.
+- **Reported:** a table of contents is a `TOC` field without entries (Word fills it when fields are updated); a floating
+  picture is written in line; comment replies are comments of their own and the resolved state is lost. Not written
+  (reported): page borders, picture cropping, SVG without a fallback, alignment tabs (a plain tab), charts, equations,
+  shapes, positioned areas, form fields, diagrams, canvases, embedded objects, rounded table corners.
+- **Checks:** `RtfChecks` (escaping, well-formed groups, facade); LibreOffice opens a document with every mapped
+  feature and saves it as DOCX, and Reglet reads back the heading, character formatting, Unicode, alignment and indent,
+  link, footnote, bookmark, numbered and nested list, header row, merged and nested cells, cell background, picture,
+  comment, insertion and deletion, header with page number, landscape section, margins and title; macOS reads the text
+  (TextEdit's reader). The 41 DOCX files of the example gallery, written as RTF and read by LibreOffice, give the same
+  words as the plain text writer, apart from footnote numbers and a date field the text writer leaves out. The writer
+  fuzzer covers RTF (5,000 seeds: ASCII, balanced groups); 200,000 paragraphs and a table of 20,000 rows are written in
+  0.7 s. Word is left to the product owner's check.
+- **Found on the way:** the plain text writer numbered every list `1.`, `2.` … whatever its format, start and level; it
+  now follows the level's format and start, a nested list its own level, and lists of one definition continue (as Word
+  saves plain text). List number formatting moved from the PDF renderer to Core (`ListNumbers`, `ListCounters`) and is
+  shared.
+- **Audit** (after the phase, by an independent review, each case checked in LibreOffice): eight findings fixed with a
+  test each: a run that switched off what its paragraph switched on (bold, hidden …) kept it, as the paragraph mark's
+  formatting reached the run (every run now starts with `\plain`); a section without a header showed the previous
+  section's (it now gets an empty one, as in DOCX); with even pages on, a section without even bands lost its header on
+  even pages (it repeats its default one); two tables in a list item or a cell joined into one; a nested table was as
+  wide as the whole outer table; index entries came back with an empty subentry (now `XE` fields); a field argument
+  with a backslash was cut; a semicolon in a font, style or author name ended its entry. Also: a list in a table cell
+  starts at the top level again, overlapping tracked changes give a run to the change opened last, and the plain text
+  writer keeps writing a list without a numbering definition as bullets.
 
 ## Consequences
 

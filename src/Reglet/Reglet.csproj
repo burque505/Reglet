@@ -12,6 +12,7 @@
     <ProjectReference Include="..\Reglet.Odt\Reglet.Odt.csproj" />
     <ProjectReference Include="..\Reglet.Html\Reglet.Html.csproj" />
     <ProjectReference Include="..\Reglet.Markdown\Reglet.Markdown.csproj" />
+    <ProjectReference Include="..\Reglet.Rtf\Reglet.Rtf.csproj" />
     <ProjectReference Include="..\Reglet.Pdf\Reglet.Pdf.csproj" />
   </ItemGroup>
 

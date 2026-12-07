@@ -402,6 +402,21 @@ internal static class MarkdownChecks
         Require(written == "Title\nBody\n•\ta\n•\tb\n1.\tone\nH1\tH2\nx\ty\n\fEnd\n", "Plain text writer: " + JsonSerializer.Serialize(written));
         var back = new TextDocumentReader().Read(new MemoryStream(output.ToArray())).Document.Sections[0].Blocks;
         Require(back.Count(block => block is PageBreak) == 1 && back.OfType<Paragraph>().Last() is { } last && Text(last.Inlines) == "End", "Plain text round trip of a page break.");
+
+        // A list number follows its level's format and start, a nested list its own level, and a later list of the same
+        // definition continues (as Word saves plain text; found when RTF was compared with it in phase 4).
+        NumberingDefinition steps = new("steps", [new NumberingLevel { Kind = ListKind.Number, Start = 5 }, new NumberingLevel { Kind = ListKind.Number, Format = ListNumberFormat.LowerLetter }]);
+        NumberingDefinition roman = new("roman", [new NumberingLevel { Kind = ListKind.Number, Format = ListNumberFormat.UpperRoman }]);
+        var lists = new PortableDocument(new DocumentMetadata(), new Section(
+        [
+            new ListBlock("steps", [new ListItem([new Paragraph(new TextRun("a")), new ListBlock("steps", [new ListItem(new Paragraph(new TextRun("sub")))])])]),
+            new ListBlock("steps", [new ListItem(new Paragraph(new TextRun("b")))]),
+            new ListBlock("roman", [new ListItem(new Paragraph(new TextRun("x"))), new ListItem(new Paragraph(new TextRun("y")))]),
+        ])) { Numbering = [steps, roman] };
+        using var listOutput = new MemoryStream();
+        new TextDocumentWriter().WriteAsync(lists, listOutput).GetAwaiter().GetResult();
+        var listText = Encoding.UTF8.GetString(listOutput.ToArray());
+        Require(listText == "5.\ta\n\ta.\tsub\n6.\tb\nI.\tx\nII.\ty\n", "Plain text list numbers: " + JsonSerializer.Serialize(listText));
     }
 
     private static void WorksThroughTheFacade()

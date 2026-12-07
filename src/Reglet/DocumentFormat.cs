@@ -23,4 +23,7 @@ public enum DocumentFormat
 
     /// <summary>Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (<c>.xml</c>, ADR-0053).</summary>
     FlatOpc,
+
+    /// <summary>Rich Text Format 1.9 (<c>.rtf</c>, ADR-0053); written only, reading follows in a later phase.</summary>
+    Rtf,
 }

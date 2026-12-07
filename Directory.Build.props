@@ -54,8 +54,8 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <Description>Create, read, convert and validate Word (DOCX), Excel (XLSX), LibreOffice (ODT, ODS), PDF, HTML and Markdown files and fill existing PDF forms in .NET, with no dependencies beyond the base class library.</Description>
-    <PackageTags>docx;odt;pdf;html;markdown;word;libreoffice;documents;office;report;invoice;mail-merge</PackageTags>
+    <Description>Create, read, convert and validate Word (DOCX), Excel (XLSX), LibreOffice (ODT, ODS), PDF, HTML and Markdown files, write RTF and fill existing PDF forms in .NET, with no dependencies beyond the base class library.</Description>
+    <PackageTags>docx;odt;pdf;html;markdown;rtf;word;libreoffice;documents;office;report;invoice;mail-merge</PackageTags>
 
     <!-- Packing checks the public API and the target frameworks. -->
     <EnablePackageValidation>true</EnablePackageValidation>

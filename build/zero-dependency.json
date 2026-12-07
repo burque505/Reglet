@@ -8,6 +8,7 @@
     "src/Reglet.Pdf/Reglet.Pdf.csproj",
     "src/Reglet.Html/Reglet.Html.csproj",
     "src/Reglet.Markdown/Reglet.Markdown.csproj",
+    "src/Reglet.Rtf/Reglet.Rtf.csproj",
     "src/Reglet.Fonts/Reglet.Fonts.csproj",
     "src/Reglet.Hyphenation/Reglet.Hyphenation.csproj",
     "src/Reglet.Xlsx/Reglet.Xlsx.csproj",

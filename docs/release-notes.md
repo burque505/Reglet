@@ -36,6 +36,21 @@ by part, without changing anything.
 Pictures in BMP, GIF and TIFF are read as PNG, so every writer takes them: in DOCX, ODT, HTML and Markdown sources,
 and with `ImageConversion.ToPng(bytes)` for your own files. A GIF gives its first frame, a TIFF its first page.
 
+### RTF
+
+Documents are written as RTF, with a new package `Reglet.Rtf` that the facade includes (ADR-0053 phase 4):
+
+```csharp
+await DocumentWriter.WriteAsync(DocumentReader.Read("report.docx").Document, "report.rtf");
+```
+
+Formatting, styles, lists, tables with merged and nested cells, pictures, links, fields, footnotes, comments, tracked
+changes, headers, footers and sections come through; LibreOffice and TextEdit read them. What RTF has no form for here
+(charts, equations, shapes, form fields) is reported. Reading RTF follows in a later release.
+
+The plain text writer now numbers list items in the format and from the start of their level (`a.`, `II.`, `5.`), and
+continues a list of the same numbering, as Word saves plain text; it numbered every list `1.`, `2.` before.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

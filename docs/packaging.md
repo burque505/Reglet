@@ -15,6 +15,7 @@ writers as a dependency. Advanced users can reference individual packages.
 | `Reglet.Pdf` | PDF writer and reader, `PdfCanvas`, the page-faithful HTML preview |
 | `Reglet.Html` | HTML reader and writer (simple, editable HTML; depends on `Core`) |
 | `Reglet.Markdown` | Markdown (CommonMark with GFM tables, strikethrough, task lists and autolinks) and plain text reader and writer (depends on `Core` and `Html`; ADR-0053) |
+| `Reglet.Rtf` | RTF writer (depends on `Core` only; ADR-0053) |
 | `Reglet.Hyphenation` | Optional: TeX hyphenation patterns, 24 pattern sets for 22 languages (depends on `Core` only; the facade does not pull it in) |
 | `Reglet.Mcp` | The MCP server for AI agents as a .NET tool (`reglet-mcp`); an application under `apps/`, not a library: it depends on the MCP C# SDK and Microsoft.Extensions hosting, whose licences ship in the package (ADR-0045) |
 | `Reglet.Validation` | Optional: document validator for DOCX, XLSX, ODF and PDF with the embedded ECMA-376 schemas (depends on `Core` and `Pdf`; the facade does not pull it in; ADR-0044) |

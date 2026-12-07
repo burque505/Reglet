@@ -1,9 +1,9 @@
 // Writer fuzzing (fifth audit, 2026-11-21): every seed gives a random document (Generator), which is written as
-// DOCX, ODT, PDF and HTML; the XML parts must be well-formed, the HTML must not carry script, and DOCX/ODT/PDF must
+// every format; the XML parts must be well-formed, the HTML must not carry script, and DOCX/ODT/PDF must
 // read back. A DocumentValidationException or UnsupportedFeatureException is an accepted refusal; any other
 // exception is a finding.
 //
-//   dotnet run -c Release --project tools/WriterFuzz -- <first seed> <count>
+//   dotnet run -c Release --project tools/WriterFuzz -- <first seed> <count> [formats, e.g. Rtf,Text]
 //
 // A write or read that takes longer than 20 s prints "HANG" and "NEXT <seed>" and ends the process with exit code 4
 // (the stuck thread cannot be stopped); tools/WriterFuzz/run.sh starts it again at the next seed.
@@ -15,7 +15,9 @@ using Reglet;
 var first = int.Parse(args[0]);
 var count = int.Parse(args[1]);
 var seen = new HashSet<string>();
-var formats = new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html, DocumentFormat.Markdown, DocumentFormat.Text };
+var formats = args.Length > 2
+    ? args[2].Split(',').Select(Enum.Parse<DocumentFormat>).ToArray()
+    : [DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Pdf, DocumentFormat.Html, DocumentFormat.Markdown, DocumentFormat.Text, DocumentFormat.Rtf];
 for (var seed = first; seed < first + count; seed++)
 {
     PortableDocument document;
@@ -67,7 +69,8 @@ for (var seed = first; seed < first + count; seed++)
             Report(seed, "check " + format, exception);
         }
 
-        if (format == DocumentFormat.Html)
+        // HTML is not read back here; RTF is written only (ADR-0053 phase 4).
+        if (format is DocumentFormat.Html or DocumentFormat.Rtf)
         {
             continue;
         }
@@ -140,7 +143,36 @@ static void Check(DocumentFormat format, byte[] bytes)
             }
         }
     }
-    else if (!System.Text.Encoding.ASCII.GetString(bytes, 0, 5).StartsWith("%PDF", StringComparison.Ordinal))
+    else if (format == DocumentFormat.Rtf)
+    {
+        // ASCII only, and every group closes, the outermost at the end.
+        var depth = 0;
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] >= 0x80)
+            {
+                throw new InvalidDataException("RTF byte beyond ASCII at " + i);
+            }
+
+            if (bytes[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+
+            depth += bytes[i] == '{' ? 1 : bytes[i] == '}' ? -1 : 0;
+            if (depth == 0 && i < bytes.Length - 2)
+            {
+                throw new InvalidDataException("RTF group closed early at " + i);
+            }
+        }
+
+        if (depth != 0)
+        {
+            throw new InvalidDataException("RTF groups unbalanced");
+        }
+    }
+    else if (format == DocumentFormat.Pdf && !System.Text.Encoding.ASCII.GetString(bytes, 0, 5).StartsWith("%PDF", StringComparison.Ordinal))
     {
         throw new InvalidDataException("no PDF header");
     }

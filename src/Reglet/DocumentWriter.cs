@@ -2,7 +2,7 @@ namespace Reglet;
 
 /// <summary>
 /// entry point of the library: writes an immutable
-/// <see cref="PortableDocument"/> to DOCX, ODT, PDF, HTML, Markdown or plain text. For a path the format is recognized from
+/// <see cref="PortableDocument"/> to DOCX, ODT, PDF, HTML, Markdown, plain text or RTF. For a path the format is recognized from
 /// the extension, or specified explicitly for a stream.
 /// </summary>
 /// <remarks>
@@ -140,13 +140,14 @@ public static class DocumentWriter
             DocumentFormat.Html => new HtmlDocumentWriter().WriteAsync(document, output, (HtmlWriteOptions?)options, cancellationToken),
             DocumentFormat.Markdown => new MarkdownDocumentWriter().WriteAsync(document, output, (MarkdownWriteOptions?)options, cancellationToken),
             DocumentFormat.Text => new TextDocumentWriter().WriteAsync(document, output, (TextWriteOptions?)options, cancellationToken),
+            DocumentFormat.Rtf => new RtfDocumentWriter().WriteAsync(document, output, (RtfWriteOptions?)options, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format."),
         };
     }
 
     private static void ValidateOptions(DocumentFormat format, WriteOptions? options)
     {
-        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text or DocumentFormat.FlatOpc))
+        if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text or DocumentFormat.FlatOpc or DocumentFormat.Rtf))
         {
             throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format.");
         }
@@ -159,6 +160,7 @@ public static class DocumentWriter
                 DocumentFormat.Html => options is not HtmlWriteOptions,
                 DocumentFormat.Markdown => options is not MarkdownWriteOptions,
                 DocumentFormat.Text => options is not TextWriteOptions,
+                DocumentFormat.Rtf => options is not RtfWriteOptions,
                 _ => false,
             }))
         {
