@@ -28,6 +28,7 @@ internal static class RegressionChecks
             PdfDropsWhitespaceAtSoftWraps();
             PdfRendersEmptyParagraphAsBlankLine();
             PdfAlignsTableCells();
+            PdfSpacesEastAsianTextWithLoneSurrogates();
             DocxRestartsNumberingPerList();
             DocxDerivesListLevelFromNesting();
             DocxUsesUniqueDrawingIds();
@@ -195,6 +196,16 @@ internal static class RegressionChecks
         var lineHeight = DocumentDefaults.Default.FontSize.Points * Typography.LineHeightFactor;
         Require(Math.Abs(TextY(without, "After") - TextY(withBlank, "After") - lineHeight - Typography.ParagraphSpaceAfter.Points) < 0.01,
             "An empty paragraph occupies one line plus paragraph spacing.");
+    }
+
+/// <summary>A lone surrogate (from a damaged source) next to East Asian text threw in the spacing between scripts (writer fuzzing, 2026-12-07).</summary>
+    private static void PdfSpacesEastAsianTextWithLoneSurrogates()
+    {
+        var document = new PortableDocument(new DocumentMetadata(), new Section(
+            new Paragraph([new TextRun("日本\uDC00"), new TextRun("a\uD800"), new TextRun("\uDC00日"), new TextRun("\uD800")])));
+        using var output = new MemoryStream();
+        new PdfDocumentWriter().WriteAsync(document, output).GetAwaiter().GetResult();
+        Require(output.Length > 0, "the PDF is written");
     }
 
     private static void PdfAlignsTableCells()

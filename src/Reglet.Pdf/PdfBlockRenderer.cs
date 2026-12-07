@@ -3667,9 +3667,9 @@ internal sealed class PdfBlockRenderer
         void Add(TextAtom atom)
         {
             if (result.Count > 0 && result[^1] is var previous && IsText(previous) && IsText(atom)
-                && Spaced(char.ConvertToUtf32(previous.Text, previous.Text.Length - (char.IsLowSurrogate(previous.Text[^1]) && previous.Text.Length > 1 ? 2 : 1)), char.ConvertToUtf32(atom.Text, 0)))
+                && Spaced(LastCodePoint(previous.Text), FirstCodePoint(atom.Text)))
             {
-                var eastAsian = SpacingKind(char.ConvertToUtf32(atom.Text, 0)) == SpacingClass.EastAsian ? atom : previous;
+                var eastAsian = SpacingKind(FirstCodePoint(atom.Text)) == SpacingClass.EastAsian ? atom : previous;
                 result.Add(atom with { Text = string.Empty, Gap = 0.25 * eastAsian.FontSize, Hyperlink = null, JoinsPrevious = false });
             }
 
@@ -3705,6 +3705,11 @@ internal sealed class PdfBlockRenderer
 
         return result;
     }
+
+    // A lone surrogate (from a damaged source) decodes as U+FFFD instead of throwing.
+    private static int FirstCodePoint(string text) => Rune.DecodeFromUtf16(text, out var rune, out _) == System.Buffers.OperationStatus.Done ? rune.Value : Rune.ReplacementChar.Value;
+
+    private static int LastCodePoint(string text) => Rune.DecodeLastFromUtf16(text, out var rune, out _) == System.Buffers.OperationStatus.Done ? rune.Value : Rune.ReplacementChar.Value;
 
     private enum SpacingClass { Other, EastAsian, Latin, Digit }
 
