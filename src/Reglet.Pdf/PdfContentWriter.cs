@@ -420,8 +420,55 @@ internal sealed class PdfContentWriter
         return this;
     }
 
-    private static string Number(double value)
+    internal static string Number(double value)
     {
+        // Thousandths written by hand: the custom format string was a large part of writing a page. Near a midpoint
+        // the format's 15-digit rounding may decide differently, so there (and for huge values or NaN) it is used.
+        var scaled = value * 1000;
+        if (Math.Abs(scaled) < 1e9 && Math.Abs(scaled - Math.Floor(scaled) - 0.5) > 1e-4)
+        {
+            var units = (long)Math.Round(scaled, MidpointRounding.AwayFromZero);
+            if (units == 0)
+            {
+                return "0";
+            }
+
+            Span<char> buffer = stackalloc char[16];
+            var position = buffer.Length;
+            var magnitude = Math.Abs(units);
+            var fraction = (int)(magnitude % 1000);
+            if (fraction != 0)
+            {
+                var digits = 3;
+                while (fraction % 10 == 0)
+                {
+                    fraction /= 10;
+                    digits--;
+                }
+
+                for (var i = 0; i < digits; i++, fraction /= 10)
+                {
+                    buffer[--position] = (char)('0' + (fraction % 10));
+                }
+
+                buffer[--position] = '.';
+            }
+
+            var whole = magnitude / 1000;
+            do
+            {
+                buffer[--position] = (char)('0' + (whole % 10));
+                whole /= 10;
+            }
+            while (whole != 0);
+            if (units < 0)
+            {
+                buffer[--position] = '-';
+            }
+
+            return new string(buffer[position..]);
+        }
+
         var text = value.ToString("0.###", CultureInfo.InvariantCulture);
         return text is "-0" or "" ? "0" : text;
     }

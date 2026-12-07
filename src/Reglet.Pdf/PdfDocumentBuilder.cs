@@ -94,14 +94,20 @@ internal static class PdfDocumentBuilder
                 var collected = new List<int>();
                 var collectedBookmarks = new Dictionary<string, int>(StringComparer.Ordinal);
                 int count;
-                // A layout pass only counts: its output is never read, so it is not kept in memory.
-                using (var scratch = new CountingStream(Stream.Null))
+
+                // The first pass only counts, its output is never read. A later pass works with the numbers the final
+                // pass would get, so once they turn out stable its output is the document: it is kept in memory, and
+                // the document is laid out twice instead of three times (a signature needs the final pass of its own).
+                var speculative = pass > 0 && options.Signature is null;
+                using var kept = speculative ? new MemoryStream() : null;
+                var passHandler = handler.Fork();
+                using (var scratch = new CountingStream(kept ?? Stream.Null))
                 {
                     count = BuildCore(
                         document,
                         scratch,
                         options,
-                        new UnsupportedFeatureHandler(handler.Behavior, new List<WriteWarning>()),
+                        passHandler,
                         cancellationToken,
                         new LayoutPass(
                             needsToc ? pages : null,
@@ -115,6 +121,14 @@ internal static class PdfDocumentBuilder
                 var stable = (!needsToc || (pages is not null && pages.SequenceEqual(collected)))
                     && (!needsPageCount || totalPages == count)
                     && (!needsPageRefs || (bookmarkPages is not null && SameBookmarkPages(bookmarkPages, collectedBookmarks)));
+                if (stable && kept is not null)
+                {
+                    handler.Adopt(passHandler);
+                    kept.Position = 0;
+                    kept.CopyTo(output);
+                    return count;
+                }
+
                 pages = needsToc ? collected : null;
                 totalPages = needsPageCount ? count : null;
                 bookmarkPages = needsPageRefs ? collectedBookmarks : null;

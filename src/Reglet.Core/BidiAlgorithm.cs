@@ -63,6 +63,26 @@ internal static class BidiAlgorithm
     /// <summary>Resolves the embedding levels of a paragraph.</summary>
     public static BidiResult Resolve(ReadOnlySpan<int> codePoints, int paragraphLevel)
     {
+        // Without right-to-left letters, Arabic digits and explicit embeddings every character of a left-to-right
+        // paragraph resolves to level 0 (W7 turns European digits into L); most text never needs the full algorithm.
+        var removed = new bool[codePoints.Length];
+        for (var i = 0; i < codePoints.Length; i++)
+        {
+            var bidiClass = BidiData.GetBidiClass(codePoints[i]);
+            if (paragraphLevel != 0 || bidiClass is BidiClass.R or BidiClass.AL or BidiClass.AN or >= BidiClass.LRE)
+            {
+                return ResolveFull(codePoints, paragraphLevel);
+            }
+
+            removed[i] = bidiClass == BidiClass.BN;
+        }
+
+        return new BidiResult { Levels = new byte[codePoints.Length], Removed = removed };
+    }
+
+    /// <summary>The full algorithm, without the shortcut for left-to-right text.</summary>
+    internal static BidiResult ResolveFull(ReadOnlySpan<int> codePoints, int paragraphLevel)
+    {
         var count = codePoints.Length;
         var original = new BidiClass[count];
         for (var i = 0; i < count; i++)

@@ -30,6 +30,7 @@ internal static class RegressionChecks
             PdfAlignsTableCells();
             PdfSpacesEastAsianTextWithLoneSurrogates();
             PdfShortensLongChartLabelsQuickly();
+        PdfWritesNumbersAsTheFormatDoes();
             DocxRestartsNumberingPerList();
             DocxDerivesListLevelFromNesting();
             DocxUsesUniqueDrawingIds();
@@ -197,6 +198,31 @@ internal static class RegressionChecks
         var lineHeight = DocumentDefaults.Default.FontSize.Points * Typography.LineHeightFactor;
         Require(Math.Abs(TextY(without, "After") - TextY(withBlank, "After") - lineHeight - Typography.ParagraphSpaceAfter.Points) < 0.01,
             "An empty paragraph occupies one line plus paragraph spacing.");
+    }
+
+    /// <summary>Numbers in content streams are written by hand as the format "0.###" writes them.</summary>
+    private static void PdfWritesNumbersAsTheFormatDoes()
+    {
+        static string Reference(double value) => value.ToString("0.###", CultureInfo.InvariantCulture) is var text && text is "-0" or "" ? "0" : text;
+        var random = new Random(41);
+        var values = new List<double> { 0, -0.0, 0.0005, -0.0005, 0.0015, 1.0005, 2.675, 999.9995, -999.9995, 0.12349999999999999, 1e-9, 841.89, 595.276, 123456789.123, double.NaN, double.PositiveInfinity, 1e20 };
+        for (var i = 0; i < 300_000; i++)
+        {
+            var thousandths = random.Next(-2_000_000, 2_000_000);
+            values.Add(random.Next(4) switch
+            {
+                0 => (random.NextDouble() - 0.5) * 2000,
+                1 => thousandths / 1000.0,
+                2 => (thousandths + 0.5) / 1000.0,
+                _ => thousandths / 1000.0 + (random.NextDouble() - 0.5) * 1e-9,
+            });
+        }
+
+        foreach (var value in values)
+        {
+            var written = PdfContentWriter.Number(value);
+            Require(written == Reference(value), $"number {value:R}: {written}, the format gives {Reference(value)}");
+        }
     }
 
     /// <summary>A lone surrogate (from a damaged source) next to East Asian text threw in the spacing between scripts (writer fuzzing, 2026-12-07).</summary>

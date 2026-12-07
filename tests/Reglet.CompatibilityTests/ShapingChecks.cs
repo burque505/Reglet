@@ -33,6 +33,7 @@ internal static class ShapingChecks
             UsesLevelBulletsWhenTheFontHasThem();
             JoiningTypesFollowUnicode();
             BidiCharacterConformance();
+            BidiShortcutMatchesTheFullAlgorithm();
             Console.WriteLine("Shaping (P01/P02/P03/P04): all checks passed.");
             return 0;
         }
@@ -290,6 +291,25 @@ internal static class ShapingChecks
         // P2: isolated text does not decide the paragraph direction.
         Require(BidiAlgorithm.GetParagraphLevel([0x2068, 0x05D0, 0x2069, 0x0041]) == 0, "An isolated Hebrew name keeps an LTR paragraph.");
         Require(BidiAlgorithm.GetParagraphLevel([0x2067, 0x05D0]) == 0, "An unmatched isolate runs to the end of the paragraph.");
+    }
+
+    /// <summary>The shortcut for left-to-right text gives what the full algorithm gives.</summary>
+    private static void BidiShortcutMatchesTheFullAlgorithm()
+    {
+        // Letters, European digits and their separators, combining marks, soft hyphen and zero-width characters (BN),
+        // tab, paragraph separator, spaces, brackets and other neutrals: every class the shortcut accepts.
+        int[] pool = ['a', 'Z', 0x00E9, 0x4E2D, '0', '7', '+', '-', '$', '%', ',', '.', ':', 0x0301, 0x00AD, 0x200B, 0x200C, '\t', 0x2029, ' ', 0x00A0, '(', ')', '[', '!', '"', 0x2013];
+        var random = new Random(97);
+        for (var round = 0; round < 20_000; round++)
+        {
+            var text = Enumerable.Range(0, random.Next(1, 24)).Select(_ => pool[random.Next(pool.Length)]).ToArray();
+            var fast = BidiAlgorithm.Resolve(text, 0);
+            var full = BidiAlgorithm.ResolveFull(text, 0);
+            Require(fast.Levels.SequenceEqual(full.Levels) && fast.Removed.SequenceEqual(full.Removed),
+                $"bidi shortcut differs for {string.Join(' ', text.Select(c => c.ToString("X4")))}");
+        }
+
+        Require(BidiAlgorithm.Resolve([0x0041, 0x0661], 0).Levels[1] == 2, "an Arabic digit takes the full algorithm");
     }
 
     /// <summary>Joining types follow ArabicShaping.txt, including Arabic Supplement.</summary>

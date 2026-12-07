@@ -30,6 +30,21 @@ internal sealed class UnsupportedFeatureHandler
 
     private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
 
+    /// <summary>A handler that reports as this one would, into its own list; <see cref="Adopt"/> takes its reports over.</summary>
+    public UnsupportedFeatureHandler Fork()
+    {
+        var fork = new UnsupportedFeatureHandler(Behavior, []);
+        fork._reported.UnionWith(_reported);
+        return fork;
+    }
+
+    /// <summary>Takes over the reports of a <see cref="Fork"/>, as if they had been made here.</summary>
+    public void Adopt(UnsupportedFeatureHandler fork)
+    {
+        _warnings.AddRange(fork._warnings);
+        _reported.UnionWith(fork._reported);
+    }
+
     /// <summary>Reports a message once, however often the writer meets the same thing (one per run, cell, …).</summary>
     public void ReportOnce(string message)
     {
