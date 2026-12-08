@@ -30,6 +30,15 @@ internal sealed partial class PdfPagePainter
     /// <summary>Within a non-isolated group, the alpha of what lies under it (Splash's alpha0).</summary>
     private byte[]? _alpha0;
 
+    /// <summary>
+    /// Within a knockout group, the buffer the group is drawn over: each element replaces what the group drew before it
+    /// by its shape, and blends with this backdrop (Splash's <c>groupBackBitmap</c>).
+    /// </summary>
+    private Backdrop? _knockout;
+
+    /// <summary>A buffer's colours by page coordinates.</summary>
+    private sealed record Backdrop(byte[] Pixels, int Left, int Top, int Stride);
+
     /// <summary>Isolated soft masks made on this page, by their dictionary, with the state their group inherited (16 each at most).</summary>
     private readonly Dictionary<PdfDictionary, List<(GraphicsState State, PdfDictionary? Resources, StateMask Mask)>> _softMasks = new(ReferenceEqualityComparer.Instance);
 
@@ -84,21 +93,39 @@ internal sealed partial class PdfPagePainter
     /// Splash's general pipe for one pixel, the source alpha final (soft mask applied): the blend mode against what is
     /// there, and within a non-isolated group the alpha of what lies under the group (alphaI and alphaIm1).
     /// </summary>
-    private void PutGeneral(long pixel, int aSrc, int red, int green, int blue)
+    private void PutGeneral(long pixel, int aSrc, int red, int green, int blue, int shape, int x, int y)
     {
         var at = pixel * 3;
         var (dr, dg, db) = ((int)_pixels[at], (int)_pixels[at + 1], (int)_pixels[at + 2]);
+        var (kr, kg, kb) = (dr, dg, db);
         int aDest = _alpha[pixel];
-        var aResult = aSrc + aDest - Div255(aSrc * aDest);
-        int alphaI, alphaIm1;
-        if (_alpha0 is { } under)
+        int aResult, alphaI, alphaIm1;
+        if (_knockout is { } back)
         {
+            // Knockout: what the group drew here gives way by the element's shape; blending is against the backdrop.
+            aResult = Math.Min(255, aSrc + Div255(aDest * (255 - shape)));
+            var from = ((long)(y - back.Top) * back.Stride + (x - back.Left)) * 3;
+            (kr, kg, kb) = (back.Pixels[from], back.Pixels[from + 1], back.Pixels[from + 2]);
+            if (_alpha0 is { } under)
+            {
+                int alpha0 = under[pixel];
+                (alphaI, alphaIm1) = (aResult + alpha0 - Div255(aResult * alpha0), alpha0);
+            }
+            else
+            {
+                (alphaI, alphaIm1) = (aResult, 0);
+            }
+        }
+        else if (_alpha0 is { } under)
+        {
+            aResult = aSrc + aDest - Div255(aSrc * aDest);
             int alpha0 = under[pixel];
             alphaI = aResult + alpha0 - Div255(aResult * alpha0);
             alphaIm1 = alpha0 + aDest - Div255(alpha0 * aDest);
         }
         else
         {
+            aResult = aSrc + aDest - Div255(aSrc * aDest);
             (alphaI, alphaIm1) = (aResult, aDest);
         }
 
@@ -114,7 +141,7 @@ internal sealed partial class PdfPagePainter
         }
         else
         {
-            var (br, bg, bb) = Blend(_state.Blend, red, green, blue, dr, dg, db);
+            var (br, bg, bb) = Blend(_state.Blend, red, green, blue, kr, kg, kb);
             _pixels[at] = (byte)(((alphaI - aSrc) * dr + aSrc * ((255 - alphaIm1) * red + alphaIm1 * br) / 255) / alphaI);
             _pixels[at + 1] = (byte)(((alphaI - aSrc) * dg + aSrc * ((255 - alphaIm1) * green + alphaIm1 * bg) / 255) / alphaI);
             _pixels[at + 2] = (byte)(((alphaI - aSrc) * db + aSrc * ((255 - alphaIm1) * blue + alphaIm1 * bb) / 255) / alphaI);
@@ -292,13 +319,13 @@ internal sealed partial class PdfPagePainter
     }
 
     /// <summary>The buffer being drawn into, to put back after a group.</summary>
-    private readonly record struct Surface(byte[] Pixels, byte[] Alpha, byte[]? Alpha0, int Left, int Top, int Stride, int Rows);
+    private readonly record struct Surface(byte[] Pixels, byte[] Alpha, byte[]? Alpha0, Backdrop? Knockout, int Left, int Top, int Stride, int Rows);
 
     /// <summary>
     /// Starts a group's buffer over <paramref name="area"/>: transparent for an isolated group, else the colours under
     /// it with no alpha of its own (and what lies under kept as alpha0). Null when the page's memory limit is reached.
     /// </summary>
-    private Surface? BeginGroup((int X, int Y, int Width, int Height) area, bool isolated)
+    private Surface? BeginGroup((int X, int Y, int Width, int Height) area, bool isolated, bool knockout)
     {
         var count = (long)area.Width * area.Height;
         var bytes = count * (isolated ? 4 : 5);
@@ -309,8 +336,10 @@ internal sealed partial class PdfPagePainter
         }
 
         _root._maskBytes += bytes;
-        Spend(count);
-        var outer = new Surface(_pixels, _alpha, _alpha0, _left, _top, _stride, _rows);
+        // Everything drawn in a knockout group takes the general pipe; its buffer's pixels once more stand for that (roughly:
+        // the cost falls on each pixel drawn, as for non-isolated groups).
+        Spend(knockout ? 2 * count : count);
+        var outer = new Surface(_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows);
         var pixels = new byte[count * 3];
         var alpha = new byte[count];
         byte[]? alpha0 = null;
@@ -331,14 +360,16 @@ internal sealed partial class PdfPagePainter
             }
         }
 
-        (_pixels, _alpha, _alpha0, _left, _top, _stride, _rows) = (pixels, alpha, alpha0, area.X, area.Y, area.Width, area.Height);
+        // The buffer under the group stays as it is while the group is drawn, so it serves as the knockout backdrop.
+        var back = knockout ? new Backdrop(_pixels, _left, _top, _stride) : null;
+        (_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows) = (pixels, alpha, alpha0, back, area.X, area.Y, area.Width, area.Height);
         return outer;
     }
 
     private Surface EndGroup(Surface outer, (int X, int Y, int Width, int Height) area, bool isolated)
     {
-        var group = new Surface(_pixels, _alpha, _alpha0, _left, _top, _stride, _rows);
-        (_pixels, _alpha, _alpha0, _left, _top, _stride, _rows) = (outer.Pixels, outer.Alpha, outer.Alpha0, outer.Left, outer.Top, outer.Stride, outer.Rows);
+        var group = new Surface(_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows);
+        (_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows) = (outer.Pixels, outer.Alpha, outer.Alpha0, outer.Knockout, outer.Left, outer.Top, outer.Stride, outer.Rows);
         _root._maskBytes -= (long)area.Width * area.Height * (isolated ? 4 : 5);
         return group;
     }
@@ -369,15 +400,11 @@ internal sealed partial class PdfPagePainter
             return false;
         }
 
-        if (_file.Resolve(group.Get("K")) is PdfBoolean { Value: true })
-        {
-            _warn("PDF raster: knockout groups are drawn as ordinary groups.");
-        }
-
         var isolated = _file.Resolve(group.Get("I")) is PdfBoolean { Value: true };
+        var knockout = _file.Resolve(group.Get("K")) is PdfBoolean { Value: true };
         var outerState = _state;
         var area = GroupBox(_state.Ctm.After(Matrix(form.Dictionary.Get("Matrix")) ?? Affine.Identity), box);
-        if (BeginGroup(area, isolated) is not { } outer)
+        if (BeginGroup(area, isolated, knockout) is not { } outer)
         {
             return false;
         }
@@ -437,7 +464,7 @@ internal sealed partial class PdfPagePainter
                 }
 
                 var aSrc = softMask is null ? Div255(aInput * shape) : Div255(Div255(aInput * softMask.At(x, y)) * shape);
-                PutGeneral(pixel, aSrc, r, g, b);
+                PutGeneral(pixel, aSrc, r, g, b, shape, x, y);
             }
         }
     }
@@ -471,6 +498,7 @@ internal sealed partial class PdfPagePainter
             ? PdfFunction.ReadAny(_file, transferValue, Spend, _root._functions) is { Inputs: 1, Outputs: 1 } function ? function : null
             : null;
         var isolated = _file.Resolve(group.Get("I")) is PdfBoolean { Value: true };
+        var knockout = _file.Resolve(group.Get("K")) is PdfBoolean { Value: true };
         var space = group.Get("CS") is { } spaceValue ? (_file.Resolve(spaceValue) is PdfName name ? Space(name.Name, resources) : Space(spaceValue, resources, 0)) : null;
 
         // A mask drawn again under the same inherited state is the same (a non-isolated group's depends on the page under it).
@@ -497,7 +525,7 @@ internal sealed partial class PdfPagePainter
 
         var area = GroupBox(_state.Ctm.After(Matrix(form.Dictionary.Get("Matrix")) ?? Affine.Identity), box);
         var count = (long)area.Width * area.Height;
-        if (BeginGroup(area, isolated) is not { } outer)
+        if (BeginGroup(area, isolated, knockout) is not { } outer)
         {
             // Past the memory limit (warned) the mask is not applied, nor kept from before.
             _state.SoftMask = null;

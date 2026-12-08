@@ -59,7 +59,7 @@ The readers treat every file as untrusted:
   than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; tiles and mesh buffers are kept for 64 MB a page; a pattern's tile painter shares the
   page's work and mask limits. Transparency: a group's or soft mask's buffer is its box's pixels within the buffer it
   is drawn into and counts against the page's 256 MB for masks while it is drawn; past it a group is drawn without its
-  buffer and a mask is not applied, with a warning; making a buffer costs its pixels, laying a group on the page or
+  buffer and a mask is not applied, with a warning; making a buffer costs its pixels (a knockout group's twice), laying a group on the page or
   computing a mask two units a pixel (which bounds the memory of finished masks); a blend mode array is read once a
   page and costs its names; isolated masks are kept 16 times a dictionary and a lookup costs them.
   A document drawn as images is laid out within the PDF writer's limits and its PDF read back within the reader's 512 MB.

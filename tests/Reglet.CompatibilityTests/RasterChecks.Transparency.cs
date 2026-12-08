@@ -16,6 +16,7 @@ internal static partial class RasterChecks
         BlendModesPaint();
         SoftMasksPaint();
         GroupsPaint();
+        KnockoutPaint();
         HostileTransparency();
         TransparencyMatchesPoppler();
     }
@@ -82,10 +83,36 @@ internal static partial class RasterChecks
         Require(isolated.Is(50, 50, 191, 64, 64, 1), "an isolated group: its own white under the multiply, then laid on at half opacity");
     }
 
+    /// <summary>Knockout groups: each element replaces what the group drew before it, and blends with what lies under the group.</summary>
+    private static void KnockoutPaint()
+    {
+        // Red, then blue over it, both at half opacity: where they overlap only the blue shows, over white.
+        var squares = "/H gs 1 0 0 rg 10 10 50 50 re f 0 0 1 rg 40 40 50 50 re f";
+        var states = "/ExtGState << /H << /ca 0.5 >> /M << /BM /Multiply >> >>";
+        var isolated = Draw("/F Do", "/Resources << /XObject << /F 5 0 R >> >>",
+            [Stream(squares, $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /I true /K true >> /Resources << {states} >>")]);
+        Require(isolated.Is(50, 50, 127, 127, 255, 1) && isolated.Is(20, 80, 255, 127, 127, 1), "an isolated knockout group: the blue alone where they overlap");
+        Require(!isolated.Image.Warnings.Any(), "knockout groups are drawn without a warning");
+        var ordinary = Draw("/F Do", "/Resources << /XObject << /F 5 0 R >> >>",
+            [Stream(squares, $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /I true >> /Resources << {states} >>")]);
+        Require(ordinary.Is(50, 50, 127, 63, 191, 1), "without knockout the red shows through the blue");
+
+        // A transparent shape knocks out too: the blue at opacity 0 clears the red under it.
+        var cleared = Draw("/F Do", "/Resources << /XObject << /F 5 0 R >> >>",
+            [Stream("1 0 0 rg 10 10 50 50 re f /Z gs 0 0 1 rg 40 40 50 50 re f", $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /I true /K true >> /Resources << /ExtGState << /Z << /ca 0 >> >> >>")]);
+        Require(cleared.Is(50, 50, 255, 255, 255, 0) && cleared.Is(20, 80, 255, 0, 0, 0), "a transparent shape in a knockout group clears");
+
+        // Non-isolated, multiply: the blue blends with the grey under the group, not with the red before it.
+        var blended = Draw("0.5 g 0 0 100 100 re f /F Do", "/Resources << /XObject << /F 5 0 R >> >>",
+            [Stream("/M gs 1 0 0 rg 10 10 50 50 re f 0 0 1 rg 40 40 50 50 re f", $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /K true >> /Resources << {states} >>")]);
+        Require(blended.Is(50, 50, 0, 0, 128, 1) && blended.Is(20, 80, 128, 0, 0, 1) && blended.Is(95, 5, 128, 128, 128, 1), "a non-isolated knockout group blends with its backdrop");
+    }
+
     private static void HostileTransparency()
     {
         var group = Stream("0 g 0 0 1000 1000 re f", "/Type /XObject /Subtype /Form /BBox [0 0 1000 1000] /Group << /S /Transparency /I true >>");
         Timed(Page(string.Concat(Enumerable.Repeat("/F Do ", 100_000)), "/Resources << /XObject << /F 5 0 R >> >>", [group]), "100,000 page-sized groups");
+        Timed(Page("0.5 g 0 0 100 100 re f " + string.Concat(Enumerable.Repeat("/F Do ", 100_000)), "/Resources << /XObject << /F 5 0 R >> >>", [group.Replace("/I true", "/K true")]), "100,000 page-sized knockout groups");
         Timed(Page(string.Concat(Enumerable.Repeat("/G gs ", 100_000)) + "0 0 100 100 re f", "/Resources << /ExtGState << /G 5 0 R >> >>",
             ["<< /SMask << /S /Luminosity /G 6 0 R >> >>", Stream("1 g 0 0 50 100 re f", "/Type /XObject /Subtype /Form /BBox [0 0 1000 1000] /Group << /S /Transparency /I true >>")]), "a soft mask set 100,000 times");
         Timed(Page(string.Concat(Enumerable.Repeat("/G gs ", 100_000)) + "0 0 100 100 re f", "/Resources << /ExtGState << /G 5 0 R >> >>",
@@ -176,6 +203,18 @@ internal static partial class RasterChecks
                  Stream("1 g 0 0 10 10 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>"),
                  Stream("0 g 0 0 10 10 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>"),
                  Stream("0 G 0 0 m 200 200 l S", $"{Form} /BBox [0 0 200 200] /Group << /S /Transparency >>")]),
+
+            // Knockout: isolated and not, with opacity, blend modes, a round edge, a nested group and a soft mask's group. poppler
+            // knocks out only on its general pipe: a plain fill in an isolated group takes its fast way and is laid over as in an
+            // ordinary group. So the isolated groups here blend (Multiply, which knockout reduces to Normal), and plain fills
+            // in isolated knockout groups are checked by KnockoutPaint against the specification.
+            ("knockout", "0.9 0.6 0.1 rg 0 0 200 200 re f /I Do q 1 0 0 1 100 0 cm /N Do Q q /H gs 1 0 0 1 0 100 cm /N Do Q q /G gs 0 0 1 rg 100 100 100 100 re f Q",
+                "/XObject << /I 5 0 R /N 6 0 R >> /ExtGState << /H << /ca 0.5 >> /G 8 0 R >>",
+                [Stream("/H gs 1 0 0 rg 10 10 50 50 re f 0 0 1 rg 40 40 50 50 re f 0 g 50 50 m 90 50 l 90 90 70 90 50 50 c f", $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /I true /K true >> /Resources << /ExtGState << /H << /ca 0.5 /BM /Multiply >> >> >>"),
+                 Stream("/M gs 0.1 0.8 0.3 rg 10 10 60 60 re f /S gs 0.8 0.1 0.6 rg 30 30 60 60 re f /T Do", $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency /K true >> /Resources << /ExtGState << /M << /BM /Multiply >> /S << /BM /Screen /ca 0.7 >> >> /XObject << /T 7 0 R >> >>"),
+                 Stream("0.2 0.3 0.9 rg 50 5 40 30 re f", $"{Form} /BBox [0 0 100 100] /Group << /S /Transparency >> /Resources << >>"),
+                 "<< /SMask << /S /Alpha /G 9 0 R >> >>",
+                 Stream("/H gs 0 g 110 110 60 60 re f 140 140 50 50 re f", $"{Form} /BBox [100 100 200 200] /Group << /S /Transparency /I true /K true >> /Resources << /ExtGState << /H << /ca 0.5 /BM /Multiply >> >> >>")]),
         };
 
         foreach (var (name, content, resources, objects) in pages)

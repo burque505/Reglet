@@ -562,7 +562,7 @@ model that is already there.
   filled shapes, which poppler's 4 × 4 sampling then lets reach up to an eighth of a pixel further, are covered by
   their exact area as everywhere else. With `pdftoppm`, soft masks and groups therefore match to a mean difference of
   0.2 and 0.15, all of it at such edges (a mask's edge in a tile, switching red to white, 3.9).
-- **Not as poppler:** knockout groups are drawn as ordinary groups (with a warning); `/AIS` (alpha is shape) is
+- **Not as poppler:** knockout groups were drawn as ordinary groups (with a warning; drawn since, below); `/AIS` (alpha is shape) is
   ignored; a grey soft-mask group is drawn in RGB (its luminosity differs by rounding at most); opaque hairlines and
   images with a blend mode round where poppler's no-transparency formula would, and a mask scales the pixel's
   combined alpha rather than the opacity before the coverage (both at most one step).
@@ -616,6 +616,32 @@ model that is already there.
   documented; the MCP tool read the whole file before it refused page 0; the check of warnings left out the writer's.
   Not changed: a fault while drawing is reported as a damaged PDF, as for any PDF; the PDF is held twice while it is
   read (the rasterizer's bounded copy).
+
+## Phase 7c: knockout groups (2026-12-08)
+
+- **Knocking out:** within a group with `/K true` each element replaces what the group drew before it by its
+  shape (its coverage, without opacity or soft mask; with a pattern's tile alpha) instead of laying over it, a
+  transparent element too: the alpha becomes the element's plus
+  what is left of the group's, `aSrc + aDest·(255 − shape)/255`, and a blend mode blends with what lies under the group,
+  not with the group's earlier elements. These are poppler's formulas of its general pipe (`inKnockoutGroup`): an
+  isolated group's blend has nothing under it to mix (`alphaIm1` 0), a non-isolated one the alpha under the group.
+  An isolated group is so exactly as the specification has it; in a non-isolated one with partial opacity poppler's
+  colour formula still weighs in the group's earlier element by the alpha under the group, and Reglet keeps that.
+  The buffer under the group stays as it is while the group is drawn, so it serves as the backdrop without a copy.
+  A group laid into a knockout group knocks out by its own alpha; soft masks' groups knock out too.
+- **Not as poppler:** poppler knocks out only on its general pipe. A plain fill, glyph or image in an isolated
+  knockout group (no blend mode, no soft mask, no pattern) takes its fast anti-aliasing pipe and is laid over as in an
+  ordinary group, so there the knockout depends on whether a blend mode happens to be set. Reglet knocks out always,
+  as Acrobat does. Not taken over either: poppler's `knockoutOpacity` (a non-isolated group laid into a knockout group
+  removes what is under it where its alpha reaches the lowest opacity set in the group), which changes only partly
+  covered pixels; a line of width 0, which poppler strokes without shape (`strokeNarrow`: there it adds the alphas);
+  and a Type 3 glyph, whose fills knock out one by one where poppler fills a cached glyph as one element.
+- **Checks:** an isolated knockout group of two half-opaque squares shows the second alone where they overlap, and
+  without the flag both, and a shape at opacity 0 clears; a non-isolated one with Multiply blends with the grey under it, not with the red before. With
+  `REGLET_PDFTOPPM`, a page of isolated and non-isolated knockout groups with opacity, blend modes, a curve's
+  anti-aliased edge, a nested group and a soft mask's group (the isolated ones blending, so that poppler knocks out)
+  is compared with poppler: mean difference 0.158. Everything in a knockout group takes the general pipe, so its
+  buffer costs its pixels twice (roughly: the cost falls on each pixel drawn); 100,000 page-sized knockout groups then end in 2.6 seconds, as other hostile pages.
 
 ## Consequences
 

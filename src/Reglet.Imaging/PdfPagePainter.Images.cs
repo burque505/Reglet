@@ -873,8 +873,11 @@ internal sealed partial class PdfPagePainter
                     (value[0], value[1], value[2], value[3]) = ((sumR * d) >> 23, (sumG * d) >> 23, (sumB * d) >> 23, alpha is null ? 255 : (sumA * d) >> 23);
                 }
 
-                var a = Div255(opacity * Div255((int)value[3] * clipShape));
-                if (a <= 0)
+                // The shape a knockout group knocks out by (there even a transparent pixel clears what is under it).
+                var pixelShape = Div255((int)value[3] * clipShape);
+                var a = Div255(opacity * pixelShape);
+                var knockout = _knockout is not null;
+                if (a <= 0 && (!knockout || pixelShape <= 0))
                 {
                     continue;
                 }
@@ -883,9 +886,9 @@ internal sealed partial class PdfPagePainter
                 if (rgb is null && _stencilPattern is { } pattern)
                 {
                     work += 4;
-                    var shape = pattern.Get(x, y, out r, out g, out b);
-                    a = shape >= 255 ? a : Div255(a * shape);
-                    if (a <= 0)
+                    var tile = pattern.Get(x, y, out r, out g, out b);
+                    (a, pixelShape) = tile >= 255 ? (a, pixelShape) : (Div255(a * tile), Div255(pixelShape * tile));
+                    if (a <= 0 && (!knockout || pixelShape <= 0))
                     {
                         continue;
                     }
@@ -895,7 +898,7 @@ internal sealed partial class PdfPagePainter
                     (r, g, b) = rgb is null ? ((int)(red + 0.5f), (int)(green + 0.5f), (int)(blue + 0.5f)) : ((int)value[0], (int)value[1], (int)value[2]);
                 }
 
-                Put(x, y, a, r, g, b);
+                Put(x, y, a, r, g, b, pixelShape);
             }
 
             Spend(right - left + work);

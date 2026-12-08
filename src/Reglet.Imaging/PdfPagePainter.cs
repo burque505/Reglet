@@ -183,7 +183,8 @@ internal sealed partial class PdfPagePainter
     /// Splash's pipe for one pixel: the source's alpha over the destination's, the colour weighted by them and divided
     /// (truncated) by the resulting alpha. Blend modes, soft masks and groups take the general way.
     /// </summary>
-    private void Put(int x, int y, int alpha, int red, int green, int blue)
+    /// <remarks><paramref name="shape"/> is the pixel's coverage without opacity or soft mask, which a knockout group knocks out by.</remarks>
+    private void Put(int x, int y, int alpha, int red, int green, int blue, int shape = 255)
     {
         if (x < _left || y < _top || x >= _left + _stride || y >= _top + _rows)
         {
@@ -191,12 +192,12 @@ internal sealed partial class PdfPagePainter
         }
 
         var pixel = (long)(y - _top) * _stride + (x - _left);
-        if (_state.Blend != 0 || _state.SoftMask is not null || _alpha0 is not null)
+        if (_state.Blend != 0 || _state.SoftMask is not null || _alpha0 is not null || _knockout is not null)
         {
             var masked = _state.SoftMask is { } softMask ? Div255(alpha * softMask.At(x, y)) : alpha;
-            if (masked > 0)
+            if (masked > 0 || (_knockout is not null && shape > 0))
             {
-                PutGeneral(pixel, masked, red, green, blue);
+                PutGeneral(pixel, masked, red, green, blue, shape, x, y);
             }
 
             return;
@@ -854,7 +855,9 @@ internal sealed partial class PdfPagePainter
         var box = _state.ClipBox;
         var mask = _state.ClipMask;
         var opacity = (float)Math.Clamp(alpha, 0, 1);
-        if (opacity <= 0)
+        // In a knockout group even a transparent shape clears what the group drew under it.
+        var knockout = _knockout is not null;
+        if (opacity <= 0 && !knockout)
         {
             return;
         }
@@ -897,39 +900,44 @@ internal sealed partial class PdfPagePainter
             for (var x = first; x <= last; x++)
             {
                 var coverage = cover[x] * rowOpacity;
-                if (x < boxLeft + 1 || x + 1 > boxRight)
-                {
-                    coverage *= (float)Overlap(x, boxLeft, boxRight);
-                }
-
+                var edge = x < boxLeft + 1 || x + 1 > boxRight ? (float)Overlap(x, boxLeft, boxRight) : 1f;
+                coverage *= edge;
                 if (mask is not null)
                 {
                     coverage *= mask.At(x, y) / 255f;
                 }
 
-                if (coverage <= 0)
+                // The shape a knockout group knocks out by: the coverage without opacity.
+                var shape = 255;
+                if (knockout)
+                {
+                    var area = cover[x] * rowCover * edge * (mask is null ? 1f : mask.At(x, y) / 255f);
+                    shape = area >= 1 ? 255 : (int)(area * 255 + 0.5f);
+                }
+
+                if (coverage <= 0 && (!knockout || shape <= 0))
                 {
                     continue;
                 }
 
                 var source = coverage >= 1 ? 255 : (int)(coverage * 255 + 0.5f);
-                if (pattern is not null && source > 0)
+                if (pattern is not null && (source > 0 || knockout))
                 {
                     if (_stopped)
                     {
                         return;
                     }
 
-                    var shape = pattern.Get(x, y, out var r, out var g, out var b);
-                    source = shape >= 255 ? source : Div255(source * shape);
-                    if (source > 0)
+                    var tile = pattern.Get(x, y, out var r, out var g, out var b);
+                    (source, shape) = tile >= 255 ? (source, shape) : (Div255(source * tile), Div255(shape * tile));
+                    if (source > 0 || (knockout && shape > 0))
                     {
-                        Put(x, y, source, r, g, b);
+                        Put(x, y, source, r, g, b, shape);
                     }
                 }
-                else if (source > 0)
+                else if (source > 0 || knockout)
                 {
-                    Put(x, y, source, redByte, greenByte, blueByte);
+                    Put(x, y, source, redByte, greenByte, blueByte, shape);
                 }
             }
         });
