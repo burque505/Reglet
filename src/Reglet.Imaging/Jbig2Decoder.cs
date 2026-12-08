@@ -767,7 +767,8 @@ internal static class Jbig2Decoder
         {
             var width = U32(data, start);
             var height = U32(data, start + 4);
-            if (Math.Max(width, 1) * Math.Max(height, 1) > MaxPixels)
+            // Each side on its own first: the product of two 32-bit lengths can overflow.
+            if (width > MaxPixels || height > MaxPixels || Math.Max(width, 1) * Math.Max(height, 1) > MaxPixels)
             {
                 throw TooLarge();
             }

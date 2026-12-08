@@ -423,13 +423,15 @@ internal static partial class RasterChecks
             [Binary([.. page, .. patterns, .. halftone], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode")]), "a JBIG2 halftone of a million cells");
 
         // Audit cases: ten such images on one page share its work limit; a region of no width and 2^31 rows with typical
-        // prediction; a halftone grid of 2^32 × 2^31 cells; a symbol dictionary of 2^32 symbols.
+        // prediction; a region of 2^32 × 2^32 pixels; a halftone grid of 2^32 × 2^31 cells; a symbol dictionary of 2^32 symbols.
         var costly = Binary([.. page, .. Enumerable.Repeat(region, 30).SelectMany(bytes => bytes)], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode");
         Timed(Page(string.Concat(Enumerable.Range(0, 10).Select(index => $"q 100 0 0 100 0 0 cm /Im{index} Do Q ")), "/Resources << /XObject << " + string.Concat(Enumerable.Range(0, 10).Select(index => $"/Im{index} {5 + index} 0 R ")) + ">> >>",
             [.. Enumerable.Repeat(costly, 10)]), "ten costly JBIG2 images");
         string Hostile(params byte[][] segments) => Binary([.. page, .. segments.SelectMany(bytes => bytes)], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode");
         Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
             [Hostile(Jbig2Segment(2, 38, [.. Be(0), .. Be(int.MaxValue), .. Be(0), .. Be(0), 0, 8, 3, 255, 253, 255, 2, 254, 254, 254, .. Noise(100)]))]), "a JBIG2 region of no width and 2^31 rows");
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Hostile(Jbig2Segment(2, 38, [.. Be(-1), .. Be(-1), .. Be(0), .. Be(0), 0, 0, 3, 255, 253, 255, 2, 254, 254, 254, .. Noise(100)]))]), "a JBIG2 region of 2^32 × 2^32 pixels");
         Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
             [Hostile(patterns, Jbig2Segment(3, 22, [.. Be(7000), .. Be(7000), .. Be(0), .. Be(0), 0, 0, .. Be(-1), .. Be(int.MinValue + 1), .. Be(0), .. Be(0), 1, 0, 0, 0, .. Noise(100)], referred: 2))]), "a JBIG2 halftone grid of 2^32 × 2^31 cells");
         Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
