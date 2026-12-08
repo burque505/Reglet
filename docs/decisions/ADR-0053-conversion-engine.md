@@ -413,6 +413,66 @@ model that is already there.
 - **Found on the way:** `PdfFontDecoder.SimpleWidths` and `CidWidths` are shared with the rasterizer; text in a font
   missing from the resources is reported.
 
+## Phase 7c, first step: images (2026-12-08)
+
+- **Steps:** 7c is split in four, each with its Swift port: images (this step), shadings and patterns, transparency
+  (blend modes, soft masks in the graphics state, groups), then DOCX, ODT and HTML as images.
+- **Images:** image XObjects and inline images (abbreviations spelled out, data up to `EI`, unfiltered data by its
+  length), 1 to 16 bits a sample (16-bit by the high byte, as poppler reads them), every colour space the rasterizer
+  knows, `/Decode` arrays, stencil masks in the fill colour, colour-key masks, explicit masks (`/Mask` as a stream) and
+  soft masks (`/SMask`, with `/Matte`). Decoded images are kept for the page (256 MB).
+- **JPEG:** an own decoder: baseline and progressive Huffman coding, 8 bits, any sampling factors, restarts, the
+  Adobe and JFIF colour conventions and `/ColorTransform`. It decodes as libjpeg-turbo does by default (the integer
+  inverse DCT, triangle upsampling of 2:1 components, the integer YCbCr tables), so that pages match the viewers built
+  on it: 15 fixtures made by PIL and `cjpeg` (4:4:4, 4:2:2, 4:2:0, 1×2, 4×2 and mixed sampling, restarts, grey, RGB
+  without transform, CMYK, YCCK) decode identically to libjpeg-turbo 3.2, sample for sample. Arithmetic, lossless,
+  hierarchical and 12-bit JPEGs are reported as images that cannot be decoded; JPEG 2000 and JBIG2 as not drawn.
+- **CCITT fax:** an own decoder for Group 3 one-dimensional (with or without EOLs, byte-aligned or not), Group 3
+  two-dimensional (with fill bits too) and Group 4, from the code tables of ITU-T T.4 and T.6: five fixtures libtiff
+  encoded decode identically. Damaged data ends the image there; the rows not decoded stay white.
+- **Placed as poppler's Splash places them** (measured with `pdftoppm`; pages should look as a common viewer shows
+  them): an upright image covers the pixels from the floor of one corner to one past the floor of the other, with hard
+  edges; shrinking averages the source samples of Bresenham steps (the sum times ⌊2²³/n⌋, shifted back), growing
+  four times or more repeats samples, growing less interpolates bilinearly (the position accumulated step by step,
+  truncated across and then down; `/Interpolate` always); upside-down images likewise. Any other placement scales the
+  image to its bounding box and fills each row from the floor of the left edge to one past the floor of the right edge,
+  taking the scaled pixel under each pixel centre. A clip box clips an image by whole rows, and across by quarter
+  pixels with Splash's anti-aliasing gamma of 1.5.
+- **The page as pdftoppm composes it:** the page now has an alpha channel and starts transparent; every paint goes
+  through Splash's pipe (the source's alpha over the page's, the colour divided by the resulting alpha, truncated), and
+  the page is laid on white at the end (rounded). Colour components are quantized as poppler quantizes them (16.16
+  fixed point, truncated, then rounded to a byte: 0.1 is 25). Device CMYK becomes RGB through the RGB of the sixteen
+  ink combinations as the U.S. Web Coated (SWOP) profile shows them (cyan 0/173/239, black 35/31/32; the values xpdf
+  and poppler use) instead of (1 − c)(1 − k); images truncate after it, as poppler does. Paths and text change by at
+  most one step where pixels are partly covered; CMYK black is now the press black.
+- **Limits** (`docs/hardening.md`): 50 million pixels an image; a JPEG 128 million samples before anything is
+  allocated, its scans together sixteen times its blocks plus a million; decoding costs an image's pixels and bytes,
+  drawing it the pixels painted and the samples averaged; a rotated image's box above 65,536 pixels a side or 64
+  million in all is sampled straight from the source.
+- **Checks:** `RasterChecks.Images`: the JPEG and fax fixtures against libjpeg-turbo and libtiff; placement, columns
+  and rows of Bresenham steps, bilinear values, box averages, rotated, flipped and mirrored images, a clip box; a Decode
+  array, 4-bit indexed, 1-bit and 16-bit images, CMYK; stencil, soft, colour-key and explicit masks, fill opacity,
+  inline images (abbreviations, a hex filter, a named colour space); a JPEG and a Group 4 image at one pixel a sample,
+  identical to the decoders' references; warnings; 1,500 damaged JPEGs, 1,000 damaged fax streams and 300 damaged pages;
+  hostile pages (an image drawn 200,000 times, a million pixels shrunk 2,000 times, an image turned and enlarged ten
+  million times, an inline image without `EI`, a soft mask that is its own image, 50,000 progressive scans) end in time.
+  With `REGLET_PDFTOPPM` four pages (placement, JPEG, masks, fax) match poppler to a mean difference of at most 0.001
+  (a few samples one step off). The corpus keeps its means; `REGLET_RASTER_DPI` sets its resolution.
+- **Audit** (an independent review of the image code): four serious findings, all fixed with a test each: sides whose
+  product overflows passed the pixel limit and divided by zero (each side is checked first); an image zoomed a billion
+  times built its scaling maps from its origin, gigabytes per draw (now for the visible pixels only, and counted); the
+  fax decoder searched the reference line from its start at every code, quadratic in a row of many changes (now a
+  running index, and a row has at most a change a pixel); JPEG scans of no components looped over every block for free
+  (refused). Smaller: a JPEG's pixels are checked in its frame and its decoding counted twice its samples; the colour
+  conversion of many-component images and the maps of rotated images count; a fax is decoded at its own width and
+  cut to the image's, rows beyond the data stay white; an indexed image of spot colours warns once. Found by the
+  tests: an image without alpha averaged a constant 255 to 254 when shrunk (it has no alpha to average).
+- **Not drawn yet (reported):** JPEG 2000 and JBIG2 images, shadings, patterns, blend modes, soft masks in the graphics
+  state.
+- **Found on the way:** `PdfFile.BuildFilters` is shared with the rasterizer, which decodes a stream's filters up to
+  its image filter. A table page of the gallery differs from poppler by a mean of 21 since 7b; its text lands a pixel
+  apart (poppler's own stand-in font), which images do not change.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

@@ -1,7 +1,7 @@
 namespace Reglet;
 
-/// <summary>Runs a page's content stream onto RGB pixels (ADR-0053 phases 7a and 7b: paths, clipping, forms, colours, text).</summary>
-internal sealed class PdfPagePainter
+/// <summary>Runs a page's content stream onto RGB pixels (ADR-0053 phases 7a to 7c: paths, clipping, forms, colours, text, images).</summary>
+internal sealed partial class PdfPagePainter
 {
     private const int MaxFormDepth = 16;
     private const int MaxSavedStates = 1024;
@@ -23,6 +23,9 @@ internal sealed class PdfPagePainter
     private readonly int _width;
     private readonly int _height;
     private readonly byte[] _pixels;
+
+    /// <summary>How opaque each pixel is: the page starts transparent and is laid on white paper at the end, as pdftoppm does.</summary>
+    private readonly byte[] _alpha;
     private readonly ScanlineRasterizer _raster;
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
@@ -47,6 +50,7 @@ internal sealed class PdfPagePainter
         _height = height;
         _pixels = new byte[(long)width * height * 3];
         Array.Fill(_pixels, (byte)255);
+        _alpha = new byte[(long)width * height];
         _raster = new ScanlineRasterizer(width, height);
         _warn = warn;
         _cancellationToken = cancellationToken;
@@ -114,7 +118,54 @@ internal sealed class PdfPagePainter
         Execute(content, resources, depth: 0);
     }
 
-    public byte[] ToPng() => PngEncoder.Encode(_width, _height, 3, _pixels, null);
+    public byte[] ToPng()
+    {
+        // Splash's compositeBackground: what is not opaque is laid on white, rounded.
+        var paper = new byte[_pixels.LongLength];
+        for (long pixel = 0; pixel < _alpha.LongLength; pixel++)
+        {
+            var alpha = _alpha[pixel];
+            for (var channel = 0; channel < 3; channel++)
+            {
+                var at = pixel * 3 + channel;
+                paper[at] = alpha switch
+                {
+                    0 => 255,
+                    255 => _pixels[at],
+                    _ => (byte)Div255((255 - alpha) * 255 + alpha * _pixels[at]),
+                };
+            }
+        }
+
+        return PngEncoder.Encode(_width, _height, 3, paper, null);
+    }
+
+    /// <summary>
+    /// Splash's pipe for one pixel: the source's alpha over the destination's, the colour weighted by them and divided
+    /// (truncated) by the resulting alpha.
+    /// </summary>
+    private void Put(long pixel, int alpha, int red, int green, int blue)
+    {
+        var at = pixel * 3;
+        if (alpha >= 255)
+        {
+            (_pixels[at], _pixels[at + 1], _pixels[at + 2]) = ((byte)red, (byte)green, (byte)blue);
+            _alpha[pixel] = 255;
+            return;
+        }
+
+        var under = _alpha[pixel];
+        var result = alpha + under - Div255(alpha * under);
+        if (result == 0)
+        {
+            return;
+        }
+
+        _pixels[at] = (byte)(((result - alpha) * _pixels[at] + alpha * red) / result);
+        _pixels[at + 1] = (byte)(((result - alpha) * _pixels[at + 1] + alpha * green) / result);
+        _pixels[at + 2] = (byte)(((result - alpha) * _pixels[at + 2] + alpha * blue) / result);
+        _alpha[pixel] = (byte)result;
+    }
 
     /// <summary>Draws the normal appearance of each visible annotation (form fields, stamps, comments' icons).</summary>
     public void DrawAnnotations(PdfDictionary page, Affine device)
@@ -207,8 +258,7 @@ internal sealed class PdfPagePainter
 
             if (operation == "BI")
             {
-                _warn("PDF raster: images are not drawn.");
-                PdfTextExtractor.SkipInlineImage(content, parser);
+                DrawInlineImage(content, parser, resources);
             }
             else
             {
@@ -709,8 +759,7 @@ internal sealed class PdfPagePainter
             return;
         }
 
-        var (redByte, greenByte, blueByte) = ((byte)(red + 0.5f), (byte)(green + 0.5f), (byte)(blue + 0.5f));
-        var pixels = _pixels;
+        var (redByte, greenByte, blueByte) = ((int)(red + 0.5f), (int)(green + 0.5f), (int)(blue + 0.5f));
         var imageWidth = _width;
         Rasterize(evenOdd, (y, x0, x1, cover) =>
         {
@@ -751,18 +800,10 @@ internal sealed class PdfPagePainter
                     continue;
                 }
 
-                var at = (pixel + x) * 3;
-                if (coverage >= 1)
+                var source = coverage >= 1 ? 255 : (int)(coverage * 255 + 0.5f);
+                if (source > 0)
                 {
-                    pixels[at] = redByte;
-                    pixels[at + 1] = greenByte;
-                    pixels[at + 2] = blueByte;
-                }
-                else
-                {
-                    pixels[at] = Blend(pixels[at], red, coverage);
-                    pixels[at + 1] = Blend(pixels[at + 1], green, coverage);
-                    pixels[at + 2] = Blend(pixels[at + 2], blue, coverage);
+                    Put(pixel + x, source, redByte, greenByte, blueByte);
                 }
             }
         });
@@ -912,7 +953,7 @@ internal sealed class PdfPagePainter
                 _state = saved;
                 break;
             case "Image":
-                _warn("PDF raster: images are not drawn.");
+                DrawImageXObject(stream, resources);
                 break;
         }
     }
@@ -1029,7 +1070,7 @@ internal sealed class PdfPagePainter
         }
     }
 
-    private (double R, double G, double B) ToRgb(ColorSpace space, double[] values)
+    private (double R, double G, double B) ToRgb(ColorSpace space, double[] values, bool warn = true)
     {
         double V(int index) => index < values.Length ? Math.Clamp(values[index], 0, 1) : 0;
         switch (space.Kind)
@@ -1039,7 +1080,7 @@ internal sealed class PdfPagePainter
             case "RGB":
                 return (V(0), V(1), V(2));
             case "CMYK":
-                return ((1 - V(0)) * (1 - V(3)), (1 - V(1)) * (1 - V(3)), (1 - V(2)) * (1 - V(3)));
+                return CmykToRgb(Math.Clamp(V(0), 0, 1), Math.Clamp(V(1), 0, 1), Math.Clamp(V(2), 0, 1), Math.Clamp(V(3), 0, 1));
             case "Indexed" when space.Base is { } baseSpace && space.Lookup is { } lookup:
                 var entry = (int)Math.Clamp(Math.Round(values.Length > 0 && double.IsFinite(values[0]) ? values[0] : 0), 0, space.High);
                 var components = new double[baseSpace.Components];
@@ -1049,14 +1090,22 @@ internal sealed class PdfPagePainter
                     components[index] = at < lookup.Length ? lookup[at] / 255.0 : 0;
                 }
 
-                return ToRgb(baseSpace, components);
+                return ToRgb(baseSpace, components, warn);
             case "Lab":
-                _warn("PDF raster: Lab colours are drawn grey.");
+                if (warn)
+                {
+                    _warn("PDF raster: Lab colours are drawn grey.");
+                }
+
                 var lightness = values.Length > 0 && double.IsFinite(values[0]) ? Math.Clamp(values[0] / 100, 0, 1) : 0;
                 return (lightness, lightness, lightness);
             default:
                 // Spot colours (Separation, DeviceN): the more ink, the darker.
-                _warn("PDF raster: spot colours are drawn grey.");
+                if (warn)
+                {
+                    _warn("PDF raster: spot colours are drawn grey.");
+                }
+
                 var ink = values.Where(double.IsFinite).Select(value => Math.Clamp(value, 0, 1)).DefaultIfEmpty(0).Max();
                 return (1 - ink, 1 - ink, 1 - ink);
         }
@@ -1189,7 +1238,65 @@ internal sealed class PdfPagePainter
     /// <summary>How much of the pixel <paramref name="at"/> (0 to 1) lies between <paramref name="from"/> and <paramref name="to"/>.</summary>
     private static double Overlap(int at, double from, double to) => Math.Clamp(Math.Min(at + 1, to) - Math.Max(at, from), 0, 1);
 
-    private static float Channel(double value) => (float)(Math.Clamp(value, 0, 1) * 255);
+    /// <summary>
+    /// CMYK to RGB as xpdf and poppler convert device CMYK without a colour profile: the RGB of each of the sixteen
+    /// ink combinations (a press's cyan is 0/173/239, its black 35/31/32), weighted by how much of each the colour has.
+    /// </summary>
+    private static (double R, double G, double B) CmykToRgb(double c, double m, double y, double k)
+    {
+        var (c1, m1, y1, k1) = (1 - c, 1 - m, 1 - y, 1 - k);
+        var x = c1 * m1 * y1 * k1;
+        double r = x, g = x, b = x;
+        x = c1 * m1 * y1 * k;
+        r += 0.1373 * x;
+        g += 0.1216 * x;
+        b += 0.1255 * x;
+        x = c1 * m1 * y * k1;
+        r += x;
+        g += 0.9490 * x;
+        x = c1 * m1 * y * k;
+        r += 0.1098 * x;
+        g += 0.1020 * x;
+        x = c1 * m * y1 * k1;
+        r += 0.9255 * x;
+        b += 0.5490 * x;
+        x = c1 * m * y1 * k;
+        r += 0.1412 * x;
+        x = c1 * m * y * k1;
+        r += 0.9294 * x;
+        g += 0.1098 * x;
+        b += 0.1412 * x;
+        x = c1 * m * y * k;
+        r += 0.1333 * x;
+        x = c * m1 * y1 * k1;
+        g += 0.6784 * x;
+        b += 0.9373 * x;
+        x = c * m1 * y1 * k;
+        g += 0.0588 * x;
+        b += 0.1412 * x;
+        x = c * m1 * y * k1;
+        g += 0.6510 * x;
+        b += 0.3137 * x;
+        x = c * m1 * y * k;
+        g += 0.0745 * x;
+        x = c * m * y1 * k1;
+        r += 0.1804 * x;
+        g += 0.1922 * x;
+        b += 0.5725 * x;
+        x = c * m * y1 * k;
+        b += 0.0078 * x;
+        x = c * m * y * k1;
+        r += 0.2118 * x;
+        g += 0.2119 * x;
+        b += 0.2235 * x;
+        return (r, g, b);
+    }
 
-    private static byte Blend(byte under, float over, float coverage) => (byte)(under + (over - under) * coverage + 0.5f);
+    /// <summary>A colour component as poppler quantizes it: to 16.16 fixed point (truncated), then to a byte (rounded).</summary>
+    private static float Channel(double value)
+    {
+        var fixedPoint = (int)(Math.Clamp(value, 0, 1) * 65536);
+        return ((fixedPoint << 8) - fixedPoint + 0x8000) >> 16;
+    }
+
 }

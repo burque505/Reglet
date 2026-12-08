@@ -45,7 +45,12 @@ The readers treat every file as untrusted:
   charstring operator, point and composite component read one more; a glyph has at most 65,536 points, composites
   nest 8 deep with 1,024 components, a charstring runs 100,000 operators with subroutines 10 deep, an embedded CMap
   keeps 65,536 mappings and 256 code space ranges; a damaged glyph or program is left out (a stand-in or a warning),
-  a font program is read once a page and a glyph once a font.
+  a font program is read once a page and a glyph once a font. Images: one has at most 50 million pixels (more is left
+  out with a warning), a JPEG 128 million samples before anything is allocated and its scans together sixteen times
+  its blocks plus a million (thousands of progressive scans are refused); decoding an image costs its pixels and
+  bytes, drawing it the pixels it paints and the samples it averages; decoded images are kept for 256 MB a page; a
+  rotated image is sampled straight from its source when its box exceeds 65,536 pixels a side or 64 million in all;
+  damaged JPEG and fax data give an image or the warning that it cannot be decoded.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

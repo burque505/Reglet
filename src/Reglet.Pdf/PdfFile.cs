@@ -647,7 +647,7 @@ internal sealed class PdfFile
         return PdfStreamFilters.Decode(stream.Raw, BuildFilters(stream.Dictionary));
     }
 
-    private static IReadOnlyList<PdfFilter> BuildFilters(PdfDictionary dictionary)
+    internal static IReadOnlyList<PdfFilter> BuildFilters(PdfDictionary dictionary)
     {
         var names = FilterNames(dictionary);
         var parameters = DecodeParameters(dictionary);

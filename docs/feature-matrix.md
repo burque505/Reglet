@@ -877,16 +877,19 @@ placed by their offsets; written on the diagram path.
 
 ## Rasterizer
 
-[ADR-0053](decisions/ADR-0053-conversion-engine.md), phases 7a and 7b: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phases 7a to 7c: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
 
 - [x] `PdfRasterizer.RenderPage`/`RenderPages`/`CountPages`: any PDF's pages at a resolution, crop box and rotation
 - [x] Filled and stroked paths with anti-aliasing, non-zero and even-odd, caps, joins, miter limit, dashes, hairlines and stroke adjustment; clipping; form XObjects; annotation appearances; grey, RGB, CMYK, ICC, indexed colours; constant opacity
 - [x] Limits for pixels, work, path size, nesting; hand-made pages, hostile and damaged files, comparison with poppler (`RasterChecks`)
 - [x] Text (7b): embedded TrueType, CFF, Type 1 and Type 3 fonts, simple and composite (embedded CMaps, Identity-H/V); installed fonts stand in for fonts not embedded (`PdfRasterOptions.FontCollection`, the system's by default), stretched to the PDF's widths; the text state, all rendering modes (text as a clip), vertical writing by `/DW2`
 - [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
-- [ ] Images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
+- [x] Images (7c, first step): image XObjects and inline images, 1 to 16 bits, every colour space, `/Decode`, stencil masks, colour-key, explicit and soft masks (`/Matte`); JPEG (baseline and progressive, as libjpeg-turbo decodes) and CCITT fax (Group 3 and 4) decoded; placed and scaled as poppler's Splash does; device CMYK as poppler shows it
+- [ ] JPEG 2000 and JBIG2 images (reported)
+- [ ] Shadings, patterns, blend modes and soft masks in the graphics state (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
+- [ ] Swift port of the images (7c, first step)
 
 ## EMF and WMF
 

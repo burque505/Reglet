@@ -1,0 +1,6 @@
+# name K EndOfLine EncodedByteAlign (Columns 203, Rows 77); libtiff codes image white as black runs
+g4 -1 false false
+g3-1d-eol 0 true false
+mh-aligned 0 false true
+g3-2d 1 true false
+g3-2d-fill 1 true true

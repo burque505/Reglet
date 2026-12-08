@@ -20,6 +20,7 @@ internal static partial class RasterChecks
             RejectsDamagedAndHostileFiles();
             MatchesPoppler();
             Text();
+            Images();
             Corpus();
             Console.WriteLine("Raster: all checks passed.");
             return 0;
@@ -119,8 +120,9 @@ internal static partial class RasterChecks
         var circle = Draw("0 g 90 50 m 90 72.09 72.09 90 50 90 c 27.91 90 10 72.09 10 50 c 10 27.91 27.91 10 50 10 c 72.09 10 90 27.91 90 50 c f");
         Require(circle.Is(50, 50, 0, 0, 0) && circle.Is(15, 15, 255, 255, 255) && circle.Is(12, 50, 0, 0, 0), "a circle");
 
-        // Colours: CMYK black, grey, an indexed space, constant opacity.
-        Require(Draw("0 0 0 1 k 0 0 100 100 re f").Is(50, 50, 0, 0, 0), "CMYK");
+        // Colours: CMYK black (the press black poppler shows), grey, an indexed space, constant opacity.
+        Require(Draw("0 0 0 1 k 0 0 100 100 re f").Is(50, 50, 35, 31, 32, 1), "CMYK black");
+        Require(Draw("1 0 0 0 k 0 0 100 100 re f").Is(50, 50, 0, 173, 239, 1), "CMYK cyan");
         Require(Draw("0.5 g 0 0 100 100 re f").Is(50, 50, 128, 128, 128, 1), "grey");
         Require(
             Draw("/I cs 1 scn 0 0 100 100 re f", "/Resources << /ColorSpace << /I [/Indexed /DeviceRGB 1 <FF000000FF00>] >> >>").Is(50, 50, 0, 255, 0),
@@ -227,10 +229,10 @@ internal static partial class RasterChecks
     private static void ReportsWhatIsNotDrawn()
     {
         var image = PdfRasterizer.RenderPage(
-            new MemoryStream(Page("BT /F 12 Tf (Hi) Tj ET /Im Do /P cs /X scn 0 0 10 10 re f /S sh BI /W 1 /H 1 /CS /G /BPC 8 ID \x00EI EMC", "/Resources << /XObject << /Im 5 0 R >> >>", [Stream("\x00", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8")])),
+            new MemoryStream(Page("BT /F 12 Tf (Hi) Tj ET /Im Do /P cs /X scn 0 0 10 10 re f /S sh BI /W 1 /H 1 /CS /G /BPC 8 ID \x00EI EMC", "/Resources << /XObject << /Im 5 0 R >> >>", [Stream("\x00", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JBIG2Decode")])),
             1);
         var messages = string.Join(" | ", image.Warnings.Select(warning => warning.Message));
-        Require(messages.Contains("text in a font missing from the resources is left out") && messages.Contains("images are not drawn") && messages.Contains("patterns are not drawn") && messages.Contains("shadings are not drawn"), messages);
+        Require(messages.Contains("text in a font missing from the resources is left out") && messages.Contains("JBIG2 images are not drawn") && messages.Contains("patterns are not drawn") && messages.Contains("shadings are not drawn"), messages);
     }
 
     private static void RejectsDamagedAndHostileFiles()
@@ -343,7 +345,7 @@ internal static partial class RasterChecks
     }
 
     /// <summary>
-    /// With REGLET_RASTER_CORPUS set to a directory, every page of its PDFs at 50 dpi: compared with poppler when
+    /// With REGLET_RASTER_CORPUS set to a directory, every page of its PDFs at 50 dpi (REGLET_RASTER_DPI for another): compared with poppler when
     /// REGLET_PDFTOPPM is set too, and written as <c>file.raster-n.png</c> with the warnings in <c>.txt</c> (the
     /// reference the Swift port is compared with) when REGLET_RASTER_WRITE=1.
     /// </summary>
@@ -360,7 +362,8 @@ internal static partial class RasterChecks
         Console.WriteLine($"Raster corpus: {installed.Count} installed fonts read in {watch.ElapsedMilliseconds} ms.");
         var pdftoppm = Environment.GetEnvironmentVariable("REGLET_PDFTOPPM");
         var write = Environment.GetEnvironmentVariable("REGLET_RASTER_WRITE") == "1";
-        var options = new PdfRasterOptions { Resolution = 50 };
+        var dpi = int.TryParse(Environment.GetEnvironmentVariable("REGLET_RASTER_DPI"), out var chosen) ? chosen : 50;
+        var options = new PdfRasterOptions { Resolution = dpi };
         var worst = 0.0;
         foreach (var file in Directory.GetFiles(corpus, "*.pdf").Order(StringComparer.Ordinal))
         {
@@ -392,7 +395,7 @@ internal static partial class RasterChecks
                     continue;
                 }
 
-                var mean = AgainstPoppler(pdftoppm, file, index + 1, page);
+                var mean = AgainstPoppler(pdftoppm, file, index + 1, page, dpi);
                 worst = Math.Max(worst, mean);
                 Console.WriteLine($"Raster corpus: {Path.GetFileName(file)} page {index + 1}: mean difference {mean:0.00} ({string.Join(" | ", page.Warnings.Select(warning => warning.Message))})");
             }
@@ -401,13 +404,13 @@ internal static partial class RasterChecks
         Console.WriteLine($"Raster corpus: largest mean difference from poppler {worst:0.00}.");
     }
 
-    private static double AgainstPoppler(string pdftoppm, string file, int page, PdfPageImage ours)
+    private static double AgainstPoppler(string pdftoppm, string file, int page, PdfPageImage ours, int dpi = 50)
     {
         var directory = Directory.CreateTempSubdirectory("reglet-raster");
         try
         {
             var output = Path.Combine(directory.FullName, "poppler");
-            using (var process = Process.Start(new ProcessStartInfo(pdftoppm, ["-r", "50", "-f", $"{page}", "-l", $"{page}", "-singlefile", "-png", file, output]) { RedirectStandardError = true })!)
+            using (var process = Process.Start(new ProcessStartInfo(pdftoppm, ["-r", $"{dpi}", "-f", $"{page}", "-l", $"{page}", "-singlefile", "-png", file, output]) { RedirectStandardError = true })!)
             {
                 process.WaitForExit();
             }

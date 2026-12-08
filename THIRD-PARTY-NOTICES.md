@@ -69,6 +69,12 @@ not modified. Adobe Systems has no responsibility or obligation to
 support the use of the AFM files.
 ```
 
+## JPEG decoding (Reglet.Imaging)
+
+`src/Reglet.Imaging/JpegDecoder.cs` reimplements the decoding steps libjpeg takes by default (the integer inverse DCT of
+`jidctint.c`, the triangle upsampling of `jdsample.c` and the YCbCr tables of `jdcolor.c`), so that pages match what
+viewers built on libjpeg-turbo show. This software is based in part on the work of the Independent JPEG Group.
+
 ## Adobe Glyph List and font tables (Reglet.Imaging)
 
 `src/Reglet.Imaging/FontEncodings.cs` holds the standard encodings of PDF simple fonts, the CFF standard strings, the
