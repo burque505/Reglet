@@ -890,7 +890,7 @@ placed by their offsets; written on the diagram path.
 - [x] Transparency (7c, third step): the sixteen blend modes, soft masks in the graphics state (alpha and luminosity, backdrop colour, transfer function), transparency groups isolated and not, as poppler composes them
 - [x] Documents to image (7c, fourth step): `DocumentRasterizer` lays out any document (DOCX, ODT, HTML, RTF, Markdown, built in code) with the PDF writer and draws its pages; `render_page` in the MCP server
 - [x] Knockout groups (`/K`) with poppler's general pipe, also where poppler takes its fast way and does not knock out
-- [ ] Swift port of knockout groups
+- [x] Swift port of knockout groups
 - [ ] Lab colours; hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
