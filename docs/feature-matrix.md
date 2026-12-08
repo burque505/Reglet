@@ -889,7 +889,7 @@ placed by their offsets; written on the diagram path.
 - [ ] Shadings, patterns, blend modes and soft masks in the graphics state (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
-- [ ] Swift port of the images (7c, first step)
+- [x] Swift port of the images (7c, first step)
 
 ## EMF and WMF
 
