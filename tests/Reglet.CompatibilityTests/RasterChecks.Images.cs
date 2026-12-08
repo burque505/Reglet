@@ -293,7 +293,7 @@ internal static partial class RasterChecks
         // 40,000 vertical codes a row; 130,000 JPEG scans of no components; a fax narrower and wider than its image.
         Timed(Page("q 50 0 0 50 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
             [Binary([0], "/Type /XObject /Subtype /Image /Width 4294967296 /Height 4294967296 /ColorSpace /DeviceGray /BitsPerComponent 8")]), "an image of 2^32 × 2^32");
-        Timed(Page(string.Concat(Enumerable.Repeat("q 1e9 0 0 1e9 -999999990 -999999990 cm /Im Do Q ", 10_000)), "/Resources << /XObject << /Im 5 0 R >> >>",
+        Timed(Page(string.Concat(Enumerable.Repeat("q 1000000000 0 0 1000000000 -999999990 -999999990 cm /Im Do Q ", 10_000)), "/Resources << /XObject << /Im 5 0 R >> >>",
             [Binary(FourColours, "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true")]), "an image zoomed a billion times");
         var vertical = new byte[40_000 * 3 / 8 * 40];
         for (var bit = 0; bit < vertical.Length * 8; bit += 3)

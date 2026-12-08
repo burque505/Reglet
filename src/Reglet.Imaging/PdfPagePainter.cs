@@ -30,6 +30,15 @@ internal sealed partial class PdfPagePainter
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
     private readonly FontCache _fontCache;
+    private readonly FontCollection _fonts;
+
+    /// <summary>The page's painter: pattern tiles are drawn by painters of their own that share its work and memory limits.</summary>
+    private PdfPagePainter _root;
+    private readonly Dictionary<PdfArray, ColorSpace> _spaces = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>PDF functions read on this page (the root's is shared with the tiles), by their object.</summary>
+    private readonly Dictionary<object, PdfFunction?> _functions = new(ReferenceEqualityComparer.Instance);
+    private int _depth;
     private readonly Dictionary<PdfDictionary, RasterFont> _loadedFonts = new(ReferenceEqualityComparer.Instance);
     private Affine _textMatrix = Affine.Identity;
     private Affine _lineMatrix = Affine.Identity;
@@ -45,6 +54,8 @@ internal sealed partial class PdfPagePainter
     public PdfPagePainter(PdfFile file, int width, int height, FontCollection fonts, Action<string> warn, CancellationToken cancellationToken)
     {
         _file = file;
+        _root = this;
+        _fonts = fonts;
         _fontCache = new FontCache(fonts, Decoded);
         _width = width;
         _height = height;
@@ -54,6 +65,14 @@ internal sealed partial class PdfPagePainter
         _raster = new ScanlineRasterizer(width, height);
         _warn = warn;
         _cancellationToken = cancellationToken;
+    }
+
+    /// <summary>A painter for a pattern's tile, sharing the page's limits.</summary>
+    private PdfPagePainter(PdfPagePainter parent, int width, int height)
+        : this(parent._file, width, height, parent._fonts, parent._warn, parent._cancellationToken)
+    {
+        _root = parent._root;
+        _patternDepth = parent._patternDepth + 1;
     }
 
     private sealed class GraphicsState
@@ -71,6 +90,13 @@ internal sealed partial class PdfPagePainter
         public double DashPhase;
         public double FillAlpha = 1;
         public double StrokeAlpha = 1;
+
+        // Patterns: the pattern object, the colour of an uncoloured one, and the space patterns map into (ISO 32000-1, 8.7.3.1).
+        public PdfValue? FillPattern;
+        public PdfValue? StrokePattern;
+        public (double R, double G, double B)? FillPatternColor;
+        public (double R, double G, double B)? StrokePatternColor;
+        public Affine PatternBase = Affine.Identity;
 
         // The text state (ISO 32000-1, 9.3).
         public RasterFont? Font;
@@ -97,7 +123,14 @@ internal sealed partial class PdfPagePainter
     }
 
     /// <summary>A colour space as far as the rasterizer maps it to RGB.</summary>
-    private sealed record ColorSpace(string Kind, int Components, ColorSpace? Base = null, int High = 0, byte[]? Lookup = null)
+    /// <param name="Kind">Gray, RGB, CMYK, Indexed, Lab, Spot (Separation and DeviceN) or Pattern.</param>
+    /// <param name="Components">The colour values it takes.</param>
+    /// <param name="Base">An indexed space's base, a spot colour's alternate, a pattern space's underlying space.</param>
+    /// <param name="High">An indexed space's highest index.</param>
+    /// <param name="Lookup">An indexed space's table.</param>
+    /// <param name="Function">A spot colour's tint transform.</param>
+    /// <param name="NonMarking">Separation /None: paints nothing.</param>
+    private sealed record ColorSpace(string Kind, int Components, ColorSpace? Base = null, int High = 0, byte[]? Lookup = null, PdfFunction? Function = null, bool NonMarking = false)
     {
         public static readonly ColorSpace Gray = new("Gray", 1);
         public static readonly ColorSpace Rgb = new("RGB", 3);
@@ -114,7 +147,7 @@ internal sealed partial class PdfPagePainter
 
     public void Run(byte[] content, PdfDictionary? resources, Affine device)
     {
-        _state = new GraphicsState { Ctm = device };
+        _state = new GraphicsState { Ctm = device, PatternBase = device };
         Execute(content, resources, depth: 0);
     }
 
@@ -224,6 +257,21 @@ internal sealed partial class PdfPagePainter
     }
 
     private void Execute(byte[] content, PdfDictionary? resources, int depth)
+    {
+        // The nesting the content runs at: a pattern's tile drawn from here goes on counting from it.
+        var outerDepth = _depth;
+        _depth = depth;
+        try
+        {
+            ExecuteAt(content, resources, depth);
+        }
+        finally
+        {
+            _depth = outerDepth;
+        }
+    }
+
+    private void ExecuteAt(byte[] content, PdfDictionary? resources, int depth)
     {
         var parser = new PdfObjectParser(new PdfLexer(content));
         var operands = new List<PdfValue>();
@@ -353,7 +401,15 @@ internal sealed partial class PdfPagePainter
             case "sc" or "scn" or "SC" or "SCN":
                 var fill = operation[0] == 's';
                 var target = fill ? _state.FillSpace : _state.StrokeSpace;
-                if (target.Kind == "Pattern" || operands.Count > 0 && operands[^1] is PdfName)
+                if (target.Kind == "Pattern" && operands.Count > 0 && operands[^1] is PdfName patternName)
+                {
+                    // An uncoloured pattern's colour comes first, in the underlying space.
+                    var components = operands.Take(operands.Count - 1)
+                        .Select(operand => operand switch { PdfInteger integer => (double)integer.Value, PdfReal real => real.Value, _ => double.NaN })
+                        .Where(double.IsFinite).TakeLast(target.Base?.Components ?? 0).ToArray();
+                    SetPattern(fill, target, Resource(resources, "Pattern", patternName.Name), components);
+                }
+                else if (target.Kind == "Pattern" || operands.Count > 0 && operands[^1] is PdfName)
                 {
                     SetColor(fill, target, null);
                 }
@@ -411,8 +467,8 @@ internal sealed partial class PdfPagePainter
             case "TJ" when operands.Count >= 1 && operands[^1] is PdfArray parts:
                 ShowText(parts.Items, resources, depth);
                 break;
-            case "sh":
-                _warn("PDF raster: shadings are not drawn.");
+            case "sh" when operands.Count >= 1 && operands[^1] is PdfName shadingName:
+                DrawShading(Resource(resources, "Shading", shadingName.Name));
                 break;
         }
     }
@@ -647,10 +703,20 @@ internal sealed partial class PdfPagePainter
             return;
         }
 
+        PixelSource? source = null;
+        if (_state.FillSpace.NonMarking)
+        {
+            return;
+        }
+
         if (_state.FillColor is not { } color)
         {
-            _warn("PDF raster: patterns are not drawn.");
-            return;
+            if ((source = PatternSource(fill: true)) is null)
+            {
+                return;
+            }
+
+            color = (0, 0, 0);
         }
 
         if (Flatten(_state.Ctm, Tolerance) is not { } lines)
@@ -667,7 +733,7 @@ internal sealed partial class PdfPagePainter
             }
         }
 
-        Paint(evenOdd, color, _state.FillAlpha);
+        Paint(evenOdd, color, _state.FillAlpha, source);
     }
 
     private void Stroke()
@@ -678,10 +744,20 @@ internal sealed partial class PdfPagePainter
             return;
         }
 
+        PixelSource? source = null;
+        if (_state.StrokeSpace.NonMarking)
+        {
+            return;
+        }
+
         if (_state.StrokeColor is not { } color)
         {
-            _warn("PDF raster: patterns are not drawn.");
-            return;
+            if ((source = PatternSource(fill: false)) is null)
+            {
+                return;
+            }
+
+            color = (0, 0, 0);
         }
 
         // The stroke is outlined in user space, so that a stretched mapping widens it as it should.
@@ -745,10 +821,11 @@ internal sealed partial class PdfPagePainter
             _raster.AddPolygon(polygon);
         }
 
-        Paint(evenOdd: false, color, _state.StrokeAlpha);
+        Paint(evenOdd: false, color, _state.StrokeAlpha, source);
     }
 
-    private void Paint(bool evenOdd, (double R, double G, double B) color, double alpha)
+    /// <summary>Paints the rasterized shape in the colour, or in the source's colours where it has them.</summary>
+    private void Paint(bool evenOdd, (double R, double G, double B) color, double alpha, PixelSource? pattern = null)
     {
         var (red, green, blue) = (Channel(color.R), Channel(color.G), Channel(color.B));
         var box = _state.ClipBox;
@@ -763,6 +840,12 @@ internal sealed partial class PdfPagePainter
         var imageWidth = _width;
         Rasterize(evenOdd, (y, x0, x1, cover) =>
         {
+            // Past the work limit the rest of the shape is left out (a pattern's colours may cost much a pixel).
+            if (_stopped)
+            {
+                return;
+            }
+
             // The clip box limits the row and its columns; only its edge pixels are partly covered.
             var rowCover = 1f;
             var (first, last) = (x0, x1);
@@ -782,6 +865,13 @@ internal sealed partial class PdfPagePainter
 
             var rowOpacity = opacity * rowCover;
             var pixel = (long)y * imageWidth;
+
+            // A pattern's colour costs more than a fixed one: a few units a pixel.
+            if (pattern is not null && last >= first)
+            {
+                Spend(4L * (last - first + 1));
+            }
+
             for (var x = first; x <= last; x++)
             {
                 var coverage = cover[x] * rowOpacity;
@@ -801,7 +891,21 @@ internal sealed partial class PdfPagePainter
                 }
 
                 var source = coverage >= 1 ? 255 : (int)(coverage * 255 + 0.5f);
-                if (source > 0)
+                if (pattern is not null && source > 0)
+                {
+                    if (_stopped)
+                    {
+                        return;
+                    }
+
+                    var shape = pattern.Get(x, y, out var r, out var g, out var b);
+                    source = shape >= 255 ? source : Div255(source * shape);
+                    if (source > 0)
+                    {
+                        Put(pixel + x, source, r, g, b);
+                    }
+                }
+                else if (source > 0)
                 {
                     Put(pixel + x, source, redByte, greenByte, blueByte);
                 }
@@ -849,14 +953,14 @@ internal sealed partial class PdfPagePainter
         }
 
         var size = (long)(right - left) * (bottom - top);
-        if (_maskBytes + size > MaxMaskBytes)
+        if (_root._maskBytes + size > MaxMaskBytes)
         {
             _warn("PDF raster: clips beyond the memory limit for masks clip by their bounding box.");
             IntersectBox((left, top, right, bottom));
             return;
         }
 
-        _maskBytes += size;
+        _root._maskBytes += size;
         Spend(size);
         var data = new byte[size];
         var width = right - left;
@@ -921,19 +1025,22 @@ internal sealed partial class PdfPagePainter
 
     private void Spend(long units)
     {
-        _work += units;
-        if (_work > MaxWork && !_stopped)
+        var root = _root;
+        root._work += units;
+        if (root._work > MaxWork && !root._stopped)
         {
-            _stopped = true;
+            root._stopped = true;
             _warn("PDF raster: the page draws more than the work limit allows; the rest is left out.");
         }
+
+        _stopped = root._stopped;
     }
 
     private void Rasterize(bool evenOdd, Action<int, int, int, float[]> row)
     {
         if (!_stopped)
         {
-            Spend(_raster.Fill(evenOdd, row, MaxWork - _work));
+            Spend(_raster.Fill(evenOdd, row, MaxWork - _root._work));
         }
     }
 
@@ -969,6 +1076,7 @@ internal sealed partial class PdfPagePainter
 
         ReaderGuard.EnsureStack();
         _state.Ctm = _state.Ctm.After(Matrix(form.Dictionary.Get("Matrix")) ?? Affine.Identity);
+        _state.PatternBase = _state.Ctm;
         var outerPath = _path;
         var outerClip = _pendingClip;
         _path = new RasterPath();
@@ -1059,14 +1167,15 @@ internal sealed partial class PdfPagePainter
 
     private void SetColor(bool fill, ColorSpace space, double[]? values)
     {
+        // A pattern space set anew (or a colour without a pattern) paints nothing until a pattern is named.
         var color = values is null || space.Kind == "Pattern" ? ((double, double, double)?)null : ToRgb(space, values);
         if (fill)
         {
-            (_state.FillSpace, _state.FillColor) = (space, color);
+            (_state.FillSpace, _state.FillColor, _state.FillPattern, _state.FillPatternColor) = (space, color, null, null);
         }
         else
         {
-            (_state.StrokeSpace, _state.StrokeColor) = (space, color);
+            (_state.StrokeSpace, _state.StrokeColor, _state.StrokePattern, _state.StrokePatternColor) = (space, color, null, null);
         }
     }
 
@@ -1099,8 +1208,13 @@ internal sealed partial class PdfPagePainter
 
                 var lightness = values.Length > 0 && double.IsFinite(values[0]) ? Math.Clamp(values[0] / 100, 0, 1) : 0;
                 return (lightness, lightness, lightness);
+            case "Spot" when space.Function is { } tint && space.Base is { } alternate:
+                // The tint transform gives the colour in the alternate space, as viewers show spot colours.
+                Span<double> output = stackalloc double[Math.Max(tint.Outputs, alternate.Components)];
+                tint.Evaluate(values, output);
+                return ToRgb(alternate, output[..Math.Max(tint.Outputs, alternate.Components)].ToArray(), warn);
             default:
-                // Spot colours (Separation, DeviceN): the more ink, the darker.
+                // Spot colours whose tint transform cannot be read: the more ink, the darker.
                 if (warn)
                 {
                     _warn("PDF raster: spot colours are drawn grey.");
@@ -1149,7 +1263,7 @@ internal sealed partial class PdfPagePainter
             case "Lab":
                 return new ColorSpace("Lab", 3);
             case "Pattern":
-                return ColorSpace.Pattern;
+                return array.Items.Count > 1 ? ColorSpace.Pattern with { Base = Space(array.Items[1], resources, depth + 1) } : ColorSpace.Pattern;
             case "Indexed" or "I" when array.Items.Count >= 4:
                 var baseSpace = Space(array.Items[1], resources, depth + 1);
                 var high = (int)Math.Clamp(_file.Integer(array.Items[2]) ?? 0, 0, 255);
@@ -1160,6 +1274,26 @@ internal sealed partial class PdfPagePainter
                     _ => [],
                 };
                 return new ColorSpace("Indexed", 1, baseSpace, high, lookup);
+            case "Separation" or "DeviceN" when array.Items.Count >= 4:
+                // Read once a page: a tint transform may be a large sampled function.
+                if (_spaces.TryGetValue(array, out var known))
+                {
+                    return known;
+                }
+
+                var names = family == "Separation" ? [array.Items[1]] : _file.Array(array.Items[1])?.Items ?? [];
+                var count = Math.Clamp(names.Count, 1, 32);
+                var alternate = Space(array.Items[2], resources, depth + 1);
+                var tint = PdfFunction.Read(_file, array.Items[3], Spend, _root._functions);
+                var spot = new ColorSpace("Spot", count, alternate, Function: tint is { } f && f.Inputs == count ? f : null,
+                    NonMarking: names.Count > 0 && names.All(name => _file.Name(name) == "None"));
+                // Only a space read in full is kept (deeper ones may have been cut short by the nesting limit).
+                if (depth == 0)
+                {
+                    _spaces[array] = spot;
+                }
+
+                return spot;
             case "Separation":
                 return new ColorSpace("Spot", 1);
             case "DeviceN" when array.Items.Count > 1:

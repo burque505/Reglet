@@ -886,10 +886,12 @@ placed by their offsets; written on the diagram path.
 - [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
 - [x] Images (7c, first step): image XObjects and inline images, 1 to 16 bits, every colour space, `/Decode`, stencil masks, colour-key, explicit and soft masks (`/Matte`); JPEG (baseline and progressive, as libjpeg-turbo decodes) and CCITT fax (Group 3 and 4) decoded; placed and scaled as poppler's Splash does; device CMYK as poppler shows it
 - [ ] JPEG 2000 and JBIG2 images (reported)
-- [ ] Shadings, patterns, blend modes and soft masks in the graphics state (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
+- [x] Shadings and patterns (7c, second step): `sh` and shading patterns of all seven types, tiling patterns (coloured and uncoloured) for fills, strokes and text; PDF functions of all four types; Separation and DeviceN through their tint transforms
+- [ ] Blend modes and soft masks in the graphics state (7c); DOCX/ODT/HTML to image (7c); Lab colours; hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
 - [x] Swift port of the images (7c, first step)
+- [ ] Swift port of the shadings and patterns (7c, second step)
 
 ## EMF and WMF
 

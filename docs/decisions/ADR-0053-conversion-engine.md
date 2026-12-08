@@ -468,10 +468,67 @@ model that is already there.
   cut to the image's, rows beyond the data stay white; an indexed image of spot colours warns once. Found by the
   tests: an image without alpha averaged a constant 255 to 254 when shrunk (it has no alpha to average).
 - **Not drawn yet (reported):** JPEG 2000 and JBIG2 images, shadings, patterns, blend modes, soft masks in the graphics
-  state.
+  state (shadings and patterns since the second step).
 - **Found on the way:** `PdfFile.BuildFilters` is shared with the rasterizer, which decodes a stream's filters up to
   its image filter. A table page of the gallery differs from poppler by a mean of 21 since 7b; its text lands a pixel
   apart (poppler's own stand-in font), which images do not change.
+
+## Phase 7c, second step: shadings and patterns (2026-12-08)
+
+- **Functions** (`PdfFunction`): sampled (type 0, 1 to 32 bits, multilinear between the samples as poppler
+  interpolates; `/Order 3` is read as linear), exponential (type 2), stitching (type 3) and the PostScript calculator
+  (type 4: the operators of ISO 32000-1 table 42, `if`/`ifelse` compiled to forward jumps, a stack of 100). Inputs are
+  clipped to `/Domain`, outputs to `/Range`; a function that cannot be read is null and its user falls back.
+- **Spot colours:** Separation and DeviceN now go through their tint transform into the alternate space, as viewers
+  show them, instead of a grey by ink; `/None` paints nothing. A space is read once a page (a tint transform may be a
+  large sampled function). Lab stays grey (phase 7c-3 or later).
+- **Shadings** (`sh`, and patterns of type 2), all seven types. As Splash does (measured with `pdftoppm`): an axial,
+  radial or function-based shading takes its colour at each pixel's top left corner mapped back into shading space;
+  outside its extent (no `/Extend`, outside the domain) it paints nothing; `/BBox` clips it. Univariate shadings
+  sample their function at 1,024 places along the axis and interpolate (poppler caches likewise). The radial parameter
+  is the largest s whose circle passes through the point with a radius of at least 0. Meshes (4 and 5) and patches (6
+  Coons, 7 tensor; the Coons inner points by the formula of 8.7.4.5.8, patches cut into a grid of triangles of about
+  two pixels, 64 a side at most, the colour bilinear in u and v) are filled triangle by triangle into a buffer over the
+  visible pixels: every pixel a triangle touches, from the floor of its extent to the floor of the other end (as images
+  are placed), the colour affine across it at the pixel's corner, kept within the triangle. Each vertex of types 4 and
+  5 starts on a byte, and each patch, as poppler reads them. `/Background` and `/AntiAlias` are ignored, as poppler
+  ignores them for `sh`.
+- **Patterns:** `scn` with a pattern name keeps the pattern (looked up in the resources where it is set) and, for an
+  uncoloured one, the colour in the underlying space; fills, strokes and text paint with them through the clip, the
+  shape's anti-aliasing and the fill opacity. Pattern space is the page's default space, or a form's space when the
+  pattern is used in a form (and an annotation's appearance). A tiling pattern's cell is drawn by a painter of its own
+  into one tile at the page's resolution along the pattern's axes (copies of the cell whose box reaches into the
+  period included, 8 a side at most), and each pixel samples the tile bilinearly, wrapping around. poppler lays its tiles one
+  pixel row lower than the pattern's place; this renderer does the same, so that upright tiles match. Turned tiles
+  differ in phase and smoothing (poppler draws them as a turned image); their colours and period are the same.
+- **Limits** (`docs/hardening.md`): functions nest 8 deep, take 8 inputs and give 32 outputs, a sampled function
+  holds 4 million samples, a calculator program 10,000 tokens; each evaluation costs its steps (a calculator step, a
+  sample corner); a pixel painted from a pattern or shading costs four units, a mesh pixel two, a patch its grid; a
+  tile has at most 4 million pixels and its drawing costs its pixels per copy; patterns nest 3 deep; tiles and mesh
+  buffers are kept for reuse for 64 MB a page; tile painters share the page's work and mask limits.
+- **Checks:** `RasterChecks.Shading`: the four function types (values, operators, stack operators, refused damage);
+  axial (extended, within its box), radial, function-based shadings, a triangle mesh and a Coons patch at known pixels;
+  coloured and uncoloured tiling patterns filled and stroked, a shading pattern, a pattern in a form's space; spot
+  colours through tint transforms, `/None`, DeviceN; hostile pages (a calculator program of 4,000 steps at every pixel,
+  300,000 triangles, a pattern painting itself, a tiny tile with a huge box, a shading drawn 100,000 times) end in
+  time; damaged shadings and cut-short meshes warn or draw what they have. With `REGLET_PDFTOPPM`, six pages match
+  poppler to a mean difference of 0.000 (function-based shadings, spot colours) to 0.95 (meshes), and a turned tiling
+  pattern shows poppler's share of each colour. The real-world corpus draws its shadings (LaunchIcon as poppler).
+- **Audit** (an independent review): five serious findings, all fixed with a test each: a tile whose box was
+  1e300 units wide counted its copies for ever (now at most 8 a side, a box of no area paints nothing); a stitching
+  function naming one function 64 times on 8 levels was read 64⁸ times (functions are now read once a page, by their
+  object, at most 256 anew, the bounds checked before the parts); a lattice row of two billion vertices was allocated
+  before the data was read (a row longer than the data is not drawn); a tile was allocated without being charged when
+  no copy of its cell reached the period; a calculator program was decoded unpaid on every shading drawn (now charged,
+  and read once). Smaller: each function evaluation costs its outputs, a stitching the bounds it passes, `copy`,
+  `index` and `roll` the values they move, a sampled function's build its bits; an image of fewer pixels than its
+  sample values converts pixel by pixel instead of building a table; cached tiles keep their pixels only, not their
+  painter, and the cache's bytes are counted for the page; a mesh buffer cut to one clip is made again under a larger
+  one; a pattern space set anew forgets the last pattern; `/None` shadings and uncoloured patterns paint nothing;
+  shading patterns fill their `/Background` where the shading does not reach, as poppler does; a tile's content goes
+  on counting the nesting of the content that uses it; a colour space cut short by the nesting limit is not kept.
+  Found by the tests: once the work limit was reached, a shape's remaining pixels still took their colours from the
+  pattern (each row now stops); a test of 7c-1 wrote `1e9`, which PDF does not read as a number.
 
 ## Consequences
 

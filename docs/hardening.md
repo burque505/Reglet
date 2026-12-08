@@ -50,7 +50,14 @@ The readers treat every file as untrusted:
   its blocks plus a million (thousands of progressive scans are refused); decoding an image costs its pixels and
   bytes, drawing it the pixels it paints and the samples it averages; decoded images are kept for 256 MB a page; a
   rotated image is sampled straight from its source when its box exceeds 65,536 pixels a side or 64 million in all;
-  damaged JPEG and fax data give an image or the warning that it cannot be decoded.
+  damaged JPEG and fax data give an image or the warning that it cannot be decoded. Shadings and patterns: functions
+  nest 8 deep with 8 inputs and 32 outputs, are read once a page by their object (at most 256 anew for one function),
+  a sampled function holds 4 million samples, a calculator program 10,000 tokens on a stack of 100, each evaluation
+  costs its outputs and steps (`copy`, `index`, `roll` the values they move); a pixel painted from a shading or pattern
+  costs four units, a mesh pixel two, and past the work limit no further pixel takes a colour; a tile has 4 million
+  pixels at most and costs them once and again per copy of the cell (8 copies a side at most); a lattice row longer
+  than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; tiles and mesh buffers are kept for 64 MB a page; a pattern's tile painter shares the
+  page's work and mask limits.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

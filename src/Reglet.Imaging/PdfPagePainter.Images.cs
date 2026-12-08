@@ -151,21 +151,44 @@ internal sealed partial class PdfPagePainter
             return;
         }
 
+        // A stencil mask paints the fill colour, or the fill's pattern.
         (double R, double G, double B)? color = null;
+        PixelSource? pattern = null;
         if (source.Rgb is null)
         {
-            if (_state.FillColor is not { } fill)
+            if (_state.FillSpace.NonMarking)
             {
-                _warn("PDF raster: patterns are not drawn.");
                 return;
             }
 
-            color = fill;
+            if (_state.FillColor is { } fill)
+            {
+                color = fill;
+            }
+            else if ((pattern = PatternSource(fill: true)) is null)
+            {
+                return;
+            }
+            else
+            {
+                color = (0, 0, 0);
+            }
         }
 
         var interpolate = _file.Resolve(image.Get("Interpolate")) is PdfBoolean { Value: true };
-        Place(source, color, interpolate);
+        _stencilPattern = pattern;
+        try
+        {
+            Place(source, color, interpolate);
+        }
+        finally
+        {
+            _stencilPattern = null;
+        }
     }
+
+    /// <summary>The pattern a stencil mask being drawn paints with, if its fill is one.</summary>
+    private PixelSource? _stencilPattern;
 
     private ColorSpace? ImageSpace(PdfValue? value, PdfDictionary? resources)
         => value is null ? null : _file.Resolve(value) is PdfName name ? Space(name.Name, resources) : Space(value, resources, 0);
@@ -343,8 +366,8 @@ internal sealed partial class PdfPagePainter
             };
         }
 
-        // One component: a table of every sample value (Indexed, grey, spot colours).
-        if (components == 1)
+        // One component: a table of every sample value (Indexed, grey, spot colours), unless the image has fewer pixels.
+        if (components == 1 && (long)w * height > max)
         {
             var table = new byte[(max + 1) * 3];
             var value = new double[1];
@@ -856,7 +879,22 @@ internal sealed partial class PdfPagePainter
                     continue;
                 }
 
-                var (r, g, b) = rgb is null ? ((int)(red + 0.5f), (int)(green + 0.5f), (int)(blue + 0.5f)) : ((int)value[0], (int)value[1], (int)value[2]);
+                int r, g, b;
+                if (rgb is null && _stencilPattern is { } pattern)
+                {
+                    work += 4;
+                    var shape = pattern.Get(x, y, out r, out g, out b);
+                    a = shape >= 255 ? a : Div255(a * shape);
+                    if (a <= 0)
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    (r, g, b) = rgb is null ? ((int)(red + 0.5f), (int)(green + 0.5f), (int)(blue + 0.5f)) : ((int)value[0], (int)value[1], (int)value[2]);
+                }
+
                 Put((long)y * _width + x, a, r, g, b);
             }
 
