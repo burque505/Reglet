@@ -24,7 +24,8 @@ internal static class PdfGlyphNames
         }
 
         if (name.StartsWith("uni", StringComparison.Ordinal) && name.Length >= 7
-            && int.TryParse(name.AsSpan(3, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code))
+            && int.TryParse(name.AsSpan(3, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code)
+            && code is < 0xD800 or > 0xDFFF)
         {
             return char.ConvertFromUtf32(code);
         }

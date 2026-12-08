@@ -6,7 +6,7 @@ using Reglet;
 /// PDF pages as PNG (ADR-0053 phase 7a): fills, rules, strokes, dashes, clipping, forms, annotations, colours and
 /// opacity on hand-made pages; limits and damaged files; with REGLET_PDFTOPPM set, a page compared with poppler.
 /// </summary>
-internal static class RasterChecks
+internal static partial class RasterChecks
 {
     internal static int Run()
     {
@@ -19,6 +19,8 @@ internal static class RasterChecks
             ReportsWhatIsNotDrawn();
             RejectsDamagedAndHostileFiles();
             MatchesPoppler();
+            Text();
+            Corpus();
             Console.WriteLine("Raster: all checks passed.");
             return 0;
         }
@@ -228,7 +230,7 @@ internal static class RasterChecks
             new MemoryStream(Page("BT /F 12 Tf (Hi) Tj ET /Im Do /P cs /X scn 0 0 10 10 re f /S sh BI /W 1 /H 1 /CS /G /BPC 8 ID \x00EI EMC", "/Resources << /XObject << /Im 5 0 R >> >>", [Stream("\x00", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8")])),
             1);
         var messages = string.Join(" | ", image.Warnings.Select(warning => warning.Message));
-        Require(messages.Contains("text is not drawn") && messages.Contains("images are not drawn") && messages.Contains("patterns are not drawn") && messages.Contains("shadings are not drawn"), messages);
+        Require(messages.Contains("text in a font missing from the resources is left out") && messages.Contains("images are not drawn") && messages.Contains("patterns are not drawn") && messages.Contains("shadings are not drawn"), messages);
     }
 
     private static void RejectsDamagedAndHostileFiles()
@@ -333,6 +335,105 @@ internal static class RasterChecks
             var mean = (double)total / samples.Length;
             Console.WriteLine($"Raster: against poppler, mean difference {mean:0.00}, {far} samples off by more than 64.");
             Require(mean < 2 && far < samples.Length / 200, $"close to poppler (mean {mean:0.00}, {far} far)");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// With REGLET_RASTER_CORPUS set to a directory, every page of its PDFs at 50 dpi: compared with poppler when
+    /// REGLET_PDFTOPPM is set too, and written as <c>file.raster-n.png</c> with the warnings in <c>.txt</c> (the
+    /// reference the Swift port is compared with) when REGLET_RASTER_WRITE=1.
+    /// </summary>
+    private static void Corpus()
+    {
+        var corpus = Environment.GetEnvironmentVariable("REGLET_RASTER_CORPUS");
+        if (string.IsNullOrEmpty(corpus))
+        {
+            return;
+        }
+
+        var watch = Stopwatch.StartNew();
+        var installed = FontCollection.FromSystem();
+        Console.WriteLine($"Raster corpus: {installed.Count} installed fonts read in {watch.ElapsedMilliseconds} ms.");
+        var pdftoppm = Environment.GetEnvironmentVariable("REGLET_PDFTOPPM");
+        var write = Environment.GetEnvironmentVariable("REGLET_RASTER_WRITE") == "1";
+        var options = new PdfRasterOptions { Resolution = 50 };
+        var worst = 0.0;
+        foreach (var file in Directory.GetFiles(corpus, "*.pdf").Order(StringComparer.Ordinal))
+        {
+            var bytes = File.ReadAllBytes(file);
+            IReadOnlyList<PdfPageImage> pages;
+            var timer = Stopwatch.StartNew();
+            try
+            {
+                pages = PdfRasterizer.RenderPages(new MemoryStream(bytes), options);
+                Console.WriteLine($"Raster corpus: {Path.GetFileName(file)}: {pages.Count} pages in {timer.ElapsedMilliseconds} ms.");
+            }
+            catch (DocumentValidationException exception)
+            {
+                Console.WriteLine($"Raster corpus: {Path.GetFileName(file)}: {exception.Message}");
+                continue;
+            }
+
+            for (var index = 0; index < pages.Count; index++)
+            {
+                var page = pages[index];
+                if (write)
+                {
+                    File.WriteAllBytes($"{file}.raster-{index + 1}.png", page.Png);
+                    File.WriteAllText($"{file}.raster-{index + 1}.txt", string.Join('\n', page.Warnings.Select(warning => warning.Message)));
+                }
+
+                if (string.IsNullOrEmpty(pdftoppm))
+                {
+                    continue;
+                }
+
+                var mean = AgainstPoppler(pdftoppm, file, index + 1, page);
+                worst = Math.Max(worst, mean);
+                Console.WriteLine($"Raster corpus: {Path.GetFileName(file)} page {index + 1}: mean difference {mean:0.00} ({string.Join(" | ", page.Warnings.Select(warning => warning.Message))})");
+            }
+        }
+
+        Console.WriteLine($"Raster corpus: largest mean difference from poppler {worst:0.00}.");
+    }
+
+    private static double AgainstPoppler(string pdftoppm, string file, int page, PdfPageImage ours)
+    {
+        var directory = Directory.CreateTempSubdirectory("reglet-raster");
+        try
+        {
+            var output = Path.Combine(directory.FullName, "poppler");
+            using (var process = Process.Start(new ProcessStartInfo(pdftoppm, ["-r", "50", "-f", $"{page}", "-l", $"{page}", "-singlefile", "-png", file, output]) { RedirectStandardError = true })!)
+            {
+                process.WaitForExit();
+            }
+
+            var poppler = PdfPngDecoder.Decode(File.ReadAllBytes(output + ".png"));
+            var samples = poppler.ColorSpace == "DeviceGray" ? poppler.Samples.SelectMany(value => new[] { value, value, value }).ToArray() : poppler.Samples;
+            var mine = PdfPngDecoder.Decode(ours.Png).Samples;
+            if (poppler.Width != ours.Width || poppler.Height != ours.Height)
+            {
+                return 255;
+            }
+
+            var total = 0L;
+            for (var index = 0; index < samples.Length; index++)
+            {
+                total += Math.Abs(samples[index] - mine[index]);
+            }
+
+            if (Environment.GetEnvironmentVariable("REGLET_RASTER_OUT") is { Length: > 0 } outDirectory)
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                File.WriteAllBytes(Path.Combine(outDirectory, $"{name}-{page}.reglet.png"), ours.Png);
+                File.Copy(output + ".png", Path.Combine(outDirectory, $"{name}-{page}.poppler.png"), overwrite: true);
+            }
+
+            return (double)total / samples.Length;
         }
         finally
         {

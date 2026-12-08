@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 6 and 7a done.
+phase. Phases 1 to 6, 7a and 7b done.
 
 ## Context
 
@@ -353,6 +353,65 @@ model that is already there.
   empty rows counted nothing, the crop box was not cut to the media box, a form without a box took the caller's
   pending `W`. The work weights were measured in the Release build that CI runs (Debug is five times slower).
 - **Found on the way:** `PdfDocumentReader.ReadContents` is shared with the rasterizer.
+
+## Phase 7b: Rasterizer, text (2026-12-08)
+
+- **Fonts:** the outlines come from the embedded program: TrueType (`glyf`, also inside OpenType; simple and composite
+  glyphs), CFF (Type 2 charstrings, name-keyed with charset and encoding or CID-keyed with FDSelect, also inside
+  OpenType) and Type 1 (`FontFile`, PFB or not: eexec, Subrs, flex, `seac`; beyond the TrueType and CFF this phase
+  named, since TeX output carries it), or from a Type 3 glyph procedure, run like a form through the font matrix.
+  Glyphs are unhinted outlines filled with the rasterizer's coverage, as poppler draws them.
+- **Finding the glyph:** a simple font by the glyph names of its encoding (a base encoding or the font's own, with
+  `/Differences`; StandardEncoding, WinAnsi, MacRoman, the CFF standard strings and the Macintosh glyph order are
+  generated from the tables of fontTools): CFF and Type 1 by name, then by the built-in code; TrueType as ISO 32000-1,
+  9.6.6.4 says (the name's character in the (3,1) or (3,10) cmap, its Mac Roman code in (1,0), the `post` names), then
+  the symbolic (3,0) cmap with 0xF000, and the code as glyph id in a subset without a cmap, as viewers do. A composite
+  font reads codes by the code space ranges of an embedded CMap (Identity-H/V without one; another predefined CMap is
+  read as two-byte codes and reported), CIDs by its `cidrange` and `cidchar`, glyphs by `/CIDToGIDMap` or the CFF
+  charset. Widths come from `/Widths`, `/W` and `/DW`, for the standard 14 fonts from their metrics.
+- **Fonts that are not embedded** (Reglet's own PDFs use Helvetica, Times and Courier so): an installed font stands
+  in, chosen from the new `PdfRasterOptions.FontCollection` by the base font's family (also spaced, `TimesNewRoman` as
+  `Times New Roman`), else by its class (for Helvetica and Arial: Helvetica, Arial, Liberation Sans, Arimo, Nimbus
+  Sans, DejaVu Sans, Noto Sans; Times, Courier, fixed-pitch, serif and other fonts likewise), bold and italic from
+  the name, weight, angle and flags. It is stretched across to the PDF's widths, as poppler does, and slanted when only
+  an upright face is installed; a bold face is not made up. The default is `FontCollection.FromSystem()`, read once
+  a process (491 fonts in 0.25 s on a Mac); `FontCollection.Empty` leaves such text out with a warning. The stand-in's
+  characters come from `/ToUnicode` or the glyph names; one it lacks (a Japanese CID font without ToUnicode, say) is
+  left out and reported.
+- **Text state and operators:** `BT`/`ET`, `Tf`, `Tc`, `Tw` (on the single-byte code 32), `Tz`, `TL`, `Ts`, `Td`,
+  `TD`, `Tm`, `T*`, `Tj`, `TJ`, `'` and `"`; the eight rendering modes, the glyphs of one operator filled and stroked
+  together (stroked in user space, so the line width follows the CTM) or gathered for the clip `ET` sets (nothing
+  shown leaves the clip as it is); vertical writing (Identity-V, `/WMode 1`): glyphs hang from their vertical origin
+  by `/DW2`, a glyph's own `/W2` is not read.
+- **Limits** (`docs/hardening.md`): a glyph has at most 65,536 points; composite glyphs nest 8 deep with 1,024
+  components; a charstring runs 100,000 operators at most, subroutines 10 deep; an embedded CMap keeps 65,536
+  mappings and 256 code space ranges. Loading a font costs 10,000 units of work, a glyph 16, and each charstring
+  operator, point and component read one more; a font program is read once a page however many fonts share it, a
+  glyph once a font.
+- **Checks:** `RasterChecks` (`RasterChecks.Text.cs`): fonts made in the test whose pixels are known: TrueType
+  squares, a contour of off-curve points only, a composite of scaled copies, CID glyphs; CFF and Type 1 glyphs, one from
+  a subroutine and an accented character by `seac`; Type 3 glyphs in the fill colour; a stand-in stretched to the
+  widths, none installed, Helvetica by its class; `TJ`, `Tc`, `Tz`, `Ts`, `TL`; stroked, invisible and clipping text;
+  vertical text; damaged programs, an unknown font, composites and subroutines that call themselves, 1,500 mutated
+  fonts; hostile pages (300,000 glyphs in one `TJ`, a Type 3 glyph showing itself, 20,000 font names, composites of
+  65,025 components, 65,535 costly CFF glyphs, which the work limit stops after two seconds). With `REGLET_PDFTOPPM`
+  the three program fonts match poppler (mean difference 1.3 to 1.4 of 255). `REGLET_RASTER_CORPUS` draws a folder of
+  PDFs, compares each page with poppler and, with `REGLET_RASTER_WRITE=1`, writes the reference images the Swift port
+  is compared with: the 42 gallery files and third-party ones (Word TrueType subsets, TeX Type 1C fonts, CID TrueType,
+  Type 3) come within a mean of 0 to 6 where no picture is missing; the larger differences are poppler's: its stand-in
+  for Helvetica-Bold has regular weight, and it rounds the edges of hairlines (a 0.35-pixel table rule lands a row
+  lower).
+- **MCP:** `render_pdf_page` draws a page as a PNG (1 to 600 dpi), as phase 7a planned once pages show their text.
+- **Audit** (an independent review of the font code): five findings, all fixed: the points of a cached glyph were
+  copied for every use without counting (invisible or clipping text of a large glyph ran on; now four units a point,
+  and appending stops at the path's limit); Type 1 subroutines were decrypted again on every call (now once); CID
+  fonts read the subroutines of a shared Private dict once per font dict (up to 256 copies); matching a code against
+  the code space ranges cost far more than it counted (now by length and binary search); a four-byte code beyond any
+  CID and a glyph name for a lone surrogate (`uniD800`) failed the whole page (CIDs are 16-bit, beyond is CID 0;
+  `PdfGlyphNames` gives no character for a surrogate, which also mends text extraction). Smaller: a font dict's
+  `/FontMatrix` in a CID-keyed CFF font is applied. Type 3 glyphs in a clipping mode are drawn but do not clip.
+- **Found on the way:** `PdfFontDecoder.SimpleWidths` and `CidWidths` are shared with the rasterizer; text in a font
+  missing from the resources is reported.
 
 ## Consequences
 

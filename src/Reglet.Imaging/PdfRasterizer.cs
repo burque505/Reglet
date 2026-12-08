@@ -11,6 +11,14 @@ public sealed record PdfRasterOptions
 
     /// <summary>The password of an encrypted PDF, or null.</summary>
     public string? Password { get; init; }
+
+    /// <summary>
+    /// The fonts that stand in for fonts a PDF names but does not embed (Helvetica, Times, Courier and others): the same
+    /// family, else one of its class (Arial, Liberation Sans and the like), stretched to the PDF's widths. Null for the
+    /// installed fonts (<see cref="FontCollection.FromSystem"/>, read once); <see cref="FontCollection.Empty"/> leaves such
+    /// text out with a warning.
+    /// </summary>
+    public FontCollection? FontCollection { get; init; }
 }
 
 /// <summary>A page drawn as a PNG image.</summary>
@@ -21,13 +29,16 @@ public sealed record PdfRasterOptions
 public sealed record PdfPageImage(byte[] Png, int Width, int Height, IReadOnlyList<ReadWarning> Warnings);
 
 /// <summary>
-/// Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phase 7a): filled and stroked paths with
+/// Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a and 7b): filled and stroked paths with
 /// anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects,
-/// annotation appearances, grey, RGB and CMYK colours and constant opacity. Text, images, shadings and patterns are
-/// not drawn yet and are reported.
+/// annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and
+/// Type 3 fonts, and in installed fonts for those that are not embedded. Images, shadings and patterns are not drawn yet
+/// and are reported.
 /// </summary>
 public static class PdfRasterizer
 {
+    private static readonly Lazy<FontCollection> SystemFonts = new(FontCollection.FromSystem);
+
     /// <summary>Counts the pages of a PDF.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="pdf"/> is null.</exception>
     /// <exception cref="DocumentValidationException">The file is not a PDF or is damaged.</exception>
@@ -66,7 +77,7 @@ public static class PdfRasterizer
         // Checked outside the guard, which takes argument errors for damage.
         ArgumentOutOfRangeException.ThrowIfLessThan(pageNumber, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageNumber, pages.Count);
-        return ReaderGuard.Run("PDF", () => Render(file, pages[pageNumber - 1], options.Resolution, cancellationToken));
+        return ReaderGuard.Run("PDF", () => Render(file, pages[pageNumber - 1], options, cancellationToken));
     }
 
     /// <summary>Draws every page.</summary>
@@ -82,7 +93,7 @@ public static class PdfRasterizer
         return ReaderGuard.Run("PDF", () =>
         {
             var file = Load(pdf, options);
-            return PdfPageOperations.CollectPages(file).Select(page => Render(file, page, options.Resolution, cancellationToken)).ToList();
+            return PdfPageOperations.CollectPages(file).Select(page => Render(file, page, options, cancellationToken)).ToList();
         });
     }
 
@@ -97,8 +108,9 @@ public static class PdfRasterizer
     private static PdfFile Load(Stream pdf, PdfRasterOptions options)
         => PdfFile.Load(ReaderGuard.ReadAllBounded(pdf, "PDF"), options.Password);
 
-    private static PdfPageImage Render(PdfFile file, (int Page, PdfDictionary Inherited) entry, double resolution, CancellationToken cancellationToken)
+    private static PdfPageImage Render(PdfFile file, (int Page, PdfDictionary Inherited) entry, PdfRasterOptions options, CancellationToken cancellationToken)
     {
+        var resolution = options.Resolution;
         cancellationToken.ThrowIfCancellationRequested();
         var page = file.Dictionary(new PdfReference(entry.Page))
             ?? throw new DocumentValidationException("PDF: a page object is missing.");
@@ -150,7 +162,7 @@ public static class PdfRasterizer
             _ => new Affine(scale, 0, 0, -scale, -x0 * scale, y1 * scale),
         };
 
-        var painter = new PdfPagePainter(file, width, height, Warn, cancellationToken);
+        var painter = new PdfPagePainter(file, width, height, options.FontCollection ?? SystemFonts.Value, Warn, cancellationToken);
         var resources = file.Dictionary(page.Get("Resources") ?? entry.Inherited.Get("Resources"));
         painter.Run(PdfDocumentReader.ReadContents(file, page), resources, device);
         painter.DrawAnnotations(page, device);

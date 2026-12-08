@@ -23,6 +23,9 @@ internal sealed class RasterPath
 
     public bool Overflowed { get; private set; }
 
+    /// <summary>The points the path holds (curves count their control points).</summary>
+    public int PointCount => _points;
+
     public (double X, double Y)? Current { get; private set; }
 
     public IReadOnlyList<Figure> Figures => _figures;
@@ -80,6 +83,39 @@ internal sealed class RasterPath
         LineTo(x + width, y + height);
         LineTo(x, y + height);
         Close();
+    }
+
+    /// <summary>Adds the figures of another path through a mapping (a glyph placed on the page).</summary>
+    public void Append(RasterPath other, Affine map)
+    {
+        foreach (var figure in other._figures)
+        {
+            if (Overflowed)
+            {
+                return;
+            }
+
+            var start = map.Apply(figure.Start.X, figure.Start.Y);
+            MoveTo(start.X, start.Y);
+            foreach (var (c1, c2, to, curve) in figure.Segments)
+            {
+                var end = map.Apply(to.X, to.Y);
+                if (curve)
+                {
+                    var (p1, p2) = (map.Apply(c1.X, c1.Y), map.Apply(c2.X, c2.Y));
+                    CurveTo(p1.X, p1.Y, p2.X, p2.Y, end.X, end.Y);
+                }
+                else
+                {
+                    LineTo(end.X, end.Y);
+                }
+            }
+
+            if (figure.Closed)
+            {
+                Close();
+            }
+        }
     }
 
     private Figure Open()

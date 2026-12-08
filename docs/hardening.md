@@ -41,7 +41,11 @@ The readers treat every file as untrusted:
   pixel or edge crossing one, an operator 16, a form 10,000 plus its bytes), after which the rest is left out with a
   warning; a path keeps a million points, a fill or stroke four million once flattened and outlined, clip masks 256 MB
   a page, 1,024 graphics states are saved, forms nest 16 deep, a dash pattern has at most 64 entries and a subpath at
-  most 200,000 dash pieces (more draw it solid).
+  most 200,000 dash pieces (more draw it solid). Text: loading a font costs 10,000 units and a glyph 16, each
+  charstring operator, point and composite component read one more; a glyph has at most 65,536 points, composites
+  nest 8 deep with 1,024 components, a charstring runs 100,000 operators with subroutines 10 deep, an embedded CMap
+  keeps 65,536 mappings and 256 code space ranges; a damaged glyph or program is left out (a stand-in or a warning),
+  a font program is read once a page and a glyph once a font.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

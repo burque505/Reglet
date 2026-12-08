@@ -1,6 +1,6 @@
 namespace Reglet;
 
-/// <summary>Runs a page's content stream onto RGB pixels (ADR-0053 phase 7a: paths, clipping, forms, colours).</summary>
+/// <summary>Runs a page's content stream onto RGB pixels (ADR-0053 phases 7a and 7b: paths, clipping, forms, colours, text).</summary>
 internal sealed class PdfPagePainter
 {
     private const int MaxFormDepth = 16;
@@ -26,6 +26,11 @@ internal sealed class PdfPagePainter
     private readonly ScanlineRasterizer _raster;
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
+    private readonly FontCache _fontCache;
+    private readonly Dictionary<PdfDictionary, RasterFont> _loadedFonts = new(ReferenceEqualityComparer.Instance);
+    private Affine _textMatrix = Affine.Identity;
+    private Affine _lineMatrix = Affine.Identity;
+    private RasterPath? _textClip;
     private GraphicsState _state = new();
     private RasterPath _path = new();
     private bool? _pendingClip;
@@ -34,9 +39,10 @@ internal sealed class PdfPagePainter
     private long _maskBytes;
     private bool _stopped;
 
-    public PdfPagePainter(PdfFile file, int width, int height, Action<string> warn, CancellationToken cancellationToken)
+    public PdfPagePainter(PdfFile file, int width, int height, FontCollection fonts, Action<string> warn, CancellationToken cancellationToken)
     {
         _file = file;
+        _fontCache = new FontCache(fonts, Decoded);
         _width = width;
         _height = height;
         _pixels = new byte[(long)width * height * 3];
@@ -61,6 +67,16 @@ internal sealed class PdfPagePainter
         public double DashPhase;
         public double FillAlpha = 1;
         public double StrokeAlpha = 1;
+
+        // The text state (ISO 32000-1, 9.3).
+        public RasterFont? Font;
+        public double FontSize;
+        public double CharSpacing;
+        public double WordSpacing;
+        public double HorizontalScale = 1;
+        public double Leading;
+        public double Rise;
+        public int Render;
 
         /// <summary>The clip as a rectangle in pixels and, for any other shape, a coverage mask.</summary>
         public (double X0, double Y0, double X1, double Y1)? ClipBox;
@@ -302,13 +318,260 @@ internal sealed class PdfPagePainter
             case "Do" when operands.Count >= 1 && operands[^1] is PdfName objectName:
                 DrawXObject(Resource(resources, "XObject", objectName.Name), resources, depth);
                 break;
-            case "Tj" or "TJ" or "'" or "\"":
-                _warn("PDF raster: text is not drawn.");
+            // Text (ISO 32000-1, 9.4).
+            case "BT":
+                _textMatrix = _lineMatrix = Affine.Identity;
+                _textClip = null;
+                break;
+            case "ET":
+                EndText();
+                break;
+            case "Tc" when Has(1): _state.CharSpacing = A(1, 0); break;
+            case "Tw" when Has(1): _state.WordSpacing = A(1, 0); break;
+            case "Tz" when Has(1): _state.HorizontalScale = A(1, 0) / 100; break;
+            case "TL" when Has(1): _state.Leading = A(1, 0); break;
+            case "Ts" when Has(1): _state.Rise = A(1, 0); break;
+            case "Tr" when Has(1): _state.Render = (int)Math.Clamp(A(1, 0), 0, 7); break;
+            case "Tf" when operands.Count >= 2 && operands[^2] is PdfName fontName && double.IsFinite(N(operands.Count - 1)):
+                _state.Font = LoadFont(Resource(resources, "Font", fontName.Name));
+                _state.FontSize = N(operands.Count - 1);
+                break;
+            case "Td" when Has(2): MoveLine(A(2, 0), A(2, 1)); break;
+            case "TD" when Has(2):
+                _state.Leading = -A(2, 1);
+                MoveLine(A(2, 0), A(2, 1));
+                break;
+            case "Tm" when Has(6):
+                _textMatrix = _lineMatrix = new Affine(A(6, 0), A(6, 1), A(6, 2), A(6, 3), A(6, 4), A(6, 5));
+                break;
+            case "T*": MoveLine(0, -_state.Leading); break;
+            case "Tj" when operands.Count >= 1 && operands[^1] is PdfString shown:
+                ShowText([shown], resources, depth);
+                break;
+            case "'" when operands.Count >= 1 && operands[^1] is PdfString nextLine:
+                MoveLine(0, -_state.Leading);
+                ShowText([nextLine], resources, depth);
+                break;
+            case "\"" when operands.Count >= 3 && operands[^1] is PdfString spaced && double.IsFinite(N(operands.Count - 3)) && double.IsFinite(N(operands.Count - 2)):
+                _state.WordSpacing = N(operands.Count - 3);
+                _state.CharSpacing = N(operands.Count - 2);
+                MoveLine(0, -_state.Leading);
+                ShowText([spaced], resources, depth);
+                break;
+            case "TJ" when operands.Count >= 1 && operands[^1] is PdfArray parts:
+                ShowText(parts.Items, resources, depth);
                 break;
             case "sh":
                 _warn("PDF raster: shadings are not drawn.");
                 break;
         }
+    }
+
+    private void MoveLine(double x, double y)
+    {
+        _lineMatrix = _lineMatrix.After(new Affine(1, 0, 0, 1, x, y));
+        _textMatrix = _lineMatrix;
+    }
+
+    private RasterFont? LoadFont(PdfValue? value)
+    {
+        if (_file.Dictionary(value) is not { } font)
+        {
+            return null;
+        }
+
+        if (!_loadedFonts.TryGetValue(font, out var loaded))
+        {
+            // A font costs what reading its program takes: ten thousand pixels' worth and its bytes.
+            Spend(10_000);
+            try
+            {
+                loaded = RasterFont.Load(_file, font, _fontCache);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                loaded = RasterFont.Broken("PDF raster: text in a damaged font is left out.");
+            }
+
+            _loadedFonts[font] = loaded;
+        }
+
+        return loaded;
+    }
+
+    /// <summary>
+    /// Shows strings and the position adjustments between them (TJ): the glyphs of one call are filled, stroked or
+    /// added to the text clip together, as the rendering mode says.
+    /// </summary>
+    private void ShowText(IEnumerable<PdfValue> parts, PdfDictionary? resources, int depth)
+    {
+        if (_state.Font is not { } font)
+        {
+            _warn("PDF raster: text in a font missing from the resources is left out.");
+            return;
+        }
+
+        if (font.Problem is { } problem)
+        {
+            _warn(problem);
+        }
+
+        if (font.Note is { } note)
+        {
+            _warn(note);
+        }
+
+        var size = _state.FontSize;
+        var scale = _state.HorizontalScale;
+        var shapes = new RasterPath();
+        foreach (var part in parts)
+        {
+            if (part is PdfInteger or PdfReal)
+            {
+                var adjust = (part is PdfInteger integer ? integer.Value : ((PdfReal)part).Value) / 1000 * size;
+                if (double.IsFinite(adjust))
+                {
+                    _textMatrix = _textMatrix.After(font.Vertical ? new Affine(1, 0, 0, 1, 0, -adjust) : new Affine(1, 0, 0, 1, -adjust * scale, 0));
+                }
+
+                continue;
+            }
+
+            if (part is not PdfString text)
+            {
+                continue;
+            }
+
+            foreach (var (code, cid, space) in font.Codes(text.Bytes))
+            {
+                Spend(16);
+                if (_stopped)
+                {
+                    return;
+                }
+
+                var width = font.Width(code, cid);
+                var textSpace = new Affine(size * scale, 0, 0, size, 0, _state.Rise);
+                if (font.Vertical)
+                {
+                    // The glyph hangs from its vertical origin (ISO 32000-1, 9.7.4.3).
+                    textSpace = textSpace.After(new Affine(1, 0, 0, 1, -width / 2, -font.VerticalMetrics.OriginY / 1000));
+                }
+
+                if (font.CharProcs is not null)
+                {
+                    if (_state.Render is not (3 or 7))
+                    {
+                        DrawType3Glyph(font, code, textSpace, resources, depth);
+                    }
+                }
+                else
+                {
+                    // Reading a glyph's program counts as work, so that a font of costly glyphs cannot run on.
+                    var effort = font.Effort;
+                    var glyph = font.Glyph(code, cid);
+                    Spend(font.Effort - effort);
+                    if (glyph is { } shape)
+                    {
+                        // Placing a glyph copies its points: four units each (measured), also for a cached glyph and invisible text.
+                        Spend(4L * shape.Outline.PointCount);
+                        shapes.Append(shape.Outline, _textMatrix.After(textSpace).After(shape.Matrix));
+                    }
+                }
+
+                var spacing = _state.CharSpacing + (space ? _state.WordSpacing : 0);
+                _textMatrix = _textMatrix.After(font.Vertical
+                    ? new Affine(1, 0, 0, 1, 0, font.VerticalMetrics.Advance / 1000 * size + spacing)
+                    : new Affine(1, 0, 0, 1, (width * size + spacing) * scale, 0));
+            }
+        }
+
+        if (font.Missing)
+        {
+            _warn("PDF raster: characters the installed stand-in font lacks are left out.");
+        }
+
+        PaintText(shapes);
+    }
+
+    private void PaintText(RasterPath shapes)
+    {
+        if (shapes.Overflowed)
+        {
+            _warn("PDF raster: paths with more than a million points are cut short.");
+        }
+
+        var render = _state.Render;
+        if (render >= 4)
+        {
+            Spend(4L * shapes.PointCount);
+            _textClip ??= new RasterPath();
+            _textClip.Append(shapes, Affine.Identity);
+        }
+
+        if (shapes.IsEmpty || render is 3 or 7)
+        {
+            return;
+        }
+
+        var (outerPath, outerClip) = (_path, _pendingClip);
+        _path = shapes;
+        _pendingClip = null;
+        if (render is 0 or 2 or 4 or 6)
+        {
+            Fill(evenOdd: false);
+        }
+
+        if (render is 1 or 2 or 5 or 6)
+        {
+            Stroke();
+        }
+
+        (_path, _pendingClip) = (outerPath, outerClip);
+    }
+
+    /// <summary>ET: text shown with a clipping mode clips what follows, all of it together (nothing shown clips all).</summary>
+    private void EndText()
+    {
+        if (_textClip is not { } clip)
+        {
+            return;
+        }
+
+        _textClip = null;
+        var (outerPath, outerClip) = (_path, _pendingClip);
+        _path = clip;
+        Clip(evenOdd: false);
+        (_path, _pendingClip) = (outerPath, outerClip);
+    }
+
+    /// <summary>A Type 3 glyph: its procedure runs like a form, in glyph space through the font matrix.</summary>
+    private void DrawType3Glyph(RasterFont font, int code, Affine textSpace, PdfDictionary? resources, int depth)
+    {
+        if (font.Name(code) is not { } name || _file.GetStream(font.CharProcs!.Get(name)) is not { } procedure)
+        {
+            return;
+        }
+
+        if (depth >= MaxFormDepth)
+        {
+            _warn("PDF raster: forms nested more than 16 deep are left out.");
+            return;
+        }
+
+        ReaderGuard.EnsureStack();
+        var saved = _state;
+        var (outerPath, outerClip, textMatrix, lineMatrix, textClip) = (_path, _pendingClip, _textMatrix, _lineMatrix, _textClip);
+        _state = saved.Clone();
+        _state.Ctm = _state.Ctm.After(_textMatrix.After(textSpace).After(font.FontMatrix));
+        _path = new RasterPath();
+        _pendingClip = null;
+        _textClip = null;
+        var content = _file.DecodeStream(procedure);
+        Spend(10_000 + content.Length);
+        Execute(content, font.Resources ?? resources, depth + 1);
+        _state = saved;
+        (_path, _pendingClip, _textMatrix, _lineMatrix, _textClip) = (outerPath, outerClip, textMatrix, lineMatrix, textClip);
     }
 
     private void EndPath()

@@ -53,6 +53,7 @@ Claude Desktop and other clients (`mcpServers` in their JSON configuration):
 | `read_workbook` | Returns each sheet of an .xlsx or .ods as rows of the values the spreadsheet shows. |
 | `merge_pdfs` | Merges PDFs into one. |
 | `extract_pdf_pages` | Writes chosen pages of a PDF into a new one. |
+| `render_pdf_page` | Draws a page of a PDF as a PNG image (shapes and text; images follow). |
 
 ## Safety
 

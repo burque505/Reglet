@@ -877,13 +877,16 @@ placed by their offsets; written on the diagram path.
 
 ## Rasterizer
 
-[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 7a: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phases 7a and 7b: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
 
 - [x] `PdfRasterizer.RenderPage`/`RenderPages`/`CountPages`: any PDF's pages at a resolution, crop box and rotation
 - [x] Filled and stroked paths with anti-aliasing, non-zero and even-odd, caps, joins, miter limit, dashes, hairlines and stroke adjustment; clipping; form XObjects; annotation appearances; grey, RGB, CMYK, ICC, indexed colours; constant opacity
 - [x] Limits for pixels, work, path size, nesting; hand-made pages, hostile and damaged files, comparison with poppler (`RasterChecks`)
-- [ ] Text (7b); images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c)
-- [x] Swift port (`RegletImaging`)
+- [x] Text (7b): embedded TrueType, CFF, Type 1 and Type 3 fonts, simple and composite (embedded CMaps, Identity-H/V); installed fonts stand in for fonts not embedded (`PdfRasterOptions.FontCollection`, the system's by default), stretched to the PDF's widths; the text state, all rendering modes (text as a clip), vertical writing by `/DW2`
+- [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
+- [ ] Images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
+- [x] Swift port of 7a (`RegletImaging`)
+- [ ] Swift port of 7b
 
 ## EMF and WMF
 
@@ -916,7 +919,7 @@ placed by their offsets; written on the diagram path.
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
 
-- [x] Tools: `create_document` (Markdown → DOCX/ODT/PDF/HTML/Markdown/text/RTF), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`
+- [x] Tools: `create_document` (Markdown → DOCX/ODT/PDF/HTML/Markdown/text/RTF), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`, `render_pdf_page` (a PDF page as PNG, ADR-0053 phase 7b)
 - [x] Files only inside `--root` directories (no `..` or link escape), overwrite only on request, input errors as tool errors, logging on stderr
 - [x] Listed among nuget.org's MCP servers: package types `DotnetTool` and `McpServer`, `.mcp/server.json` (also the MCP registry description, `io.github.m-rehder/reglet`; not yet published to the registry)
 - [ ] Not offered: HTTP transport, resources, prompts, roots negotiated with the client

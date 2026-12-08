@@ -310,7 +310,7 @@ claude mcp add reglet -- reglet-mcp --root ~/Documents/reports
 
 - Tools: `create_document` (from Markdown: `#` headings, `**bold**`, `*italic*`, `` `code` ``, `-` and `1.` lists, pipe
   tables, `---` page break), `convert_document`, `read_document`, `fill_template`, `validate_file`, `create_workbook`,
-  `read_workbook` (both `.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`.
+  `read_workbook` (both `.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`, `render_pdf_page` (a PDF page as PNG).
 - Files are used only inside the `--root` directories (default: the working directory); paths are relative to the
   first root, and neither `..` nor a symbolic link leads out. An existing file is replaced only with `overwrite: true`.
 - Errors about the input come back as tool errors the agent can read.

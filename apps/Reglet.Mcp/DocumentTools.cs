@@ -295,6 +295,33 @@ public sealed class DocumentTools(PathPolicy paths)
         return $"Wrote {output} ({list.Count} page(s)).";
     }
 
+    /// <summary>The <c>render_pdf_page</c> tool; see its description.</summary>
+    [McpServerTool(Name = "render_pdf_page", OpenWorld = false), Description("Draws one page of a PDF as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts the PDF does not embed), forms and annotations. Images, shadings and patterns are not drawn yet; the result lists what was left out.")]
+    public string RenderPdfPage(
+        [Description("The PDF to read.")] string input_path,
+        [Description("The PNG to write.")] string output_path,
+        [Description("The page, counted from 1.")] int page = 1,
+        [Description("Pixels an inch, 1 to 600 (96 shows the page as a screen does at 100 %).")] double resolution = 96,
+        [Description("Replace the output file if it exists.")] bool overwrite = false,
+        CancellationToken cancellationToken = default)
+    {
+        var input = paths.Existing(input_path);
+        var output = paths.Writable(output_path, overwrite);
+        if (!(resolution is >= 1 and <= 600))
+        {
+            throw new McpException("The resolution must be between 1 and 600 pixels an inch.");
+        }
+
+        using var source = File.OpenRead(input);
+        var image = Guard(() => PdfRasterizer.RenderPage(source, page, new PdfRasterOptions { Resolution = resolution }, cancellationToken));
+        WriteFile(output, destination =>
+        {
+            destination.Write(image.Png);
+            return Task.FromResult(WriteResult.Empty);
+        }).GetAwaiter().GetResult();
+        return $"Wrote {output} ({image.Width} × {image.Height} pixels)." + Notes(image.Warnings.Select(warning => warning.Message).ToList());
+    }
+
     /// <summary>Parses "1-3,5" into 1-based page numbers (at most 10,000).</summary>
     internal static List<int> PageList(string? pages)
     {

@@ -2731,10 +2731,11 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `static PdfRasterOptions Default { get; }` — The default options: 96 pixels an inch, no password.
 - `double Resolution { get; init; }` — Pixels an inch (1 to 2,400); 96 by default, as a screen shows a page at 100 %.
 - `string? Password { get; init; }` — The password of an encrypted PDF, or null.
+- `FontCollection? FontCollection { get; init; }` — The fonts that stand in for fonts a PDF names but does not embed (Helvetica, Times, Courier and others): the same family, else one of its class (Arial, Liberation Sans and the like), stretched to the PDF's widths. Null for the installed fonts (`FontCollection.FromSystem`, read once); `FontCollection.Empty` leaves such text out with a warning.
 
 #### PdfRasterizer
 
-`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phase 7a): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity. Text, images, shadings and patterns are not drawn yet and are reported.
+`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a and 7b): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and Type 3 fonts, and in installed fonts for those that are not embedded. Images, shadings and patterns are not drawn yet and are reported.
 
 - `static int CountPages(Stream pdf, PdfRasterOptions? options = null)` — Counts the pages of a PDF.
 - `static PdfPageImage RenderPage(Stream pdf, int pageNumber, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws one page.

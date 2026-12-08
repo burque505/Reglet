@@ -173,7 +173,7 @@ internal sealed class PdfFontDecoder
         return map.Count == 0 ? null : map;
     }
 
-    private static Func<int, double?> SimpleWidths(PdfFile file, PdfDictionary font)
+    internal static Func<int, double?> SimpleWidths(PdfFile file, PdfDictionary font)
     {
         var first = (int)Math.Clamp(file.Integer(font.Get("FirstChar")) ?? 0, 0, 255);
         var widths = file.Array(font.Get("Widths"))?.Items.Select(item => file.Number(item)).ToArray() ?? [];
@@ -190,7 +190,7 @@ internal sealed class PdfFontDecoder
             : missing;
     }
 
-    private static Func<int, double?> CidWidths(PdfFile file, PdfDictionary font)
+    internal static Func<int, double?> CidWidths(PdfFile file, PdfDictionary font)
     {
         var descendant = file.Array(font.Get("DescendantFonts")) is { Items.Count: > 0 } descendants
             ? file.Dictionary(descendants.Items[0])

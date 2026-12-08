@@ -82,6 +82,12 @@ try
     var pages = DocumentReader.ReadPdfPages(File.OpenRead(Path.Combine(root.FullName, "both.pdf"))).Count;
     tools.ExtractPdfPages("both.pdf", $"2-{pages}", "rest.pdf");
     Check(DocumentReader.ReadPdfPages(File.OpenRead(Path.Combine(root.FullName, "rest.pdf"))).Count == pages - 1, "merge_pdfs and extract_pdf_pages.");
+    var rendered = tools.RenderPdfPage("report.pdf", "page.png", page: 1, resolution: 50);
+    var png = File.ReadAllBytes(Path.Combine(root.FullName, "page.png"));
+    Check(rendered.StartsWith("Wrote ", StringComparison.Ordinal) && png.AsSpan(1, 3).SequenceEqual("PNG"u8), "render_pdf_page writes a PNG: " + rendered);
+    Throws(() => tools.RenderPdfPage("report.pdf", "page.png", page: 1, overwrite: false), "exists", "render_pdf_page does not overwrite silently.");
+    Throws(() => tools.RenderPdfPage("report.pdf", "other.png", page: 99), "pageNumber", "render_pdf_page refuses a page beyond the last.");
+    Throws(() => tools.RenderPdfPage("report.pdf", "other.png", resolution: 5000), "resolution", "render_pdf_page refuses a resolution out of range.");
     Check(DocumentTools.PageList("1-3,7,5").SequenceEqual([1, 2, 3, 7, 5]), "Page lists keep their order.");
     foreach (var bad in new[] { "0", "3-1", "x", "1-20000", "" })
     {
@@ -246,7 +252,7 @@ static async Task<int> StdioSession(string root)
     await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
     var list = await Send("tools/list", null);
     var names = list["result"]?["tools"]?.AsArray().Select(tool => tool?["name"]?.GetValue<string>()).ToList() ?? [];
-    string[] expected = ["create_document", "convert_document", "read_document", "fill_template", "validate_file", "read_workbook", "create_workbook", "merge_pdfs", "extract_pdf_pages"];
+    string[] expected = ["create_document", "convert_document", "read_document", "fill_template", "validate_file", "read_workbook", "create_workbook", "merge_pdfs", "extract_pdf_pages", "render_pdf_page"];
     if (!expected.All(names.Contains))
     {
         failed++;

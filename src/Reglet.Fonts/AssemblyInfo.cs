@@ -4,4 +4,5 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Reglet.Pdf")]
 [assembly: InternalsVisibleTo("Reglet.Docx")]
 [assembly: InternalsVisibleTo("Reglet.Odt")]
+[assembly: InternalsVisibleTo("Reglet.Imaging")]
 [assembly: InternalsVisibleTo("Reglet.CompatibilityTests")]

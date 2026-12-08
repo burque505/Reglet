@@ -57,6 +57,28 @@ are reported.
 The plain text writer now numbers list items in the format and from the start of their level (`a.`, `II.`, `5.`), and
 continues a list of the same numbering, as Word saves plain text; it numbered every list `1.`, `2.` before.
 
+### PDF pages as images
+
+A new package `Reglet.Imaging` draws PDF pages as PNG images with Reglet's own renderer, any PDF, not only Reglet's
+(ADR-0053 phases 7a and 7b):
+
+```csharp
+var image = PdfRasterizer.RenderPage(File.OpenRead("report.pdf"), 1, new PdfRasterOptions { Resolution = 150 });
+File.WriteAllBytes("page-1.png", image.Png);
+```
+
+- Shapes: filled and stroked paths with anti-aliasing, both fill rules, caps, joins, dashes and hairlines, clipping,
+  form XObjects, annotation appearances (form fields, stamps), grey, RGB, CMYK, ICC-based and indexed colours, constant
+  opacity, the crop box and `/Rotate`.
+- Text in embedded TrueType, CFF, Type 1 and Type 3 fonts, simple and composite, with the text state, all rendering
+  modes (text as a clip too) and vertical writing. Fonts the PDF names but does not embed, as Helvetica, Times and
+  Courier in Reglet's own PDFs, are drawn with an installed font of the same family or class, stretched to the PDF's
+  widths: `PdfRasterOptions.FontCollection`, by default the system's fonts (read once); `FontCollection.Empty` leaves
+  such text out with a warning.
+- Not drawn yet, listed in `PdfPageImage.Warnings`: images, shadings, patterns, blend modes and soft masks.
+- A page has a work limit (about two and a half seconds), so a crafted file cannot keep it busy.
+- The MCP server has a tool for it: `render_pdf_page`.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

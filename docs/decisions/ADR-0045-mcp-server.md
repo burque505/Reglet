@@ -23,7 +23,8 @@ backend for such a server. The library itself must stay free of dependencies.
   `fill_template` (`{{Name}}` placeholders of a DOCX or ODT template), `validate_file` (ADR-0044), `create_workbook`
   (rows of values; numbers parsed in the invariant culture, `=` starts a formula, optional bold header that repeats
   when printed), `read_workbook` (values as Excel shows them, formulas without a cached value as `=…`), `merge_pdfs`
-  and `extract_pdf_pages`. Reading tools are marked read-only.
+  and `extract_pdf_pages`. Reading tools are marked read-only. A tenth, `render_pdf_page` (a PDF page as PNG), came
+  with ADR-0053 phase 7b.
 - **Files only inside roots**: `--root` (repeatable) or the working directory. Every path is made absolute against the
   first root and must lie inside a root after following symbolic links of the file and its folders; `..` and links do
   not lead out, a link whose target does not exist yet included. A link target is resolved again as a whole, so a chain
