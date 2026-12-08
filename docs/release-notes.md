@@ -78,11 +78,11 @@ var pages = await DocumentRasterizer.RenderPagesAsync(document, new PdfRasterOpt
   Courier in Reglet's own PDFs, are drawn with an installed font of the same family or class, stretched to the PDF's
   widths: `PdfRasterOptions.FontCollection`, by default the system's fonts (read once); `FontCollection.Empty` leaves
   such text out with a warning.
-- Images (JPEG and CCITT fax decoded) with their masks, shadings of all seven types, tiling patterns, spot colours
+- Images (JPEG, JBIG2 and CCITT fax decoded) with their masks, shadings of all seven types, tiling patterns, spot colours
   through their tint transforms, blend modes, soft masks and transparency groups (knockout groups too), composed as poppler draws them.
 - Documents (DOCX, ODT, HTML, RTF, Markdown or built in code) through `DocumentRasterizer`: laid out by the PDF writer,
   then drawn; the writer's warnings come with the pages.
-- Not drawn yet, listed in `PdfPageImage.Warnings`: JPEG 2000 and JBIG2 images.
+- Not drawn yet, listed in `PdfPageImage.Warnings`: JPEG 2000 images.
 - A page has a work limit (about two and a half seconds), so a crafted file cannot keep it busy.
 - The MCP server has a tool for it: `render_page`, for a PDF or any document it reads.
 

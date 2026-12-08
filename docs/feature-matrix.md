@@ -877,7 +877,7 @@ placed by their offsets; written on the diagram path.
 
 ## Rasterizer
 
-[ADR-0053](decisions/ADR-0053-conversion-engine.md), phases 7a to 7c: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phases 7a to 7d: PDF pages as PNG images in `Reglet.Imaging` (not in the facade).
 
 - [x] `PdfRasterizer.RenderPage`/`RenderPages`/`CountPages`: any PDF's pages at a resolution, crop box and rotation
 - [x] Filled and stroked paths with anti-aliasing, non-zero and even-odd, caps, joins, miter limit, dashes, hairlines and stroke adjustment; clipping; form XObjects; annotation appearances; grey, RGB, CMYK, ICC, indexed colours; constant opacity
@@ -885,7 +885,9 @@ placed by their offsets; written on the diagram path.
 - [x] Text (7b): embedded TrueType, CFF, Type 1 and Type 3 fonts, simple and composite (embedded CMaps, Identity-H/V); installed fonts stand in for fonts not embedded (`PdfRasterOptions.FontCollection`, the system's by default), stretched to the PDF's widths; the text state, all rendering modes (text as a clip), vertical writing by `/DW2`
 - [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
 - [x] Images (7c, first step): image XObjects and inline images, 1 to 16 bits, every colour space, `/Decode`, stencil masks, colour-key, explicit and soft masks (`/Matte`); JPEG (baseline and progressive, as libjpeg-turbo decodes) and CCITT fax (Group 3 and 4) decoded; placed and scaled as poppler's Splash does; device CMYK as poppler shows it
-- [ ] JPEG 2000 and JBIG2 images (reported)
+- [x] JBIG2 images (7d, first step): generic, refinement, symbol and text, pattern and halftone segments, arithmetic, MMR and Huffman, global segments; the 116 SerenityOS test files decode to their image
+- [ ] JPEG 2000 images (reported)
+- [ ] Swift port of JBIG2
 - [x] Shadings and patterns (7c, second step): `sh` and shading patterns of all seven types, tiling patterns (coloured and uncoloured) for fills, strokes and text; PDF functions of all four types; Separation and DeviceN through their tint transforms
 - [x] Transparency (7c, third step): the sixteen blend modes, soft masks in the graphics state (alpha and luminosity, backdrop colour, transfer function), transparency groups isolated and not, as poppler composes them
 - [x] Documents to image (7c, fourth step): `DocumentRasterizer` lays out any document (DOCX, ODT, HTML, RTF, Markdown, built in code) with the PDF writer and draws its pages; `render_page` in the MCP server

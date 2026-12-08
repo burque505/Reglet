@@ -104,10 +104,26 @@ internal static class CcittDecoder
     /// <param name="blackIs1">Whether black is 1 (the image of a scanner's 0 for black is the default).</param>
     /// <returns>The rows, <paramref name="columns"/> bits each padded to whole bytes.</returns>
     public static byte[] Decode(byte[] data, int k, int columns, int rows, bool endOfLine, bool byteAlign, bool blackIs1)
+        => Decode(new BitReader(data, 0, data.Length), k, columns, rows, endOfLine, byteAlign, blackIs1);
+
+    /// <summary>
+    /// A JBIG2 MMR bitmap (Group 4 without EOLs, 1 for black) from byte <paramref name="position"/>; an EOFB after it is
+    /// skipped, and <paramref name="position"/> moves to the byte after it.
+    /// </summary>
+    public static byte[] DecodeMmr(byte[] data, ref int position, int end, int columns, int rows)
+    {
+        var reader = new BitReader(data, position, Math.Min(end, data.Length));
+        var output = Decode(reader, -1, columns, rows, false, false, true);
+        reader.SkipEndOfBlock();
+        reader.Align();
+        position = reader.Byte;
+        return output;
+    }
+
+    private static byte[] Decode(BitReader reader, int k, int columns, int rows, bool endOfLine, bool byteAlign, bool blackIs1)
     {
         var rowBytes = (columns + 7) / 8;
         var output = new byte[(long)rowBytes * rows];
-        var reader = new BitReader(data);
         var reference = new List<int> { columns, columns };
         var coding = new List<int>();
         for (var row = 0; row < rows; row++)
@@ -281,9 +297,20 @@ internal static class CcittDecoder
         }
     }
 
-    private sealed class BitReader(byte[] data)
+    private sealed class BitReader(byte[] data, int start, int end)
     {
-        private long _position;
+        private long _position = start * 8L;
+
+        public int Byte => (int)(_position / 8);
+
+        /// <summary>Skips an EOFB (two EOLs) if one is next.</summary>
+        public void SkipEndOfBlock()
+        {
+            if (Peek(24) == 0x001001)
+            {
+                _position += 24;
+            }
+        }
 
         private int Peek(int count)
         {
@@ -291,7 +318,7 @@ internal static class CcittDecoder
             for (var bit = 0; bit < count; bit++)
             {
                 var at = _position + bit;
-                var set = at / 8 < data.Length && (data[at / 8] & (0x80 >> (int)(at % 8))) != 0;
+                var set = at / 8 < end && (data[at / 8] & (0x80 >> (int)(at % 8))) != 0;
                 value = value << 1 | (set ? 1 : 0);
             }
 
@@ -311,7 +338,7 @@ internal static class CcittDecoder
         public bool SkipEndOfLine(bool required)
         {
             var start = _position;
-            while (_position < data.Length * 8L && Peek(12) == 0)
+            while (_position < end * 8L && Peek(12) == 0)
             {
                 _position++;
             }
@@ -322,7 +349,7 @@ internal static class CcittDecoder
                 return true;
             }
 
-            if (!required || _position >= data.Length * 8L)
+            if (!required || _position >= end * 8L)
             {
                 _position = start;
             }
@@ -332,7 +359,7 @@ internal static class CcittDecoder
 
         public int Decode(CodeTable table)
         {
-            if (_position >= data.Length * 8L)
+            if (_position >= end * 8L)
             {
                 return int.MinValue;
             }

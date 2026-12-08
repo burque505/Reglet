@@ -219,7 +219,7 @@ internal sealed partial class PdfPagePainter
             space = ColorSpace.Gray;
         }
 
-        // The filters up to the image filter; JPEG is decoded here, JPEG 2000 and JBIG2 are not.
+        // The filters up to the image filter; JPEG and JBIG2 are decoded here, JPEG 2000 is not.
         byte[] data;
         var bits = stencil ? 1 : (int)(_file.Integer(image.Get("BitsPerComponent")) ?? 8);
         try
@@ -234,8 +234,13 @@ internal sealed partial class PdfPagePainter
                     _warn("PDF raster: JPEG 2000 images are not drawn.");
                     return null;
                 case "JBIG2Decode":
-                    _warn("PDF raster: JBIG2 images are not drawn.");
-                    return null;
+                    // Global segments shared by the images of a document come in their own stream.
+                    var globals = _file.Resolve(filters[imageFilter].Params?.Get("JBIG2Globals")) is PdfStreamValue shared ? Decoded(shared) : null;
+                    var jbig2 = Jbig2Decoder.Decode(data, globals, w, h, MaxImageSamples, Math.Max(0, MaxWork - _root._work), out var jbig2Work);
+                    Spend(jbig2Work);
+                    data = jbig2 ?? throw new ImageException("JBIG2: the image exceeds a limit.");
+                    bits = 1;
+                    break;
                 case "CCITTFaxDecode" or "CCF":
                     var parameters = filters[imageFilter].Params;
                     int Parameter(string key, long fallback) => (int)Math.Clamp(_file.Integer(parameters?.Get(key)) ?? fallback, int.MinValue / 2, int.MaxValue / 2);
@@ -869,8 +874,10 @@ internal sealed partial class PdfPagePainter
                     }
 
                     var d = (1L << 23) / Math.Max(count, 1);
-                    // Without an alpha channel there is nothing to average (the sum's truncation would make it 254).
-                    (value[0], value[1], value[2], value[3]) = ((sumR * d) >> 23, (sumG * d) >> 23, (sumB * d) >> 23, alpha is null ? 255 : (sumA * d) >> 23);
+                    // Without an alpha channel there is nothing to average (the sum's truncation would make it 254). A
+                    // stencil mask averages its 0s and 1s as Splash's scaleMask does, which keeps full coverage at 255.
+                    var coverage = alpha is null ? 255 : rgb is null ? (sumA / 255 * ((255L << 23) / Math.Max(count, 1))) >> 23 : (sumA * d) >> 23;
+                    (value[0], value[1], value[2], value[3]) = ((sumR * d) >> 23, (sumG * d) >> 23, (sumB * d) >> 23, coverage);
                 }
 
                 // The shape a knockout group knocks out by (there even a transparent pixel clears what is under it).

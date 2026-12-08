@@ -29,12 +29,12 @@ public sealed record PdfRasterOptions
 public sealed record PdfPageImage(byte[] Png, int Width, int Height, IReadOnlyList<ReadWarning> Warnings);
 
 /// <summary>
-/// Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7c): filled and stroked paths with
+/// Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7d): filled and stroked paths with
 /// anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects,
 /// annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and
-/// Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG and fax images decoded) with their
+/// Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG, JBIG2 and fax images decoded) with their
 /// masks; shadings and tiling patterns; spot colours through their tint transforms; blend modes, soft masks and
-/// transparency groups. JPEG 2000 and JBIG2 images are not drawn yet and are reported.
+/// transparency groups. JPEG 2000 images are not drawn yet and are reported.
 /// </summary>
 public static class PdfRasterizer
 {

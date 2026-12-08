@@ -50,7 +50,10 @@ The readers treat every file as untrusted:
   its blocks plus a million (thousands of progressive scans are refused); decoding an image costs its pixels and
   bytes, drawing it the pixels it paints and the samples it averages; decoded images are kept for 256 MB a page; a
   rotated image is sampled straight from its source when its box exceeds 65,536 pixels a side or 64 million in all;
-  damaged JPEG and fax data give an image or the warning that it cannot be decoded. Shadings and patterns: functions
+  damaged JPEG and fax data give an image or the warning that it cannot be decoded. JBIG2: each bitmap (page, region,
+  symbol, pattern, grey-scale plane) has at most 50 million pixels; decoding a pixel costs five units, placing a
+  symbol or halftone pattern its pixels, so symbol, halftone and region bombs end at the page's work limit and leave
+  the image out with a warning; damaged data keeps what was decoded. Shadings and patterns: functions
   nest 8 deep with 8 inputs and 32 outputs, are read once a page by their object (at most 256 anew for one function),
   a sampled function holds 4 million samples, a calculator program 10,000 tokens on a stack of 100, each evaluation
   costs its outputs and steps (`copy`, `index`, `roll` the values they move); a pixel painted from a shading or pattern

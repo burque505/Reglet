@@ -2,8 +2,9 @@ using System.Diagnostics;
 using Reglet;
 
 /// <summary>
-/// Images on PDF pages as PNG (ADR-0053 phase 7c): the JPEG and CCITT decoders against libjpeg-turbo and libtiff,
-/// image XObjects and inline images placed, scaled and masked as poppler does, damaged and hostile images.
+/// Images on PDF pages as PNG (ADR-0053 phases 7c and 7d): the JPEG and CCITT decoders against libjpeg-turbo and
+/// libtiff, the JBIG2 decoder against the image the SerenityOS test files encode, image XObjects and inline images placed,
+/// scaled and masked as poppler does, damaged and hostile images.
 /// </summary>
 internal static partial class RasterChecks
 {
@@ -11,10 +12,13 @@ internal static partial class RasterChecks
 
     private static string CcittFixtures => Path.Combine(GoldenPaths.RepositoryRoot, "tests", "Reglet.CompatibilityTests", "fixtures", "ccitt");
 
+    private static string Jbig2Fixtures => Path.Combine(GoldenPaths.RepositoryRoot, "tests", "Reglet.CompatibilityTests", "fixtures", "jbig2");
+
     private static void Images()
     {
         JpegMatchesLibjpeg();
         CcittMatchesLibtiff();
+        Jbig2MatchesReference();
         PlacesAndScalesImages();
         ColoursAndMasks();
         DecodedImagesOnPages();
@@ -67,6 +71,46 @@ internal static partial class RasterChecks
             }
 
             Require(differ == 0, $"CCITT {parts[0]}: {differ} pixels differ from libtiff");
+        }
+    }
+
+    /// <summary>A JBIG2 fixture: the embedded stream and its global segments, if it has any.</summary>
+    private static (byte[] Data, byte[]? Globals) Jbig2(string name)
+    {
+        var globals = Path.Combine(Jbig2Fixtures, name + ".globals.jb2");
+        return (File.ReadAllBytes(Path.Combine(Jbig2Fixtures, name + ".jb2")), File.Exists(globals) ? File.ReadAllBytes(globals) : null);
+    }
+
+    /// <summary>
+    /// The SerenityOS JBIG2 test files (BSD-2-Clause): every one of the <c>bitmap-*</c> files encodes the same 399 × 400
+    /// image (<c>bitmap.raw</c>, from their <c>bitmap.bmp</c>) another way: generic regions with all templates, adaptive
+    /// pixels and typical prediction, MMR, stripes, refinement, symbols and text with arithmetic and Huffman coding,
+    /// standard and custom tables, aggregation, context reuse, halftones and every combination operator. T.88's annex H
+    /// example decodes as poppler decodes it. Every pixel the same.
+    /// </summary>
+    private static void Jbig2MatchesReference()
+    {
+        var names = Directory.GetFiles(Jbig2Fixtures, "*.jb2").Select(Path.GetFileName).Where(name => !name!.EndsWith(".globals.jb2", StringComparison.Ordinal))
+            .Select(name => name![..^4]).Order(StringComparer.Ordinal).ToArray();
+        Require(names.Length >= 110, "the JBIG2 fixtures are there");
+        foreach (var name in names)
+        {
+            var (data, globals) = Jbig2(name);
+            var (width, height, reference) = name == "annex-h" ? (64, 56, "annex-h.raw") : (399, 400, "bitmap.raw");
+            var bits = Jbig2Decoder.Decode(data, globals, width, height, 50_000_000, 1_000_000_000, out _)!;
+            var expected = File.ReadAllBytes(Path.Combine(Jbig2Fixtures, reference));
+            var rowBytes = (width + 7) / 8;
+            var differ = 0;
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var at = y * rowBytes + x / 8;
+                    differ += ((bits[at] ^ expected[at]) & (0x80 >> (x % 8))) != 0 ? 1 : 0;
+                }
+            }
+
+            Require(bits.Length == expected.Length && differ == 0, $"JBIG2 {name}: {differ} pixels differ from the reference");
         }
     }
 
@@ -199,6 +243,29 @@ internal static partial class RasterChecks
         }
 
         Require(differ == 0, $"a Group 4 image at its size: {differ} pixels differ from libtiff");
+
+        // A JBIG2 image with global segments as a stencil mask: the black pixels are painted.
+        var (symbols, globals) = Jbig2("bitmap-symbol-global");
+        var bitmap = File.ReadAllBytes(Path.Combine(Jbig2Fixtures, "bitmap.raw"));
+        pdf = Pdf(
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 399 400] /Contents 4 0 R /Resources << /XObject << /Im 5 0 R >> >> >>",
+            Stream("q 1 0 0 rg 398.5 0 0 399.5 0 0.5 cm /Im Do Q"),
+            Binary(symbols, "/Type /XObject /Subtype /Image /Width 399 /Height 400 /ImageMask true /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 6 0 R >>"),
+            Binary(globals!));
+        var jbig2Page = new Picture(PdfRasterizer.RenderPage(new MemoryStream(pdf), 1, new PdfRasterOptions { Resolution = 72 }));
+        differ = 0;
+        for (var y = 0; y < 400; y++)
+        {
+            for (var x = 0; x < 399; x++)
+            {
+                var black = (bitmap[y * 50 + x / 8] & (0x80 >> (x % 8))) == 0;
+                differ += jbig2Page.Is(x, y, 255, black ? 0 : 255, black ? 0 : 255, 0) ? 0 : 1;
+            }
+        }
+
+        Require(jbig2Page.Image.Warnings.Count == 0 && differ == 0, $"a JBIG2 image with globals at its size: {differ} pixels differ");
     }
 
     private static void ReportsImagesNotDrawn()
@@ -210,6 +277,9 @@ internal static partial class RasterChecks
         Require(Warnings("/Width 10000 /Height 10000 /ColorSpace /DeviceGray /BitsPerComponent 1", [0]).Contains("images of more than 50 million pixels are left out"), "a huge image");
         Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode", [0xFF, 0xD8, 0xFF, 0xD9]).Contains("an image that cannot be decoded is left out"), "a JPEG without a frame");
         Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 3", [0]).Contains("an image that cannot be decoded is left out"), "3 bits a sample");
+
+        // JBIG2 page information of 2^31 × 2^31 pixels.
+        Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", Jbig2Segment(1, 48, [.. Be(0x7FFFFFFF), .. Be(0x7FFFFFFF), .. new byte[11]])).Contains("an image that cannot be decoded is left out"), "a huge JBIG2 page");
     }
 
     private static void DamagedAndHostileImages()
@@ -256,6 +326,28 @@ internal static partial class RasterChecks
 
                 var output = CcittDecoder.Decode(bytes, int.Parse(parts[1]), 203, 77, parts[2] == "true", parts[3] == "true", false);
                 Require(output.Length == 26 * 77, "damaged fax data still gives the image's size");
+            }
+        }
+
+        // Damaged copies of the JBIG2 fixtures: an image of the asked size, or none when a limit is exceeded.
+        foreach (var name in new[] { "bitmap", "bitmap-mmr", "bitmap-refine-tpgron", "bitmap-symbol-symhuffrefine-textrefine", "bitmap-symbol-texthuffrefinecustomposdims", "bitmap-symbol-context-reuse-refagg", "bitmap-halftone-10bpp-mmr", "bitmap-halftone-skip-grid", "bitmap-symbol-texthuff-runcodes32-34", "bitmap-stripe-initially-unknown-height" })
+        {
+            var (original, globals) = Jbig2(name);
+            for (var copy = 0; copy < 150; copy++)
+            {
+                var bytes = (byte[])original.Clone();
+                for (var change = random.Next(1, 6); change > 0; change--)
+                {
+                    bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+                }
+
+                if (copy % 3 == 0)
+                {
+                    Array.Resize(ref bytes, random.Next(1, bytes.Length));
+                }
+
+                var output = Jbig2Decoder.Decode(bytes, globals, 399, 400, 50_000_000, 200_000_000, out _);
+                Require(output is null || output.Length == 50 * 400, "damaged JBIG2 data gives the image's size or exceeds a limit");
             }
         }
 
@@ -319,6 +411,30 @@ internal static partial class RasterChecks
             Require(faxImage.Image.Warnings.Count == 0 && faxImage.Is(50, 95, 0, 0, 0, 0), $"a fax of 203 columns in an image {width} wide, rows beyond the data black with BlackIs1");
         }
 
+        // JBIG2 that costs too much: generic regions of 7,000 × 7,000 random pixels 30 times, a halftone of a million
+        // cells of the largest pattern.
+        var page = Jbig2Segment(1, 48, [.. Be(7000), .. Be(7000), .. new byte[11]]);
+        var region = Jbig2Segment(2, 38, [.. Be(7000), .. Be(7000), .. Be(0), .. Be(0), 0, 0, 3, unchecked((byte)-1), unchecked((byte)-3), unchecked((byte)-1), 2, unchecked((byte)-2), unchecked((byte)-2), unchecked((byte)-2), .. Noise(5000)]);
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Binary([.. page, .. Enumerable.Repeat(region, 30).SelectMany(bytes => bytes)], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode")]), "JBIG2 regions of 49 million pixels 30 times");
+        var patterns = Jbig2Segment(2, 16, [0, 255, 255, .. Be(1), .. Noise(3000)]);
+        var halftone = Jbig2Segment(3, 22, [.. Be(7000), .. Be(7000), .. Be(0), .. Be(0), 0, 0, .. Be(1000), .. Be(1000), .. Be(0), .. Be(0), 1, 0, 0, 0, .. Noise(3000)], referred: 2);
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Binary([.. page, .. patterns, .. halftone], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode")]), "a JBIG2 halftone of a million cells");
+
+        // Audit cases: ten such images on one page share its work limit; a region of no width and 2^31 rows with typical
+        // prediction; a halftone grid of 2^32 × 2^31 cells; a symbol dictionary of 2^32 symbols.
+        var costly = Binary([.. page, .. Enumerable.Repeat(region, 30).SelectMany(bytes => bytes)], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode");
+        Timed(Page(string.Concat(Enumerable.Range(0, 10).Select(index => $"q 100 0 0 100 0 0 cm /Im{index} Do Q ")), "/Resources << /XObject << " + string.Concat(Enumerable.Range(0, 10).Select(index => $"/Im{index} {5 + index} 0 R ")) + ">> >>",
+            [.. Enumerable.Repeat(costly, 10)]), "ten costly JBIG2 images");
+        string Hostile(params byte[][] segments) => Binary([.. page, .. segments.SelectMany(bytes => bytes)], "/Type /XObject /Subtype /Image /Width 7000 /Height 7000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode");
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Hostile(Jbig2Segment(2, 38, [.. Be(0), .. Be(int.MaxValue), .. Be(0), .. Be(0), 0, 8, 3, 255, 253, 255, 2, 254, 254, 254, .. Noise(100)]))]), "a JBIG2 region of no width and 2^31 rows");
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Hostile(patterns, Jbig2Segment(3, 22, [.. Be(7000), .. Be(7000), .. Be(0), .. Be(0), 0, 0, .. Be(-1), .. Be(int.MinValue + 1), .. Be(0), .. Be(0), 1, 0, 0, 0, .. Noise(100)], referred: 2))]), "a JBIG2 halftone grid of 2^32 × 2^31 cells");
+        Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Hostile(Jbig2Segment(2, 0, [0, 0, 3, 255, 253, 255, 2, 254, 254, 254, .. Be(1), .. Be(-1), .. Noise(100)]))]), "a JBIG2 dictionary of 2^32 symbols");
+
         // Damaged pages with images: an image or a DocumentValidationException.
         var jpegPage = Page("q 61 0 0 45 0 0 cm /Im Do Q BI /W 4 /H 4 /CS /RGB /BPC 8 ID 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF EI",
             "/Resources << /XObject << /Im 5 0 R >> >>",
@@ -367,6 +483,18 @@ internal static partial class RasterChecks
         return -1;
     }
 
+    private static byte[] Be(int value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
+
+    /// <summary>A JBIG2 segment of page 1: header (referring to at most one segment) and data.</summary>
+    private static byte[] Jbig2Segment(int number, int type, byte[] data, int referred = 0)
+        => [.. Be(number), (byte)type, (byte)(referred > 0 ? 0x20 : 0), .. referred > 0 ? new[] { (byte)referred } : [], 1, .. Be(data.Length), .. data];
+
+    private static byte[] Noise(int length)
+    {
+        var random = new Random(length);
+        return [.. Enumerable.Range(0, length).Select(_ => (byte)random.Next(256))];
+    }
+
     /// <summary>With REGLET_PDFTOPPM set: pages of every kind of image drawn as poppler draws them, nearly to the sample.</summary>
     private static void ImagesMatchPoppler()
     {
@@ -398,6 +526,10 @@ internal static partial class RasterChecks
             ("fax", "q 150 0 0 57 5 130 cm /Im0 Do Q 0 0.5 0 rg q 120 0 0 45 10 60 cm /Im1 Do Q q 1 0 0 rg 300 0 0 100 0 -60 cm /Im1 Do Q",
                 [Binary(File.ReadAllBytes(Path.Combine(CcittFixtures, "g4.bin")), "/Width 203 /Height 77 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 203 /Rows 77 /BlackIs1 true >>"),
                  Binary(File.ReadAllBytes(Path.Combine(CcittFixtures, "g3-2d-fill.bin")), "/Width 203 /Height 77 /ImageMask true /Filter /CCITTFaxDecode /DecodeParms << /K 1 /Columns 203 /EndOfLine true /EncodedByteAlign true >>")]),
+            ("jbig2", "q 120 0 0 120 5 75 cm /Im0 Do Q 0 0 0.6 rg q 70 0 0 70 125 120 cm /Im1 Do Q q 1 0 0 rg 200 0 0 70 0 0 cm /Im2 Do Q",
+                [Binary(Jbig2("bitmap-halftone-grid").Data, "/Width 399 /Height 400 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode"),
+                 Binary(Jbig2("bitmap-symbol-texthuffrefine").Data, "/Width 399 /Height 400 /ImageMask true /Filter /JBIG2Decode"),
+                 Binary(Jbig2("bitmap-mmr").Data, "/Width 399 /Height 400 /ImageMask true /Decode [1 0] /Filter /JBIG2Decode")]),
         };
 
         foreach (var (name, content, images) in pages)

@@ -426,7 +426,8 @@ model that is already there.
   inverse DCT, triangle upsampling of 2:1 components, the integer YCbCr tables), so that pages match the viewers built
   on it: 15 fixtures made by PIL and `cjpeg` (4:4:4, 4:2:2, 4:2:0, 1×2, 4×2 and mixed sampling, restarts, grey, RGB
   without transform, CMYK, YCCK) decode identically to libjpeg-turbo 3.2, sample for sample. Arithmetic, lossless,
-  hierarchical and 12-bit JPEGs are reported as images that cannot be decoded; JPEG 2000 and JBIG2 as not drawn.
+  hierarchical and 12-bit JPEGs are reported as images that cannot be decoded; JPEG 2000 and JBIG2 as not drawn (JBIG2
+  since phase 7d drawn).
 - **CCITT fax:** an own decoder for Group 3 one-dimensional (with or without EOLs, byte-aligned or not), Group 3
   two-dimensional (with fill bits too) and Group 4, from the code tables of ITU-T T.4 and T.6: five fixtures libtiff
   encoded decode identically. Damaged data ends the image there; the rows not decoded stay white.
@@ -642,6 +643,51 @@ model that is already there.
   anti-aliased edge, a nested group and a soft mask's group (the isolated ones blending, so that poppler knocks out)
   is compared with poppler: mean difference 0.158. Everything in a knockout group takes the general pipe, so its
   buffer costs its pixels twice (roughly: the cost falls on each pixel drawn); 100,000 page-sized knockout groups then end in 2.6 seconds, as other hostile pages.
+
+## Phase 7d, first step: JBIG2 images (2026-12-08)
+
+- **Scope:** the JBIG2Decode filter (ITU-T T.88) in Reglet's own decoder (`Jbig2Decoder`), as PDF embeds it: the
+  segments of the image's stream after those of its `/JBIG2Globals`. Generic regions (arithmetic with the four
+  templates, adaptive pixels and typical prediction, or MMR), refinement regions (both templates, typical prediction,
+  of a stored region or of the page), symbol dictionaries and text regions (arithmetic or Huffman, refinement and
+  aggregation, the standard tables B.1 to B.15 and custom tables, symbol ID tables by run codes, all reference corners,
+  transposition, strips, combination operators), pattern dictionaries and halftone regions (grey-scale planes in Gray
+  code, skipping, grids at an angle), pages of unknown height that grow by stripe, immediate generic regions of unknown
+  length (found by their end marker; their row count shortens them). Extension, profile and colour segments are
+  skipped; the page is the image, cut or widened to its `/Width` and `/Height`, black as 0 as PDF wants it.
+- **Decisions:** bitmaps hold a byte a pixel (the limits keep them small, and combining and context lookups stay
+  simple); context numbers are T.88's own (figures 3 to 6, adaptive pixels at their fixed places), so the typical
+  prediction contexts 0x9B25, 0x0795, 0x00E5 and 0x0195 hold with adaptive pixels anywhere; the refinement's is the
+  context of the reference pixel alone. Huffman codes are assigned by B.3 from the lines in table order. MMR data goes
+  through the CCITT decoder (Group 4 without EOLs, an EOFB skipped, the next plane on the next byte). A symbol
+  dictionary that reuses contexts takes the generic and refinement contexts of the last dictionary it refers to, as
+  retained. A strip of a text region ends with its OOB after the last instance too: inside a symbol dictionary
+  (aggregation) the data goes on. Damaged data keeps the page decoded so far; a limit exceeded leaves the image out.
+- **Not as poppler:** poppler's decoder (`JBIG2Stream`) differs from T.88 in some places, and Reglet follows T.88:
+  its typical prediction contexts for refinement name another pixel (a refinement with TPGRON goes wrong), table
+  B.3's upper range line has a code it can never match, a halftone with skipping is refused ("Bad pattern bitmap"),
+  symbol dictionaries that reuse contexts are refused, and tables B.5 and B.3 for heights and widths fail. Of the 116
+  SerenityOS test files poppler draws 95 as they are meant; Reglet all of them.
+- **Masks shrunk as Splash:** comparing found that a stencil mask shrunk in both directions averages as Splash's
+  `scaleMaskYdownXdown` does, its 0s and 1s with `(255 << 23) / count`; Reglet averaged 0 and 255 with
+  `(1 << 23) / count` like an image, which makes full coverage 254 where a cell has 5 or 6 pixels. Now as Splash; the
+  other corpora draw the same, the fax page of the image corpus now as poppler to the sample.
+- **Checks:** the 116 SerenityOS test files (BSD-2-Clause, `fixtures/jbig2`) decode each to the image of their
+  `bitmap.bmp`, and T.88's annex H example as poppler decodes it, to the pixel; an image with global segments as a
+  stencil mask shows those pixels; a page of a halftone shrunk, a symbol image as a coloured mask and an MMR image
+  inverted is compared with poppler: mean difference 0.000. Damaged copies of ten fixtures give the image's size or an
+  `ImageException`; page information of 2^31 × 2^31 is refused; 30 regions of 49 million random pixels end in 2.1
+  seconds and a halftone of a million cells of the largest pattern in 0.5 seconds (the work limit).
+- **Audit (7 severe findings, fixed):** tables B.6 to B.10 and B.15 gave the lower range line the upper one's code (it
+  belongs before it; now all fifteen tables have poppler's codes, but for poppler's own B.3 error); the work an image
+  spent before a limit stopped it was not counted, so each further image on the page had the whole budget again; a
+  halftone grid's size could overflow and a bitmap of no width cost nothing for its rows; aggregation with Huffman built
+  a table of every symbol for each symbol; a dictionary's symbol count sized its ID contexts before any check; empty
+  height classes and export runs cost nothing. Also fixed: copies of symbol lists cost their length, sizes of
+  collective bitmaps and refinements outside the data are damage, regions far outside the page are clamped. Not
+  changed: the page's default combination operator (only streams that break T.88 set another on a region). New hostile
+  pages: ten costly images on one page (2.1 seconds), a region of no width and 2^31 rows, a halftone grid of
+  2^32 × 2^31 cells, a dictionary of 2^32 symbols.
 
 ## Consequences
 

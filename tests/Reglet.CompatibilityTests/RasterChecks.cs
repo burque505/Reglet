@@ -232,10 +232,10 @@ internal static partial class RasterChecks
     private static void ReportsWhatIsNotDrawn()
     {
         var image = PdfRasterizer.RenderPage(
-            new MemoryStream(Page("BT /F 12 Tf (Hi) Tj ET /Im Do /P cs /X scn 0 0 10 10 re f /S sh BI /W 1 /H 1 /CS /G /BPC 8 ID \x00EI EMC", "/Resources << /XObject << /Im 5 0 R >> >>", [Stream("\x00", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JBIG2Decode")])),
+            new MemoryStream(Page("BT /F 12 Tf (Hi) Tj ET /Im Do /P cs /X scn 0 0 10 10 re f /S sh BI /W 1 /H 1 /CS /G /BPC 8 ID \x00EI EMC", "/Resources << /XObject << /Im 5 0 R >> >>", [Stream("\x00", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode")])),
             1);
         var messages = string.Join(" | ", image.Warnings.Select(warning => warning.Message));
-        Require(messages.Contains("text in a font missing from the resources is left out") && messages.Contains("JBIG2 images are not drawn") && messages.Contains("a pattern that cannot be read is left out") && messages.Contains("a shading that cannot be read is left out"), messages);
+        Require(messages.Contains("text in a font missing from the resources is left out") && messages.Contains("JPEG 2000 images are not drawn") && messages.Contains("a pattern that cannot be read is left out") && messages.Contains("a shading that cannot be read is left out"), messages);
     }
 
     private static void RejectsDamagedAndHostileFiles()
