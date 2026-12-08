@@ -891,7 +891,7 @@ placed by their offsets; written on the diagram path.
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
 - [x] Swift port of the images (7c, first step)
-- [ ] Swift port of the shadings and patterns (7c, second step)
+- [x] Swift port of the shadings and patterns (7c, second step)
 
 ## EMF and WMF
 
