@@ -886,7 +886,7 @@ placed by their offsets; written on the diagram path.
 - [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
 - [ ] Images, shadings, patterns, blend modes and soft masks (7c); DOCX/ODT/HTML to image (7c); hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
-- [ ] Swift port of 7b
+- [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
 
 ## EMF and WMF
 
