@@ -589,6 +589,34 @@ model that is already there.
   cases and inherited state also against poppler. Found by the checks: hairlines in groups lay half a pixel off
   poppler's (stroke adjustment, above).
 
+## Phase 7c, fourth step: documents as images (2026-12-08)
+
+- **Through the PDF:** `DocumentRasterizer.RenderPagesAsync(document, rasterOptions, writeOptions)` and
+  `RenderPageAsync(document, page, …)` write the document with `PdfDocumentWriter` into memory and draw that PDF with
+  `PdfRasterizer`, so an image shows exactly the PDF's layout and fonts and every format the readers take (DOCX, ODT,
+  HTML, RTF, Markdown, text, or a document built in code) is drawn the same way. No second layout and no second
+  drawing of the model. Fonts the writer does not embed (the standard fonts, when `PdfWriteOptions.FontCollection`
+  names none) are drawn with the raster options' installed fonts, as for any PDF; embedded fonts are always drawn from
+  the PDF. Characters the layout's fonts lack are lost as in the PDF, with the writer's warning.
+- **API:** it takes a `PortableDocument`, not a file: `Reglet.Imaging` stays outside the facade and does not depend on
+  the readers; a caller reads with `DocumentReader` first. The result, `DocumentPageImages`, holds the pages and the
+  writer's warnings (content the layout left out); each page lists what its image left out as before. One page is
+  drawn alone, but the whole document is laid out to find it. Encryption and a signature in the write options are
+  dropped, as the images need neither; the raster password is not used. The resolution is checked before the layout.
+- **MCP:** `render_pdf_page` becomes `render_page` (not yet released under the old name) and takes any document the
+  server reads: a PDF is drawn as it is (not through structure recovery), anything else through the layout, with the
+  reader's and the writer's warnings in the answer. It checks the page before reading the file.
+- **Limits:** those of the PDF writer for the layout and of the rasterizer for each page; the written PDF is read
+  back within the reader's 512 MB (beyond it a `DocumentValidationException` that names the laid-out document). In
+  the browser the layout yields between pages as the writer does; the drawing after it does not.
+- **Checks:** a document of two pages, its Helvetica drawn by a test font standing in, gives the same PNGs as the written PDF drawn directly, alone and together; page and resolution out of range, no document,
+  encryption ignored; the document written as DOCX, ODT and HTML, read back and drawn. The MCP check draws a DOCX page.
+- **Audit** (an independent review): nothing serious. Taken up: a PDF beyond 512 MB was reported as a damaged PDF file
+  (now named as the laid-out document, checked before it is copied again); the exceptions of the layout were not
+  documented; the MCP tool read the whole file before it refused page 0; the check of warnings left out the writer's.
+  Not changed: a fault while drawing is reported as a damaged PDF, as for any PDF; the PDF is held twice while it is
+  read (the rasterizer's bounded copy).
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

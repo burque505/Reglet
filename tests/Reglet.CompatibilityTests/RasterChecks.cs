@@ -23,6 +23,7 @@ internal static partial class RasterChecks
             Images();
             Shadings();
             Transparency();
+            Documents();
             Corpus();
             Console.WriteLine("Raster: all checks passed.");
             return 0;

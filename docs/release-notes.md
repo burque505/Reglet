@@ -59,12 +59,15 @@ continues a list of the same numbering, as Word saves plain text; it numbered ev
 
 ### PDF pages as images
 
-A new package `Reglet.Imaging` draws PDF pages as PNG images with Reglet's own renderer, any PDF, not only Reglet's
-(ADR-0053 phases 7a and 7b):
+A new package `Reglet.Imaging` draws PDF pages as PNG images with Reglet's own renderer, any PDF, not only Reglet's,
+and the pages of any document as Reglet lays it out as PDF (ADR-0053 phase 7):
 
 ```csharp
 var image = PdfRasterizer.RenderPage(File.OpenRead("report.pdf"), 1, new PdfRasterOptions { Resolution = 150 });
 File.WriteAllBytes("page-1.png", image.Png);
+
+var document = DocumentReader.Read("letter.docx").Document;
+var pages = await DocumentRasterizer.RenderPagesAsync(document, new PdfRasterOptions { Resolution = 150 });
 ```
 
 - Shapes: filled and stroked paths with anti-aliasing, both fill rules, caps, joins, dashes and hairlines, clipping,
@@ -75,9 +78,14 @@ File.WriteAllBytes("page-1.png", image.Png);
   Courier in Reglet's own PDFs, are drawn with an installed font of the same family or class, stretched to the PDF's
   widths: `PdfRasterOptions.FontCollection`, by default the system's fonts (read once); `FontCollection.Empty` leaves
   such text out with a warning.
-- Not drawn yet, listed in `PdfPageImage.Warnings`: images, shadings, patterns, blend modes and soft masks.
+- Images (JPEG and CCITT fax decoded) with their masks, shadings of all seven types, tiling patterns, spot colours
+  through their tint transforms, blend modes, soft masks and transparency groups, composed as poppler draws them.
+- Documents (DOCX, ODT, HTML, RTF, Markdown or built in code) through `DocumentRasterizer`: laid out by the PDF writer,
+  then drawn; the writer's warnings come with the pages.
+- Not drawn yet, listed in `PdfPageImage.Warnings`: JPEG 2000 and JBIG2 images; knockout groups are drawn as ordinary
+  groups.
 - A page has a work limit (about two and a half seconds), so a crafted file cannot keep it busy.
-- The MCP server has a tool for it: `render_pdf_page`.
+- The MCP server has a tool for it: `render_page`, for a PDF or any document it reads.
 
 ### HTML
 

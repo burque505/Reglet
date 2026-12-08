@@ -2713,6 +2713,21 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 ### Reglet
 
+#### DocumentPageImages
+
+`sealed record DocumentPageImages` — Pages of a document drawn as PNG images, with what the PDF writer reported while laying them out.
+
+- `new DocumentPageImages(IReadOnlyList<PdfPageImage> Pages, IReadOnlyList<WriteWarning> Warnings)` — Pages of a document drawn as PNG images, with what the PDF writer reported while laying them out.
+- `IReadOnlyList<PdfPageImage> Pages { get; init; }` — The pages drawn, in order.
+- `IReadOnlyList<WriteWarning> Warnings { get; init; }` — The PDF writer's warnings (content it could not lay out); each page lists what its image left out.
+
+#### DocumentRasterizer
+
+`static class DocumentRasterizer` — Draws the pages of a document (read from DOCX, ODT, HTML, RTF, Markdown or built in code) as PNG images, laid out as `PdfDocumentWriter` lays them out and drawn by `PdfRasterizer` (ADR-0053 phase 7c).
+
+- `static Task<DocumentPageImages> RenderPageAsync(PortableDocument document, int pageNumber, PdfRasterOptions? options = null, PdfWriteOptions? writeOptions = null, CancellationToken cancellationToken = default)` — Draws one page; the whole document is laid out to find it.
+- `static Task<DocumentPageImages> RenderPagesAsync(PortableDocument document, PdfRasterOptions? options = null, PdfWriteOptions? writeOptions = null, CancellationToken cancellationToken = default)` — Draws every page.
+
 #### PdfPageImage
 
 `sealed record PdfPageImage` — A page drawn as a PNG image.
@@ -2735,7 +2750,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### PdfRasterizer
 
-`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7c): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG and fax images decoded) with their masks; shadings and tiling patterns; spot colours through their tint transforms. JPEG 2000 and JBIG2 images, blend modes and soft masks in the graphics state are not drawn yet and are reported.
+`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7c): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG and fax images decoded) with their masks; shadings and tiling patterns; spot colours through their tint transforms; blend modes, soft masks and transparency groups. JPEG 2000 and JBIG2 images are not drawn yet and are reported.
 
 - `static int CountPages(Stream pdf, PdfRasterOptions? options = null)` — Counts the pages of a PDF.
 - `static PdfPageImage RenderPage(Stream pdf, int pageNumber, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws one page.

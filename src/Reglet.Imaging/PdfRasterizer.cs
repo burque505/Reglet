@@ -98,7 +98,7 @@ public static class PdfRasterizer
         });
     }
 
-    private static void CheckResolution(PdfRasterOptions options)
+    internal static void CheckResolution(PdfRasterOptions options)
     {
         if (!(options.Resolution is >= 1 and <= 2400))
         {

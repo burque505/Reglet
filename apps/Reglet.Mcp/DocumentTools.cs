@@ -295,10 +295,10 @@ public sealed class DocumentTools(PathPolicy paths)
         return $"Wrote {output} ({list.Count} page(s)).";
     }
 
-    /// <summary>The <c>render_pdf_page</c> tool; see its description.</summary>
-    [McpServerTool(Name = "render_pdf_page", OpenWorld = false), Description("Draws one page of a PDF as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts the PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
-    public string RenderPdfPage(
-        [Description("The PDF to read.")] string input_path,
+    /// <summary>The <c>render_page</c> tool; see its description.</summary>
+    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, ODT, HTML, Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
+    public string RenderPage(
+        [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf or .txt).")] string input_path,
         [Description("The PNG to write.")] string output_path,
         [Description("The page, counted from 1.")] int page = 1,
         [Description("Pixels an inch, 1 to 600 (96 shows the page as a screen does at 100 %).")] double resolution = 96,
@@ -312,14 +312,35 @@ public sealed class DocumentTools(PathPolicy paths)
             throw new McpException("The resolution must be between 1 and 600 pixels an inch.");
         }
 
-        using var source = File.OpenRead(input);
-        var image = Guard(() => PdfRasterizer.RenderPage(source, page, new PdfRasterOptions { Resolution = resolution }, cancellationToken));
+        if (page < 1)
+        {
+            throw new McpException("The page is counted from 1.");
+        }
+
+        var options = new PdfRasterOptions { Resolution = resolution };
+        PdfPageImage image;
+        var notes = new List<string>();
+        if (Guard(() => DocumentReader.FormatFromPath(input)) == DocumentFormat.Pdf)
+        {
+            using var source = File.OpenRead(input);
+            image = Guard(() => PdfRasterizer.RenderPage(source, page, options, cancellationToken));
+        }
+        else
+        {
+            var read = Guard(() => DocumentReader.Read(input, cancellationToken));
+            var drawn = Guard(() => DocumentRasterizer.RenderPageAsync(read.Document, page, options, cancellationToken: cancellationToken).GetAwaiter().GetResult());
+            image = drawn.Pages[0];
+            notes.AddRange(read.Warnings.Select(warning => "read: " + warning.Message));
+            notes.AddRange(drawn.Warnings.Select(warning => "layout: " + warning.Message));
+        }
+
         WriteFile(output, destination =>
         {
             destination.Write(image.Png);
             return Task.FromResult(WriteResult.Empty);
         }).GetAwaiter().GetResult();
-        return $"Wrote {output} ({image.Width} × {image.Height} pixels)." + Notes(image.Warnings.Select(warning => warning.Message).ToList());
+        notes.AddRange(image.Warnings.Select(warning => warning.Message));
+        return $"Wrote {output} ({image.Width} × {image.Height} pixels)." + Notes(notes);
     }
 
     /// <summary>Parses "1-3,5" into 1-based page numbers (at most 10,000).</summary>

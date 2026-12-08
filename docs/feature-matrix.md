@@ -888,7 +888,9 @@ placed by their offsets; written on the diagram path.
 - [ ] JPEG 2000 and JBIG2 images (reported)
 - [x] Shadings and patterns (7c, second step): `sh` and shading patterns of all seven types, tiling patterns (coloured and uncoloured) for fills, strokes and text; PDF functions of all four types; Separation and DeviceN through their tint transforms
 - [x] Transparency (7c, third step): the sixteen blend modes, soft masks in the graphics state (alpha and luminosity, backdrop colour, transfer function), transparency groups isolated and not, as poppler composes them
-- [ ] DOCX/ODT/HTML to image (7c); knockout groups; Lab colours; hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
+- [x] Documents to image (7c, fourth step): `DocumentRasterizer` lays out any document (DOCX, ODT, HTML, RTF, Markdown, built in code) with the PDF writer and draws its pages; `render_page` in the MCP server
+- [ ] Swift port of documents to image (7c, fourth step)
+- [ ] Knockout groups; Lab colours; hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)
 - [x] Swift port of the images (7c, first step)
@@ -926,7 +928,7 @@ placed by their offsets; written on the diagram path.
 
 [ADR-0045](decisions/ADR-0045-mcp-server.md): `reglet-mcp` (package `Reglet.Mcp`, `apps/Reglet.Mcp`), stdio.
 
-- [x] Tools: `create_document` (Markdown → DOCX/ODT/PDF/HTML/Markdown/text/RTF), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`, `render_pdf_page` (a PDF page as PNG, ADR-0053 phase 7b)
+- [x] Tools: `create_document` (Markdown → DOCX/ODT/PDF/HTML/Markdown/text/RTF), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`, `render_page` (a page of a PDF or a document as PNG, ADR-0053 phases 7b and 7c)
 - [x] Files only inside `--root` directories (no `..` or link escape), overwrite only on request, input errors as tool errors, logging on stderr
 - [x] Listed among nuget.org's MCP servers: package types `DotnetTool` and `McpServer`, `.mcp/server.json` (also the MCP registry description, `io.github.m-rehder/reglet`; not yet published to the registry)
 - [ ] Not offered: HTTP transport, resources, prompts, roots negotiated with the client
