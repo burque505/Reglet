@@ -530,6 +530,65 @@ model that is already there.
   Found by the tests: once the work limit was reached, a shape's remaining pixels still took their colours from the
   pattern (each row now stops); a test of 7c-1 wrote `1e9`, which PDF does not read as a number.
 
+## Phase 7c, third step: transparency (2026-12-08)
+
+- **Blend modes:** all sixteen of ISO 32000-1, 11.3.5 (`/BM` as a name, or an array whose first known name counts, as
+  poppler reads it; an unknown name keeps the mode). Each pixel goes through Splash's general pipe: the blend
+  function's integer formulas (poppler's `splashOutBlend…`, the non-separable ones with its rounded luminosity and its
+  `setSat` order), then `((αI − αs)·cd + αs·((255 − αIm1)·cs + αIm1·cb) / 255) / αI`, truncated. With `pdftoppm` a page
+  of every mode over an opaque colour, a half-transparent one and nothing, opaque and at 0.7, matches to the sample.
+- **Soft masks in the graphics state** (`/SMask` with `/S /Alpha` or `/Luminosity`, `/G`, `/BC`, `/TR`), as poppler's
+  `setSoftMask`: the group is drawn with the matrix in force when the `gs` operator runs, into a buffer of its box's
+  pixels; the mask is its alpha, or the luminosity `0.3 r + 0.59 g + 0.11 b` of its colours laid on the backdrop colour
+  (only when the group names its colour space, as poppler does; without one, its colours alone), through the transfer
+  function; outside the box the backdrop's grey where the group names its space, else 0. The mask is part of the
+  graphics state (kept by `q`, given up by `Q`, removed by `/None`); a mask whose group is missing or not a group leaves
+  the state's mask as it is. A mask's value scales each pixel's alpha. Isolated masks are kept for reuse by their
+  dictionary and everything their group inherits (matrix, colours, spaces, patterns, text state, resources), 16 each.
+- **Transparency groups:** a form with `/Group /S /Transparency` gets a buffer of its own only where poppler gives it
+  one (`checkTransparencyGroup`): isolated, knockout, an opacity below 1, a blend mode or a soft mask in force, or one
+  of these in its own `ExtGState` resources; else it is drawn straight onto the page, as before. The buffer covers the
+  box's pixels as `beginTransparencyGroup` rounds them, within the buffer it is drawn into (the page, an enclosing
+  group, a tile); the group's content starts with the caller's colours and text state but Normal, opaque, without a
+  mask, without the caller's clip (poppler clips the page, not the group) and with a new Splash's line settings
+  (width 1, butt caps, miter joins, no dash). An isolated group
+  starts transparent; a non-isolated one starts with the colours under it and keeps their alpha as Splash's alpha0
+  (corrected within another non-isolated group). The group is then laid onto the page through the caller's clip (a
+  pixel passes or not), its alpha as shape with the fill opacity, soft mask and blend mode in force, a non-isolated
+  group's backdrop taken back out first (Splash's correction). Annotations' appearances are not drawn as groups, as in
+  poppler.
+- **Stroke adjustment:** poppler draws groups, soft masks and pattern tiles in a Splash without stroke adjustment
+  (only the page has it). There hairlines are no longer set on pixel centres, as poppler draws them; the edges of
+  filled shapes, which poppler's 4 × 4 sampling then lets reach up to an eighth of a pixel further, are covered by
+  their exact area as everywhere else. With `pdftoppm`, soft masks and groups therefore match to a mean difference of
+  0.2 and 0.15, all of it at such edges (a mask's edge in a tile, switching red to white, 3.9).
+- **Not as poppler:** knockout groups are drawn as ordinary groups (with a warning); `/AIS` (alpha is shape) is
+  ignored; a grey soft-mask group is drawn in RGB (its luminosity differs by rounding at most); opaque hairlines and
+  images with a blend mode round where poppler's no-transparency formula would, and a mask scales the pixel's
+  combined alpha rather than the opacity before the coverage (both at most one step).
+- **Limits** (`docs/hardening.md`): a group's buffer is its box's pixels and counts against the page's 256 MB for
+  masks while it is drawn; past it a group is drawn without its buffer and a mask is not applied (nor the one before
+  kept), with a warning. Finished masks are not counted against it: each pixel of a mask costs work, which bounds
+  them. Making a buffer costs its pixels, laying a group on the page two units a pixel, a mask two a pixel; a blend
+  mode array costs its names once a page; a cached mask's lookup costs the masks kept for its dictionary.
+- **Checks:** `RasterChecks.Transparency`: multiply, screen, difference, an array's first known mode, a mode over
+  nothing and luminosity at known pixels; luminosity masks with and without backdrop colour and transfer function, an
+  alpha mask within its box, a mask given up by `Q`; a group's opacity applied once, a form that is no group, a
+  non-isolated group blending with the page, an isolated one; hostile pages (100,000 page-sized groups, a mask set
+  100,000 times isolated and not, a mask drawn within itself, groups nested within themselves) end in time; damaged
+  masks are not applied; a group with a huge box. With `REGLET_PDFTOPPM`, three pages (every blend mode, soft masks,
+  groups) are compared with poppler. In the corpora only LaunchIcon changes (mean difference from poppler 3.14 to 3.05).
+- **Audit** (an independent review): non-isolated groups and masks within a smaller group or a tile were sized to
+  the page and read outside the enclosing buffer, which threw for ordinary nested content (now clamped to the buffer
+  drawn into, as poppler clamps to its bitmap); a `/BM` array of 200,000 names was scanned on every `gs` unpaid (now
+  read once a page and charged); the mask cache's list grew with every new matrix and was scanned unpaid (now 16
+  entries, each lookup charged); every mask was held against the page's memory for good, so that after about thirty
+  page-sized masks every further one was refused and the old one kept (finished masks are no longer counted, a refused
+  one clears the mask, one warning); the cache key missed inherited patterns, spaces and text state; groups kept the
+  caller's line width, caps, joins and dashes where poppler's new Splash starts afresh. Each has a check, the nested
+  cases and inherited state also against poppler. Found by the checks: hairlines in groups lay half a pixel off
+  poppler's (stroke adjustment, above).
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

@@ -22,10 +22,10 @@ internal sealed partial class PdfPagePainter
     private readonly PdfFile _file;
     private readonly int _width;
     private readonly int _height;
-    private readonly byte[] _pixels;
+    private byte[] _pixels;
 
     /// <summary>How opaque each pixel is: the page starts transparent and is laid on white paper at the end, as pdftoppm does.</summary>
-    private readonly byte[] _alpha;
+    private byte[] _alpha;
     private readonly ScanlineRasterizer _raster;
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
@@ -59,6 +59,7 @@ internal sealed partial class PdfPagePainter
         _fontCache = new FontCache(fonts, Decoded);
         _width = width;
         _height = height;
+        (_stride, _rows) = (width, height);
         _pixels = new byte[(long)width * height * 3];
         Array.Fill(_pixels, (byte)255);
         _alpha = new byte[(long)width * height];
@@ -73,6 +74,7 @@ internal sealed partial class PdfPagePainter
     {
         _root = parent._root;
         _patternDepth = parent._patternDepth + 1;
+        _strokeAdjust = false;
     }
 
     private sealed class GraphicsState
@@ -90,6 +92,10 @@ internal sealed partial class PdfPagePainter
         public double DashPhase;
         public double FillAlpha = 1;
         public double StrokeAlpha = 1;
+
+        /// <summary>The blend mode (0 Normal, then as <see cref="BlendModes"/>) and the soft mask (ISO 32000-1, 11.6).</summary>
+        public int Blend;
+        public StateMask? SoftMask;
 
         // Patterns: the pattern object, the colour of an uncoloured one, and the space patterns map into (ISO 32000-1, 8.7.3.1).
         public PdfValue? FillPattern;
@@ -175,10 +181,27 @@ internal sealed partial class PdfPagePainter
 
     /// <summary>
     /// Splash's pipe for one pixel: the source's alpha over the destination's, the colour weighted by them and divided
-    /// (truncated) by the resulting alpha.
+    /// (truncated) by the resulting alpha. Blend modes, soft masks and groups take the general way.
     /// </summary>
-    private void Put(long pixel, int alpha, int red, int green, int blue)
+    private void Put(int x, int y, int alpha, int red, int green, int blue)
     {
+        if (x < _left || y < _top || x >= _left + _stride || y >= _top + _rows)
+        {
+            return;
+        }
+
+        var pixel = (long)(y - _top) * _stride + (x - _left);
+        if (_state.Blend != 0 || _state.SoftMask is not null || _alpha0 is not null)
+        {
+            var masked = _state.SoftMask is { } softMask ? Div255(alpha * softMask.At(x, y)) : alpha;
+            if (masked > 0)
+            {
+                PutGeneral(pixel, masked, red, green, blue);
+            }
+
+            return;
+        }
+
         var at = pixel * 3;
         if (alpha >= 255)
         {
@@ -362,7 +385,7 @@ internal sealed partial class PdfPagePainter
                 SetDash(dashArray, N(operands.Count - 1));
                 break;
             case "gs" when operands.Count >= 1 && operands[^1] is PdfName stateName:
-                ApplyExtGState(Resource(resources, "ExtGState", stateName.Name));
+                ApplyExtGState(Resource(resources, "ExtGState", stateName.Name), resources, depth);
                 break;
 
             // Path construction.
@@ -772,7 +795,7 @@ internal sealed partial class PdfPagePainter
         var width = Math.Max(_state.LineWidth, 1 / minScale);
         var budget = MaxShapePoints;
         List<List<(double X, double Y)>> outlines;
-        if (width * maxScale <= 1.5)
+        if (width * maxScale <= 1.5 && _strokeAdjust)
         {
             // A hairline is one pixel wide through pixel centres (stroke adjustment, as viewers do), else it smears over two rows.
             if (Flatten(ctm, Tolerance) is not { } lines)
@@ -864,7 +887,6 @@ internal sealed partial class PdfPagePainter
             }
 
             var rowOpacity = opacity * rowCover;
-            var pixel = (long)y * imageWidth;
 
             // A pattern's colour costs more than a fixed one: a few units a pixel.
             if (pattern is not null && last >= first)
@@ -902,12 +924,12 @@ internal sealed partial class PdfPagePainter
                     source = shape >= 255 ? source : Div255(source * shape);
                     if (source > 0)
                     {
-                        Put(pixel + x, source, r, g, b);
+                        Put(x, y, source, r, g, b);
                     }
                 }
                 else if (source > 0)
                 {
-                    Put(pixel + x, source, redByte, greenByte, blueByte);
+                    Put(x, y, source, redByte, greenByte, blueByte);
                 }
             }
         });
@@ -1056,7 +1078,11 @@ internal sealed partial class PdfPagePainter
             case "Form":
                 var saved = _state;
                 _state = saved.Clone();
-                DrawForm(stream, resources, depth);
+                if (!DrawGroup(stream, resources, depth))
+                {
+                    DrawForm(stream, resources, depth);
+                }
+
                 _state = saved;
                 break;
             case "Image":
@@ -1066,7 +1092,8 @@ internal sealed partial class PdfPagePainter
     }
 
     /// <summary>A form XObject: its matrix, clipped to its box, with its own resources (or the caller's).</summary>
-    private void DrawForm(PdfStreamValue form, PdfDictionary? resources, int depth)
+    /// <remarks>A group's form is not clipped to its box: its buffer is the box's pixels (poppler clips the page, not the group).</remarks>
+    private void DrawForm(PdfStreamValue form, PdfDictionary? resources, int depth, bool clipToBox = true)
     {
         if (depth >= MaxFormDepth)
         {
@@ -1081,7 +1108,7 @@ internal sealed partial class PdfPagePainter
         var outerClip = _pendingClip;
         _path = new RasterPath();
         _pendingClip = null;
-        if (Numbers(form.Dictionary.Get("BBox"), 4) is { } box)
+        if (clipToBox && Numbers(form.Dictionary.Get("BBox"), 4) is { } box)
         {
             _path.Rectangle(box[0], box[1], box[2] - box[0], box[3] - box[1]);
             _pendingClip = false;
@@ -1112,7 +1139,7 @@ internal sealed partial class PdfPagePainter
         _state.DashPhase = double.IsFinite(phase) ? phase : 0;
     }
 
-    private void ApplyExtGState(PdfValue? value)
+    private void ApplyExtGState(PdfValue? value, PdfDictionary? resources, int depth)
     {
         if (_file.Dictionary(value) is not { } state)
         {
@@ -1154,14 +1181,14 @@ internal sealed partial class PdfPagePainter
             _state.FillAlpha = Math.Clamp(fillAlpha, 0, 1);
         }
 
-        if (_file.Name(state.Get("BM")) is { } blend && blend is not ("Normal" or "Compatible"))
+        if (BlendMode(state.Get("BM")) is { } blend)
         {
-            _warn("PDF raster: blend modes other than Normal are drawn as Normal.");
+            _state.Blend = blend;
         }
 
-        if (state.Get("SMask") is { } softMask && _file.Name(softMask) != "None")
+        if (state.Get("SMask") is { } softMask)
         {
-            _warn("PDF raster: soft masks are not applied.");
+            SetSoftMask(softMask, resources, depth);
         }
     }
 

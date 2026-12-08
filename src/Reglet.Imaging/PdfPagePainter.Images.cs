@@ -895,7 +895,7 @@ internal sealed partial class PdfPagePainter
                     (r, g, b) = rgb is null ? ((int)(red + 0.5f), (int)(green + 0.5f), (int)(blue + 0.5f)) : ((int)value[0], (int)value[1], (int)value[2]);
                 }
 
-                Put((long)y * _width + x, a, r, g, b);
+                Put(x, y, a, r, g, b);
             }
 
             Spend(right - left + work);

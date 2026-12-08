@@ -57,7 +57,11 @@ The readers treat every file as untrusted:
   costs four units, a mesh pixel two, and past the work limit no further pixel takes a colour; a tile has 4 million
   pixels at most and costs them once and again per copy of the cell (8 copies a side at most); a lattice row longer
   than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; tiles and mesh buffers are kept for 64 MB a page; a pattern's tile painter shares the
-  page's work and mask limits.
+  page's work and mask limits. Transparency: a group's or soft mask's buffer is its box's pixels within the buffer it
+  is drawn into and counts against the page's 256 MB for masks while it is drawn; past it a group is drawn without its
+  buffer and a mask is not applied, with a warning; making a buffer costs its pixels, laying a group on the page or
+  computing a mask two units a pixel (which bounds the memory of finished masks); a blend mode array is read once a
+  page and costs its names; isolated masks are kept 16 times a dictionary and a lookup costs them.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

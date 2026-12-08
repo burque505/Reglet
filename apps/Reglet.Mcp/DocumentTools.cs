@@ -296,7 +296,7 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>render_pdf_page</c> tool; see its description.</summary>
-    [McpServerTool(Name = "render_pdf_page", OpenWorld = false), Description("Draws one page of a PDF as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts the PDF does not embed), images, shadings, patterns, forms and annotations. JPEG 2000 and JBIG2 images, blend modes and soft masks are not drawn yet; the result lists what was left out.")]
+    [McpServerTool(Name = "render_pdf_page", OpenWorld = false), Description("Draws one page of a PDF as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts the PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
     public string RenderPdfPage(
         [Description("The PDF to read.")] string input_path,
         [Description("The PNG to write.")] string output_path,
