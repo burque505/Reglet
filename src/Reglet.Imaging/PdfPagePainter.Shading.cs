@@ -4,8 +4,8 @@ namespace Reglet;
 /// Shadings and patterns (ADR-0053 phase 7c, second step): the sh operator and shading patterns of all seven types,
 /// tiling patterns (coloured and uncoloured), for fills, strokes and text. As poppler's Splash does, an axial, radial or
 /// function-based shading takes its colour at each pixel's corner mapped back into shading space; meshes are filled
-/// triangle by triangle at pixel centres (patches cut into triangles first); a tiling pattern's cell is drawn once into
-/// a tile at the page's resolution and repeated.
+/// triangle by triangle, every pixel each touches (patches cut into triangles first); a tiling pattern's cell is drawn
+/// once into a tile at the page's resolution and repeated.
 /// </summary>
 internal sealed partial class PdfPagePainter
 {
@@ -471,7 +471,6 @@ internal sealed partial class PdfPagePainter
         {
             return null;
         }
-
 
         // The visible pixels (the clip's box on the page): the mesh is drawn into them once.
         var (cx0, cy0, cx1, cy1) = _state.ClipBox ?? (0, 0, _width, _height);

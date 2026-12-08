@@ -98,44 +98,42 @@ internal abstract class PdfFunction
     private static PdfFunction? ReadNew(PdfFile file, PdfStreamValue? stream, PdfDictionary? dictionary, Action<long> spend, int depth, Dictionary<object, PdfFunction?> cache, int[] nodes)
     {
         spend(100);
+        if (dictionary is null || Numbers(file, dictionary.Get("Domain")) is not { Length: >= 2 } domain || domain.Length % 2 != 0 || domain.Length / 2 > MaxInputs)
         {
-            if (dictionary is null || Numbers(file, dictionary.Get("Domain")) is not { Length: >= 2 } domain || domain.Length % 2 != 0 || domain.Length / 2 > MaxInputs)
-            {
-                return null;
-            }
-
-            for (var index = 0; index < domain.Length; index += 2)
-            {
-                if (domain[index] > domain[index + 1])
-                {
-                    return null;
-                }
-            }
-
-            var range = Numbers(file, dictionary.Get("Range"));
-            if (range is not null && (range.Length % 2 != 0 || range.Length / 2 > MaxOutputs))
-            {
-                return null;
-            }
-
-            PdfFunction? function = file.Integer(dictionary.Get("FunctionType")) switch
-            {
-                0 when stream is not null && range is not null => Sampled.Create(file, stream, domain, range, spend),
-                2 => Exponential.Create(file, dictionary, domain),
-                3 => Stitching.Create(file, dictionary, domain, spend, depth, cache, nodes),
-                4 when stream is not null && range is not null => Calculator.Create(Decoded(file, stream, spend), range.Length / 2, spend),
-                _ => null,
-            };
-            if (function is null || function.Outputs is < 1 or > MaxOutputs)
-            {
-                return null;
-            }
-
-            function.Domain = domain;
-            function.Range = range;
-            function.Spend = spend;
-            return function;
+            return null;
         }
+
+        for (var index = 0; index < domain.Length; index += 2)
+        {
+            if (domain[index] > domain[index + 1])
+            {
+                return null;
+            }
+        }
+
+        var range = Numbers(file, dictionary.Get("Range"));
+        if (range is not null && (range.Length % 2 != 0 || range.Length / 2 > MaxOutputs))
+        {
+            return null;
+        }
+
+        PdfFunction? function = file.Integer(dictionary.Get("FunctionType")) switch
+        {
+            0 when stream is not null && range is not null => Sampled.Create(file, stream, domain, range, spend),
+            2 => Exponential.Create(file, dictionary, domain),
+            3 => Stitching.Create(file, dictionary, domain, spend, depth, cache, nodes),
+            4 when stream is not null && range is not null => Calculator.Create(Decoded(file, stream, spend), range.Length / 2, spend),
+            _ => null,
+        };
+        if (function is null || function.Outputs is < 1 or > MaxOutputs)
+        {
+            return null;
+        }
+
+        function.Domain = domain;
+        function.Range = range;
+        function.Spend = spend;
+        return function;
     }
 
     private static byte[] Decoded(PdfFile file, PdfStreamValue stream, Action<long> spend)
@@ -571,7 +569,6 @@ internal abstract class PdfFunction
                     stack[top++] = value;
                 }
             }
-
 
             long Int(double value) => double.IsFinite(value) ? (long)Math.Clamp(Math.Truncate(value), int.MinValue, int.MaxValue) : 0;
             var steps = 0;

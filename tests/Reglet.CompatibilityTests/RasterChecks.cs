@@ -435,6 +435,7 @@ internal static partial class RasterChecks
                 var name = Path.GetFileNameWithoutExtension(file);
                 File.WriteAllBytes(Path.Combine(outDirectory, $"{name}-{page}.reglet.png"), ours.Png);
                 File.Copy(output + ".png", Path.Combine(outDirectory, $"{name}-{page}.poppler.png"), overwrite: true);
+                File.Copy(file, Path.Combine(outDirectory, Path.GetFileName(file)), overwrite: true);
             }
 
             return (double)total / samples.Length;
