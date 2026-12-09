@@ -29,43 +29,57 @@ The readers treat every file as untrusted:
   ranges are trimmed to the readable 2-byte codes.
 - **Media:** images, previews, charts and embedded objects of one DOCX or ODT may decompress to at most
   256 MiB in total, counted per reference (each reference becomes its own copy). Further media are left out
-  with a warning; the budget is charged before decompressing, so nothing beyond it is unpacked.
+  with a warning; the budget is charged before decompressing, so nothing beyond it is unpacked. BMP, GIF and TIFF
+  pictures of one document, including the bitmaps inside EMF and WMF pictures, may decode to at most a billion pixels
+  in total (ten pictures at the limit of one); pictures beyond that are left out with a warning. A BMP whose pixel data
+  is not in the file is refused before anything is allocated.
+- **TIFF:** the bytes of compressed or bit-reversed strips count against four times the file size, so overlapping
+  strips are refused; a strip without a byte count ends where the next one begins. Of a tag only the values it can
+  mean are read (8, a colour map 3 × 65,536).
 - **Cell spans:** a table cell spans at most 1000 columns or rows (`TableCell.MaxSpan`); the readers bound a larger
   span from a file to it, because the writers lay out a span cell by cell.
 - **SVG:** one conversion draws at most 250,000 elements, repeated `<use>` references included (each level of
   references can multiply the work tenfold below the depth limit); the rest is left out with a warning.
 - **EMF and WMF:** the SVG a metafile becomes is limited to `MaxImageBytes` and the bitmaps of one picture to
   `MaxImagePixels` together; 1,024 saved device contexts and 16 nested clipping regions are kept, damaged records are
-  skipped with a warning and a record size past the end stops the picture.
+  skipped with a warning and a record size past the end stops the picture. A record holds at most a million points
+  or region rectangles; a larger one is skipped as damaged.
 - **PDF pages as images:** the image is limited to `MaxImagePixels`; one page may cost a billion units of work (a
   pixel or edge crossing one, an operator 16, a form 10,000 plus its bytes), after which the rest is left out with a
   warning; a path keeps a million points, a fill or stroke four million once flattened and outlined, clip masks 256 MB
   a page, 1,024 graphics states are saved, forms nest 16 deep, a dash pattern has at most 64 entries and a subpath at
-  most 200,000 dash pieces (more draw it solid). Text: loading a font costs 10,000 units and a glyph 16, each
+  most 200,000 dash pieces (more draw it solid); a stroke's outline points are counted as they are made, dots of
+  zero-length subpaths included, and the point limit of a path is checked a segment while curves are flattened; a stray
+  `]` or `>>` in a content stream is skipped and operands that cannot be read end their stream, each with a warning, and
+  what was drawn before stays. Text: loading a font costs 10,000 units and a glyph 16, each
   charstring operator, point and composite component read one more; a glyph has at most 65,536 points, composites
   nest 8 deep with 1,024 components, a charstring runs 100,000 operators with subroutines 10 deep, an embedded CMap
-  keeps 65,536 mappings and 256 code space ranges; a damaged glyph or program is left out (a stand-in or a warning),
+  keeps 65,536 mappings and 256 code space ranges, the widths of a CID font start at CID 0 and the ranges of a ToUnicode
+  map write at most 4,194,304 characters (also when text is extracted); a damaged glyph or program is left out (a stand-in or a warning),
   a font program is read once a page and a glyph once a font. Images: one has at most 50 million pixels (more is left
   out with a warning), a JPEG 128 million samples before anything is allocated and its scans together sixteen times
   its blocks plus a million (thousands of progressive scans are refused); decoding an image costs its pixels and
-  bytes, drawing it the pixels it paints and the samples it averages; decoded images are kept for 256 MB a page; a
+  bytes, drawing it the pixels it paints and the samples it averages, an interpolated image also the steps from its edge
+  to the first visible pixel; decoded images are kept for 256 MB a page; a
   rotated image is sampled straight from its source when its box exceeds 65,536 pixels a side or 64 million in all;
   damaged JPEG and fax data give an image or the warning that it cannot be decoded. JBIG2: each bitmap (page, region,
   symbol, pattern, grey-scale plane) has at most 50 million pixels; decoding a pixel costs five units, placing a
   symbol or halftone pattern its pixels, so symbol, halftone and region bombs end at the page's work limit and leave
-  the image out with a warning; damaged data keeps what was decoded. JPEG 2000: an image has at most 64 million samples
+  the image out with a warning; a bitmap costs 256 units besides its pixels, and a segment may refer to at most four
+  million symbols, each reference costing eight units, counted before the list is built; damaged data keeps what was decoded. JPEG 2000: an image has at most 64 million samples
   (all components, checked side by side before anything is allocated) and 65,535 tiles; a tile-component costs 1,000
   units, a precinct and a code-block 128, a packet, a position of a position-driven progression and a segment one, a
-  coding pass the code-block's samples, the wavelet two units a sample and level, the data its bytes; a code-block has
+  coding pass the code-block's samples, the wavelet two units a sample of each level's own resolution, the data its bytes; a palette is limited by the samples
+  of the components its channels map to and a channel definition that swaps costs the entries after it; a code-block has
   at most 30 bit-planes and 256 segments, a length at most 32 bits; damaged or cut data gives an image or none, never
   an exception. Shadings and patterns: functions
   nest 8 deep with 8 inputs and 32 outputs, are read once a page by their object (at most 256 anew for one function),
-  a sampled function holds 4 million samples, a calculator program 10,000 tokens on a stack of 100, each evaluation
+  a sampled function holds 4 million samples and each costs 64 units (so the work limit bounds what the page keeps of them), a calculator program 10,000 tokens on a stack of 100, each evaluation
   costs its outputs and steps (`copy`, `index`, `roll` the values they move); a pixel painted from a shading or pattern
   costs four units, a mesh pixel two, and past the work limit no further pixel takes a colour; a tile bitmap has 0x800000
-  pixels and 16384 a side at most (as poppler; larger tiles are drawn cell by cell), the image of repeated tiles 16
+  pixels and 16384 a side at most, also once a form's matrix enlarges it (as poppler; larger tiles are drawn cell by cell), the image of repeated tiles 16
   million pixels, each cell drawn costs 10,000 units and its content, a tile its pixels, the image twice its pixels; a lattice row longer
-  than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; mesh buffers and shading patterns are kept for 64 MB a page; a pattern's tile painter shares the
+  than its data or of more than 65,536 vertices is not drawn (the second with a warning); patterns nest 3 deep and a tile's content counts the nesting of the content using it; mesh buffers and shading patterns are kept for 64 MB a page; a pattern's tile painter shares the
   page's work and mask limits. Transparency: a group's or soft mask's buffer is its box's pixels within the buffer it
   is drawn into and counts against the page's 256 MB for masks while it is drawn; past it a group is drawn without its
   buffer and a mask is not applied, with a warning; making a buffer costs its pixels (a knockout group's twice), laying a group on the page or
@@ -97,6 +111,18 @@ The readers treat every file as untrusted:
   targets; any other scheme or network path is dropped with a warning and the text stays. The model itself
   refuses a script target (`javascript:`, `vbscript:`, `data:`), so no writer can emit one; the HTML writer also
   keeps only the targets the readers adopt.
+
+**PDF forms:** an update that fills or flattens a form is limited to 256 MiB of new objects; a widget listed
+several times is drawn once, and new objects are numbered above every object of the file, whatever its `/Size` says.
+Filling or flattening a signed or certified file adds a warning.
+
+**Markdown:** the tables of one document together have at most `MaxTableCells` cells (short rows count as full
+ones); more is refused with a `DocumentValidationException`.
+
+**Style sheets:** the work limit of an HTML style sheet counts every class of a compound selector.
+
+**MCP server:** `read_workbook` returns at most `max_characters` (20,000 by default, 1,000,000 at most);
+`merge_pdfs` and `extract_pdf_pages` write only `.pdf` files and `render_page` only `.png` files.
 
 **Templates:** binding may add at most `ResourceLimits.MaxTemplateCharacters` characters (256 MiB by
 default), counted over bound values and repeated regions or rows; invalid XML characters in row values
@@ -139,3 +165,5 @@ simultaneously to different formats; the output is identical to the sequential c
 Error messages and warnings name the affected format (prefix `DOCX:`, `ODT:`, `PDF:`) and the
 feature or the reason, but contain **no** document content (no texts, no metadata values).
 Example: `PDF: characters outside WinAnsi are replaced with '?'.`
+They name no values from the file either (EMF record types, font names, MIME types, field names, character sets);
+an `<input>` type is named only when it is one HTML defines.

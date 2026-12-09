@@ -111,6 +111,29 @@ var pages = await DocumentRasterizer.RenderPagesAsync(document, new PdfRasterOpt
 - `WriteOptions.Progress` now also counts pages: the PDF writer reports each page as it starts (`"page"`, the total is
   the page count of the previous layout pass, 0 while unknown), paged HTML each page it paints (`"html page"`).
 
+### Hardening and fixes from a code audit
+
+- **PDF forms:** `PdfForm.Fill` and `Flatten` number new objects above every object of the file (a `/Size` that was
+  too small let them replace existing objects), fill every field of the same name, take a check box state such as `1`
+  literally before the words for "on", stay linear for long multiline values and repeated widgets, and warn when the
+  file is signed or certified. A null value is an `ArgumentException`, not a damaged file.
+- **PDF pages as images and text extraction:** crafted JBIG2 and JPEG 2000 images, font width and ToUnicode tables,
+  strokes, meshes, tiles and sampled functions are bound by the page's limits before memory is taken; a damaged
+  content stream keeps what was drawn before the damage; large lossless JPEG 2000 pictures are no longer left out; a
+  JPEG that ends inside a marker is kept and narrow chroma planes are upsampled as libjpeg does.
+- **Pictures:** BMP, GIF and TIFF pictures of one document decode to at most a billion pixels in total; TIFF strips
+  and tags and the points of an EMF or WMF record are bounded.
+- **HTML:** style sheets with many at-rules or long class lists stay fast; `<a href=" ">` and positions of
+  non-finite size no longer throw an `ArgumentException`.
+- **Markdown:** many tables, long runs of blank lines in HTML blocks and long emphasis runs stay fast; the writer keeps
+  a lone carriage return, a table inside a cell, adjacent bold and italic runs and code with `|` or `\` in a cell
+  intact through a round trip.
+- **RTF:** link targets with a backslash and keywords with spaces survive a round trip.
+- **Mail merge:** `MergeDataSource.FromXml` finds a named row element in a file with a default namespace.
+- **Flat OPC:** part names with a colon are refused.
+- **MCP server:** `read_workbook` takes `max_characters` (20,000 by default); `merge_pdfs`, `extract_pdf_pages` and
+  `render_page` write only `.pdf` or `.png` files.
+
 ## 1.13.0
 
 ### Fill existing PDF forms
