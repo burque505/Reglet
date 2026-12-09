@@ -15,6 +15,7 @@ internal static class RtfChecks
             WritesWellFormedRtf();
             WorksThroughTheFacade();
             ReportsWhatItCannotWrite();
+            KeepsSecondAuditCases();
             ReadsBackInLibreOffice();
             ReadsBackInTextEdit();
             KeepsAuditCases();
@@ -376,6 +377,33 @@ internal static class RtfChecks
         {
             work.Delete(recursive: true);
         }
+    }
+
+    /// <summary>The cases of the audit of 2026-12-09: what a round trip through RTF changed.</summary>
+    private static void KeepsSecondAuditCases()
+    {
+        static PortableDocument Read(string rtf) => new RtfDocumentReader().Read(new MemoryStream(Encoding.Latin1.GetBytes(rtf))).Document;
+
+        // A backslash is the escape character of a field: Word writes it doubled, and the reader takes it so.
+        foreach (var target in new[] { @"dir\", @"a\\b", @"http://x/{}\", @"dir\file.docx", "#mark" })
+        {
+            var (rtf, _) = Write(new PortableDocument(new DocumentMetadata(), new Section([new Paragraph(new Hyperlink(target, "t"))])));
+            var back = ((Paragraph)Read(rtf).Sections[0].Blocks[0]).Inlines.OfType<Hyperlink>().SingleOrDefault()?.Target;
+            Require(back == target, "a link target with backslashes: " + target + " → " + back);
+        }
+
+        var (file, _) = Write(new PortableDocument(new DocumentMetadata(), new Section([new Paragraph(new Hyperlink(@"dir\file.docx", "t"))])));
+        Require(file.Contains(@"HYPERLINK ""dir\\\\file.docx""", StringComparison.Ordinal), "backslashes are doubled in the field and again for RTF: " + file);
+
+        // Keywords were joined with spaces, which the reader takes as separators when there is no comma.
+        var (info, _) = Write(new PortableDocument(new DocumentMetadata { Keywords = ["machine learning", "AI"] }, new Section([new Paragraph(new TextRun("x"))])));
+        var keywords = Read(info).Metadata.Keywords;
+        Require(keywords is ["machine learning", "AI"], "keywords with spaces: " + string.Join(" | ", keywords ?? []));
+
+        // The initial of a name starting outside the BMP was half a surrogate pair.
+        var (noted, _) = Write(new PortableDocument(new DocumentMetadata(), new Section([new Paragraph([new TextRun("x"), new Comment(1, "\U0001D49Clice Bob", "c")])])));
+        var initials = ((Paragraph)Read(noted).Sections[0].Blocks[0]).Inlines.OfType<Comment>().SingleOrDefault()?.Initials;
+        Require(initials == "\U0001D49CB", "initials of a name outside the BMP: " + initials);
     }
 
     private static IEnumerable<TableBlock> BlockTables(IEnumerable<Block> blocks) => blocks.SelectMany(block => block switch

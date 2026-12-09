@@ -142,7 +142,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         Add("title", metadata.Title);
         Add("subject", metadata.Subject);
         Add("author", metadata.Author);
-        Add("keywords", metadata.Keywords is { Count: > 0 } keywords ? string.Join(' ', keywords) : null);
+        Add("keywords", metadata.Keywords is { Count: > 0 } keywords ? string.Join(", ", keywords) : null);
         if (metadata.Created is { } created)
         {
             var utc = created.UtcDateTime;
@@ -911,7 +911,8 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         _out.Append("}}");
     }
 
-    private static string FieldText(string text) => text.Replace("\"", "%22", StringComparison.Ordinal);
+    /// <summary>A link target inside the quotes of a field: a backslash is the field's escape character, so it is doubled.</summary>
+    private static string FieldText(string text) => text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "%22", StringComparison.Ordinal);
 
     /// <summary>A field argument; a name with spaces or quotes is quoted to stay one argument.</summary>
     private static string FieldArgument(string name, bool always = false)
@@ -1034,7 +1035,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     }
 
     private static string Initials(string author)
-        => string.Concat(author.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(part => part[0]));
+        => string.Concat(author.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(part => part.EnumerateRunes().First().ToString()));
 
     /// <summary>The packed date and time of Word's binary format (DTTM), which RTF uses for revisions and comments.</summary>
     private static long Dttm(DateTimeOffset value)
