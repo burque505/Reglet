@@ -618,11 +618,7 @@ internal static class JpxDecoder
             }
 
             var count = entries.Length / channels;
-            if (channels * (long)components[0].Data.Length > maxSamples)
-            {
-                throw TooLarge();
-            }
-
+            long total = 0;
             var result = new JpxComponent[channels];
             for (var channel = 0; channel < channels; channel++)
             {
@@ -632,9 +628,16 @@ internal static class JpxDecoder
                     throw Damaged("a component mapping is damaged.");
                 }
 
+                // The component the channel maps to counts, not the first: they may differ in size.
                 var source = components[component];
+                total += source.Data.Length;
+                if (total > maxSamples)
+                {
+                    throw TooLarge();
+                }
+
+                Spend(source.Data.Length);
                 var samples = new int[source.Data.Length];
-                Spend(samples.Length);
                 for (var index = 0; index < samples.Length; index++)
                 {
                     samples[index] = type == 0 ? source.Data[index] : entries[Math.Clamp(source.Data[index], 0, count - 1) * channels + column];
@@ -647,7 +650,7 @@ internal static class JpxDecoder
         }
 
         /// <summary>Colour channels put in the order the channel definitions give (as OpenJPEG's opj_jp2_apply_cdef).</summary>
-        private static void Define(JpxComponent[] components, (int Channel, int Type, int Association)[] definitions)
+        private void Define(JpxComponent[] components, (int Channel, int Type, int Association)[] definitions)
         {
             for (var index = 0; index < definitions.Length; index++)
             {
@@ -664,6 +667,7 @@ internal static class JpxDecoder
                 }
 
                 (components[channel], components[target]) = (components[target], components[channel]);
+                Spend(definitions.Length - index);
                 for (var later = index + 1; later < definitions.Length; later++)
                 {
                     if (definitions[later].Channel == channel)
@@ -1204,7 +1208,8 @@ internal static class JpxDecoder
                     }
                 }
 
-                Spend(2L * part.Width * part.Height * Math.Max(part.Coding.Levels, 1));
+                // Each level transforms its own resolution only: two passes over its rows and columns.
+                Spend(part.Resolutions.Skip(1).Sum(resolution => 2 * (resolution.X1 - resolution.X0 + 1) * (resolution.Y1 - resolution.Y0 + 1)));
                 if (part.Coding.Reversible)
                 {
                     Wavelet.Inverse53(part);

@@ -655,6 +655,24 @@ internal static partial class RasterChecks
         var whole = JpegDecoder.Decode(cutJpeg, null, 128_000_000).Samples;
         Require(new byte[][] { [0xFF, 0xE1], [0xFF, 0xE1, 0x40] }.All(tail => JpegDecoder.Decode([.. cutJpeg, .. tail], null, 128_000_000).Samples.SequenceEqual(whole)), "a JPEG ending inside a marker's length");
 
+        // JPEG 2000: a palette whose 255 channels all map to the large second component (the first is one sample) is
+        // refused by the sample limit; 8,191 channel definitions that each swap are paid for.
+        static byte[] Box(string type, byte[] content) => [.. Be(content.Length + 8), .. System.Text.Encoding.ASCII.GetBytes(type), .. content];
+        static byte[] Jp2(byte[] header, byte[] codestream) => [0, 0, 0, 12, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A, .. Box("jp2h", header), .. Box("jp2c", codestream)];
+        static byte[] Header(int width, int height, (byte Dx, byte Dy)[] components) => [0xFF, 0x4F, 0xFF, 0x51, 0, (byte)(38 + 3 * components.Length), 0, 0, .. Be(width), .. Be(height), .. Be(0), .. Be(0), .. Be(width), .. Be(height), .. Be(0), .. Be(0),
+            0, (byte)components.Length, .. components.SelectMany(component => new byte[] { 7, component.Dx, component.Dy }), 0xFF, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1, 0xFF, 0x5C, 0, 4, 0, 8 << 3, 0xFF, 0x90, 0, 0];
+        byte[] mapped = Jp2([.. Box("pclr", [0, 1, 255, .. Enumerable.Repeat((byte)7, 255), .. new byte[255]]), .. Box("cmap", [.. Enumerable.Range(0, 255).SelectMany(channel => new byte[] { 0, 1, 1, (byte)channel })])],
+            Header(255, 255, [(255, 255), (1, 1)]));
+        Require(JpxDecoder.Decode(mapped, true, 100_000, 1_000_000_000, out _, out var tooLarge) is null && tooLarge, "a JPEG 2000 palette of 255 channels on the large component");
+        byte[] swaps = Jp2(Box("cdef", [0x1F, 0xFF, .. Enumerable.Range(0, 8191).SelectMany(index => new byte[] { 0, 0, 0, 0, 0, (byte)(2 + index % 2) })]), Header(1, 1, [(1, 1), (1, 1), (1, 1)]));
+        JpxDecoder.Decode(swaps, true, 100_000, 1_000_000_000, out var swapped, out _);
+        Require(swapped > 30_000_000, $"8,191 JPEG 2000 channel definitions that swap cost {swapped} units");
+
+        // The wavelet is paid for by the samples each level transforms, not by the whole image at every level.
+        var levels = JpxDecoder.Decode(Jpx("big-seven-levels.j2k"), true, 50_000_000, 1_000_000_000, out var sevenLevels, out _)!;
+        var area = levels.Components.Sum(component => (long)component.Width * component.Height);
+        Require(sevenLevels < 16 * area, $"seven JPEG 2000 levels of {area} samples cost {sevenLevels} units");
+
         // Damaged pages with images: an image or a DocumentValidationException.
         var jpegPage = Page("q 61 0 0 45 0 0 cm /Im Do Q BI /W 4 /H 4 /CS /RGB /BPC 8 ID 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF EI",
             "/Resources << /XObject << /Im 5 0 R >> >>",
