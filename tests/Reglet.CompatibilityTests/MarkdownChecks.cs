@@ -380,7 +380,7 @@ internal static class MarkdownChecks
         Require(tooLong, "Plain text beyond the text limit is rejected.");
     }
 
-    /// <summary>The cases of the audit of 2026-12-09: limits of the reader.</summary>
+    /// <summary>The cases of the audit of 2026-12-09: limits of the reader and text the writer changed in a round trip.</summary>
     private static void KeepsSecondAuditCases()
     {
         // The cell limit counted one table: many tables of an allowed size took gigabytes.
@@ -414,6 +414,59 @@ internal static class MarkdownChecks
         Require(string.Join('|', runs) == "aBI| bB| *c", "Partly used delimiter runs keep the markers that are left: " + string.Join('|', runs));
 
         Require(Text(((Paragraph)Blocks("*a __b_ c*")[0]).Inlines) == "a _b c", "A partly used run inside another emphasis keeps one marker: " + Text(((Paragraph)Blocks("*a __b_ c*")[0]).Inlines));
+
+        // A lone carriage return ends a line: the text after it became a heading and a list.
+        static PortableDocument Document(params Block[] blocks) => new(new DocumentMetadata(), new Section(blocks));
+        var breaks = Read(Write(Document(new Paragraph(new TextRun("a\r# b\r- c")), new Heading(HeadingLevel.Level2, new TextRun("d\r\re"))))).Document.Sections[0].Blocks;
+        Require(breaks is [Paragraph, Heading] && Text(((Paragraph)breaks[0]).Inlines).Replace("\n", " ", StringComparison.Ordinal) == "a # b - c" && Text(((Heading)breaks[1]).Inlines).Replace("  ", " ", StringComparison.Ordinal) == "d e",
+            "A carriage return starts no block:\n" + Write(Document(new Paragraph(new TextRun("a\r# b\r- c")), new Heading(HeadingLevel.Level2, new TextRun("d\r\re")))));
+        var linked = Read(Write(Document(new Paragraph(new Hyperlink("http://x/a\rb", "t"))))).Document.Sections[0].Blocks;
+        Require(linked is [Paragraph { Inlines: [Hyperlink { Target: "http://x/a%0Db" }] }], "A carriage return in a link target is percent-encoded.");
+
+        // A table in a cell ended the outer row; the cells after it were lost.
+        var inner = new TableBlock([new TableRow([new TableCell("i1"), new TableCell("i2")]), new TableRow([new TableCell("i3"), new TableCell("i4")])]);
+        var outer = new TableBlock([
+            new TableRow([new TableCell("h1"), new TableCell("h2")]) { IsHeader = true },
+            new TableRow([new TableCell([new Paragraph(new TextRun("before|x")), inner, new Paragraph(new TextRun("after|y"))]), new TableCell("last")]),
+        ]);
+        var nested = Read(Write(Document(outer))).Document.Sections[0].Blocks;
+        Require(nested is [TableBlock { Rows.Count: 2 }], "A nested table stays inside its row:\n" + Write(Document(outer)));
+        var cells = ((TableBlock)nested[0]).Rows[1].Cells.Select(cell => string.Join(' ', cell.Blocks.OfType<Paragraph>().Select(paragraph => Text(paragraph.Inlines).Replace('\n', ' ')))).ToList();
+        Require(cells is ["before|x i1 i2 i3 i4 after|y", "last"], "The cells around a nested table: " + string.Join(" / ", cells));
+
+        // Code with a pipe in a cell is written as <code>, where Markdown still applies: a backslash escaped the tag.
+        foreach (var code in new[] { "x|y\\", "a|*b*", "ls | grep \\.txt", "a|<b>&amp;" })
+        {
+            var cell = new TableBlock([new TableRow([new TableCell("h")]) { IsHeader = true }, new TableRow([new TableCell(new Paragraph(new TextRun(code) { FontFamily = "Courier New" }))])]);
+            var read = Read(Write(Document(cell))).Document.Sections[0].Blocks;
+            var back = read is [TableBlock { Rows: [_, { Cells: [{ Blocks: [Paragraph paragraph] }] }] }] ? paragraph.Inlines.OfType<TextRun>().ToList() : [];
+            Require(back is [{ FontFamily: not null }] && back[0].Text == code, "Code with a pipe in a cell: " + code + " → " + Write(Document(cell)));
+        }
+
+        // Italic, bold and both side by side: the markers of neighbours merged into runs that read as something else.
+        static string Formats(IEnumerable<Inline> inlines) => string.Concat(inlines.OfType<TextRun>().SelectMany(run => run.Text.Select(_ => (run.Bold == true ? 1 : 0) + (run.Italic == true ? 2 : 0))));
+        var failures = new List<string>();
+        for (var length = 2; length <= 4; length++)
+        {
+            for (var combination = 0; combination < 1 << (2 * length); combination++)
+            {
+                var formats = Enumerable.Range(0, length).Select(index => (combination >> (2 * index)) & 3).ToList();
+                if (Enumerable.Range(1, length - 1).Any(index => formats[index] == formats[index - 1]))
+                {
+                    continue;
+                }
+
+                var paragraph = new Paragraph(formats.Select((format, index) => (Inline)new TextRun(((char)('a' + index)).ToString()) { Bold = (format & 1) != 0, Italic = (format & 2) != 0 }));
+                var markdown = Write(Document(paragraph));
+                var read = Read(markdown).Document.Sections[0].Blocks;
+                if (read is not [Paragraph result] || Text(result.Inlines) != "abcd"[..length] || Formats(result.Inlines) != string.Concat(formats))
+                {
+                    failures.Add(string.Concat(formats) + " → " + markdown.Trim());
+                }
+            }
+        }
+
+        Require(failures.Count == 0, failures.Count + " combinations of adjacent emphasis change:\n" + string.Join('\n', failures));
     }
 
     private static void ReadsAndWritesPlainText()

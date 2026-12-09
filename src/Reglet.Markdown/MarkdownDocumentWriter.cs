@@ -319,6 +319,8 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     /// <summary>A cell on one line: paragraphs joined by <c>&lt;br&gt;</c>, pipes escaped.</summary>
     private string Cell(TableCell cell, bool header)
     {
+        // Restored, not cleared: a table inside a list of a cell must leave the outer cell's pipes escaped.
+        var outer = _inCell;
         _inCell = true;
         try
         {
@@ -326,7 +328,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
         }
         finally
         {
-            _inCell = false;
+            _inCell = outer;
         }
     }
 
@@ -341,7 +343,13 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             }
 
             // A paragraph stays inline: a cell of code is a code span, not a code block.
-            var text = block is Paragraph paragraph ? Inlines(paragraph.Inlines, inHeading: false, header) : Block(block);
+            // A table in a cell would end the outer row with its pipes: its cells are written as text, a row a line.
+            var text = block switch
+            {
+                Paragraph paragraph => Inlines(paragraph.Inlines, inHeading: false, header),
+                TableBlock inner => string.Join("<br>", inner.Rows.Select(row => string.Join(' ', row.Cells.Select(innerCell => CellText(innerCell, header: false))))),
+                _ => Block(block),
+            };
             if (text.Length > 0)
             {
                 parts.Add(text);
@@ -413,7 +421,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             switch (inline)
             {
                 case TextRun run:
-                    var text = inHeading ? run.Text.Replace('\n', ' ') : run.Text;
+                    var text = inHeading ? run.Text.Replace('\n', ' ').Replace('\r', ' ') : run.Text;
                     segments.Add(new Segment(text, run.Bold == true, run.Italic == true, run.Strikethrough is { } strike && strike != TextStrikethrough.None,
                         IsMonospace(run.FontFamily), link, null));
                     break;
@@ -494,7 +502,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
             _ => segment.Strike,
         };
 
-        var output = new StringBuilder();
+        var pieces = new List<(string Inner, bool On, bool Mixed)>();
         var start = 0;
         while (start < segments.Count)
         {
@@ -505,9 +513,27 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
                 end++;
             }
 
-            var inner = Formatted(segments.GetRange(start, end - start), level + 1);
-            output.Append(on ? Wrap(inner, level) : inner);
+            var group = segments.GetRange(start, end - start);
+            pieces.Add((Formatted(group, level + 1), on, group.Any(segment => segment.Italic != group[0].Italic)));
             start = end;
+        }
+
+        var output = new StringBuilder();
+        for (var index = 0; index < pieces.Count; index++)
+        {
+            var (inner, on, mixed) = pieces[index];
+            if (!on)
+            {
+                output.Append(inner);
+                continue;
+            }
+
+            // Asterisks side by side form one delimiter run, which reads as written only where one emphasis lies wholly
+            // inside another (***x***): next to a neighbour's marker, or around italics that cover a part, the element.
+            var touches = level < 2 && inner.Length > 0 && ((inner[0] == '*' || inner[^1] == '*') && mixed
+                || (!char.IsWhiteSpace(inner[0]) && output.Length > 0 && output[^1] == '*')
+                || (!char.IsWhiteSpace(inner[^1]) && index + 1 < pieces.Count && pieces[index + 1].Inner.StartsWith('*')));
+            output.Append(Wrap(inner, level, touches));
         }
 
         return output.ToString();
@@ -517,7 +543,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     /// Emphasis markers around the text, with its outer spaces outside them; where Markdown would not take the markers as
     /// emphasis (punctuation at an end, a line break inside), the HTML element instead.
     /// </summary>
-    private static string Wrap(string inner, int level)
+    private static string Wrap(string inner, int level, bool element)
     {
         var core = inner.Trim(' ', '\t');
         if (core.Length == 0)
@@ -536,13 +562,13 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
         // Nested asterisks (***x***) form one delimiter run and are fine; other punctuation next to a marker, ~ too
         // (x**~~a~~**), may keep it from being emphasis.
         static bool Safe(string text, int index) => text[index] == '*' || !MarkdownSyntax.IsPunctuation(text, index);
-        var plain = Safe(core, 0) && Safe(core, core.Length - 1) && !core.Contains('\n', StringComparison.Ordinal);
+        var plain = !element && Safe(core, 0) && Safe(core, core.Length - 1) && !core.Contains('\n', StringComparison.Ordinal);
         return plain ? lead + marker + core + marker + trail : $"{lead}<{tag}>{core}</{tag}>{trail}";
     }
 
     private string Code(string text)
     {
-        text = text.Replace('\n', ' ');
+        text = text.Replace('\n', ' ').Replace('\r', ' ');
         if (text.Length == 0)
         {
             return string.Empty;
@@ -551,7 +577,8 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
         if (_inCell && text.Contains('|', StringComparison.Ordinal))
         {
             // GFM unescapes \| in a cell before code is read, so a backslash before a pipe could not be kept in a code span.
-            return "<code>" + System.Net.WebUtility.HtmlEncode(text).Replace("|", "&#124;", StringComparison.Ordinal) + "</code>";
+            // Between the tags Markdown still applies (a backslash, an asterisk): the text is escaped like any other.
+            return "<code>" + Escape(text) + "</code>";
         }
 
         var ticks = new string('`', LongestRun(text, '`') + 1);
@@ -573,7 +600,8 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     private string Escape(string text)
     {
         // A ! at the end could make a following link an image.
-        var escaped = Special().Replace(text.Replace("\r\n", "\n", StringComparison.Ordinal), "\\$0").Replace("\n", "\\\n", StringComparison.Ordinal);
+        // A lone carriage return ends a line in Markdown too: left as it is, the text after it could start a block.
+        var escaped = Special().Replace(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), "\\$0").Replace("\n", "\\\n", StringComparison.Ordinal);
 
         // Plain text that looks like a link stays text: an escaped character interrupts an autolink.
         escaped = _inLink ? escaped : AutolinkTrigger().Replace(escaped, "\\$0");
@@ -584,7 +612,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
     {
         var angle = target.Any(c => c <= ' ' || c is '(' or ')' or '<' or '>' or '\\');
         var escaped = angle
-            ? target.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("<", "\\<", StringComparison.Ordinal).Replace(">", "\\>", StringComparison.Ordinal).Replace("\n", "%0A", StringComparison.Ordinal)
+            ? target.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("<", "\\<", StringComparison.Ordinal).Replace(">", "\\>", StringComparison.Ordinal).Replace("\n", "%0A", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal)
             : target;
 
         // A character reference in a target would be decoded when read: its & is escaped.
