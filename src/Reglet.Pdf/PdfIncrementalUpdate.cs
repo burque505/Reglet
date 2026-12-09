@@ -18,6 +18,7 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
     private readonly HashSet<int> _reserved = [];
     private readonly Dictionary<int, long> _offsets = [];
     private int _next;
+    private long _bytes;
 
     /// <summary>
     /// prepares an update for the loaded file. The catalog must be reachable. An encrypted file (opened with its
@@ -38,7 +39,16 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
         // An encrypted file: the appended strings and streams are encrypted with its key and method (ADR-0052).
         _encryptor = file.IsEncrypted ? file.Encryptor : null;
         _existing = existing;
-        _next = (int)(file.Trailer.Get("Size") is PdfInteger size ? size.Value : 1);
+
+        // Above every object the file has: /Size may be missing (a rebuilt trailer) or smaller than the cross-reference
+        // table, and a new object with a number in use would replace that object.
+        var next = Math.Max(file.Trailer.Get("Size") is PdfInteger size ? size.Value : 1, file.HighestObjectNumber + 1L);
+        if (next > int.MaxValue - 1_000_000)
+        {
+            throw new DocumentValidationException("The PDF leaves no free object numbers; an incremental update is not possible.");
+        }
+
+        _next = (int)next;
         PreviousOffset = FindStartXref(existing);
     }
 
@@ -51,6 +61,11 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
     /// <summary>Reserves a new object number above the previous ones.</summary>
     public int Reserve()
     {
+        if (_next == int.MaxValue)
+        {
+            throw new DocumentValidationException("The update needs more objects than a PDF can have.");
+        }
+
         var number = _next++;
         _reserved.Add(number);
         return number;
@@ -70,7 +85,7 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
         body(tokens);
         tokens.SuppressEncryption = true;
         tokens.WriteRaw("\nendobj\n");
-        _objects.Add((number, buffer.ToArray()));
+        Add(number, buffer.ToArray());
     }
 
     /// <summary>Writes a prepared object body (<c>&lt;n&gt; 0 obj</c> is added) as a new revision.</summary>
@@ -87,7 +102,19 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
         tokens.WriteRaw(number.ToString(CultureInfo.InvariantCulture) + " 0 obj\n");
         buffer.Write(body);
         tokens.WriteRaw("\nendobj\n");
-        _objects.Add((number, buffer.ToArray()));
+        Add(number, buffer.ToArray());
+    }
+
+    /// <summary>Keeps an object; the update as a whole is bounded like a decoded stream, whatever the file asks for.</summary>
+    private void Add(int number, byte[] body)
+    {
+        _bytes += body.Length;
+        if (_bytes > ReaderGuard.MaxDecodedBytes)
+        {
+            throw new DocumentValidationException("The update of the PDF exceeds the size limit.");
+        }
+
+        _objects.Add((number, body));
     }
 
     /// <summary>the absolute offset of an object in the completed file (after <see cref="Complete"/>).</summary>
@@ -112,7 +139,7 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
             + " >>\nstream\n");
         buffer.Write(data);
         tokens.WriteRaw("\nendstream\nendobj\n");
-        _objects.Add((number, buffer.ToArray()));
+        Add(number, buffer.ToArray());
     }
 
     /// <summary>

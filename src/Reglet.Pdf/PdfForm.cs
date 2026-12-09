@@ -117,13 +117,21 @@ public static class PdfForm
     /// <c>true</c>/<c>false</c> (or an on state) of a check box, the export value of a radio button.
     /// </param>
     /// <param name="options">Fonts to embed for values outside WinAnsi; null for Helvetica only.</param>
-    /// <returns>What could not be filled.</returns>
+    /// <returns>What could not be filled, and whether the file is signed or certified (the values then are changes after the signature).</returns>
+    /// <exception cref="ArgumentException">A value is null.</exception>
     /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form, or is encrypted and the password is wrong.</exception>
     public static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values, PdfFormFillOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(values);
+
+        // Checked here: inside the guard a wrong argument would be reported as a damaged file.
+        if (values.Any(entry => entry.Value is null))
+        {
+            throw new ArgumentException("A value is null; fill an empty string to clear a field.", nameof(values));
+        }
+
         var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
         var (result, warnings) = ReaderGuard.Run("PDF", () => PdfFormEditor.Fill(bytes, values, options ?? new PdfFormFillOptions()));
         destination.Write(result);
@@ -140,7 +148,7 @@ public static class PdfForm
     /// Fonts for the values of fields that have no appearance of their own (the form leaves them to the viewer) and
     /// are drawn here; null for Helvetica only.
     /// </param>
-    /// <returns>What could not be flattened.</returns>
+    /// <returns>What could not be flattened, and whether the file is signed or certified (flattening then breaks the signature).</returns>
     /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form, or is encrypted and the password is wrong.</exception>
     public static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null, PdfFormFillOptions? options = null)
     {

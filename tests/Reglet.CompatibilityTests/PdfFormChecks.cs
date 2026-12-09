@@ -24,6 +24,7 @@ internal static class PdfFormChecks
             FillsCombsRichTextAndLists();
             FillsEncryptedForm();
             FillsReviewCases();
+            FillsAuditCases();
             FillsLegacyEncryptionForPoppler();
             RejectsMalformedFormsCleanly();
             TagsFields();
@@ -407,6 +408,102 @@ internal static class PdfFormChecks
             + string.Join(" | ", generation.Warnings.Select(warning => warning.Message)));
     }
 
+    private static void FillsAuditCases()
+    {
+        const string Page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>";
+        const string Pages = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+        static string Tail(byte[] original, byte[] result) => "\n" + Encoding.Latin1.GetString(result, original.Length, result.Length - original.Length);
+
+        // A trailer whose /Size is below the objects of the table: the new objects get numbers above all of them, not
+        // the page's.
+        var small = Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>", Pages, Page, "<< >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] >>")).Replace("/Size 6", "/Size 3", StringComparison.Ordinal));
+        var (smallFilled, smallResult) = Fill(small, new() { ["name"] = "Hello" });
+        var smallTail = Tail(small, smallFilled);
+        Require(smallResult.Warnings.Count == 0 && smallTail.Contains("\n6 0 obj\n", StringComparison.Ordinal)
+            && !smallTail.Contains("\n3 0 obj\n", StringComparison.Ordinal) && !smallTail.Contains("\n4 0 obj\n", StringComparison.Ordinal),
+            "a small /Size does not make the update replace objects");
+        Require(PdfForm.Read(new MemoryStream(smallFilled)).Fields.Single().Value == "Hello", "the form with a small /Size is filled");
+
+        // A check box whose on states are named like the words for true: the named state is set, not the first one.
+        var boxes = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>", Pages,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R 6 0 R] >>",
+            "<< /FT /Btn /T (choice) /V /Off /Kids [5 0 R 6 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [10 180 22 192] /AS /Off /AP << /N << /0 7 0 R /Off 7 0 R >> >> >>",
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [30 180 42 192] /AS /Off /AP << /N << /1 7 0 R /Off 7 0 R >> >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 12 12] /Length 0 >>\nstream\n\nendstream");
+        var (boxFilled, _) = Fill(boxes, new() { ["choice"] = "1" });
+        Require(Tail(boxes, boxFilled).Contains("/V /1", StringComparison.Ordinal), "the state \"1\" of a check box is that state");
+        var (boxTrue, _) = Fill(boxes, new() { ["choice"] = "true" });
+        Require(Tail(boxes, boxTrue).Contains("/V /0", StringComparison.Ordinal), "true is the first state of a check box");
+
+        // Two fields of one name: both get the value.
+        var twins = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 4 0 R] >> >>", Pages,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R 4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 600 300 620] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] >>");
+        var (twinsFilled, _) = Fill(twins, new() { ["name"] = "Hello" });
+        Require(PdfForm.Read(new MemoryStream(twinsFilled)).Fields.Select(field => field.Value).SequenceEqual(["Hello", "Hello"]), "fields of one name are all filled");
+
+        // One widget listed many times, among the kids and the annotations: one appearance, not one for each mention.
+        const int Times = 300;
+        var repeated = string.Join(" ", Enumerable.Repeat("5 0 R", Times));
+        var list = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>", Pages,
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [{repeated}] >>",
+            $"<< /FT /Ch /T (list) /Opt [{string.Join(" ", Enumerable.Range(0, Times).Select(index => $"(o{index})"))}] /V (o1) /Kids [{repeated}] >>",
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [100 600 300 700] >>");
+        var (listFilled, _) = Fill(list, new() { ["list"] = "o2" });
+        var (listFlat, _) = Flatten(list);
+        Require(listFilled.Length < 10 * list.Length && listFlat.Length < 10 * list.Length, $"a repeated widget is drawn once ({list.Length} -> {listFilled.Length} and {listFlat.Length} bytes)");
+
+        // A long value in a very wide multiline field: wrapped in linear time (it took twelve seconds).
+        var wide = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>", Pages, Page, "<< >>",
+            $"<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 4096 /T (note) /Rect [0 0 1000000000 50] /V ({string.Join(' ', Enumerable.Repeat("a", 80_000))}) >>");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Flatten(wide);
+        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"a long line is wrapped in linear time ({watch.ElapsedMilliseconds} ms)");
+        var (wrapped, _) = Fill(Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>", Pages, Page, "<< >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 4096 /T (note) /DA (/Helv 10 Tf 0 g) /Rect [0 0 60 100] >>"), new() { ["note"] = "aaaa bbbb cccc  dddd\neeee" });
+        var wrappedText = Encoding.Latin1.GetString(wrapped);
+        Require(wrappedText.Contains("(aaaa bbbb) Tj", StringComparison.Ordinal) && wrappedText.Contains("(cccc  dddd) Tj", StringComparison.Ordinal)
+            && wrappedText.Contains("(eeee) Tj", StringComparison.Ordinal), "a multiline value breaks at the spaces that fit");
+
+        // A null value is the caller's mistake, not a damaged file.
+        try
+        {
+            PdfForm.Fill(new MemoryStream(twins), new MemoryStream(), new Dictionary<string, string> { ["name"] = null! });
+            Require(false, "a null value is refused");
+        }
+        catch (ArgumentException exception)
+        {
+            Require(exception is not IRegletError && exception.ParamName == "values", "a null value is not reported as a damaged file");
+        }
+
+        // A certified file (/Perms /DocMDP): filling says that the values are changes after the signature.
+        var certified = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> /Perms << /DocMDP 4 0 R >> >>", Pages, Page, "<< /Type /Sig >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] >>");
+        var (_, certifiedResult) = Fill(certified, new() { ["name"] = "Hello" });
+        Require(certifiedResult.Warnings.Single().Message.Contains("signed or certified", StringComparison.Ordinal), "filling a certified form is reported");
+
+        // A signed signature field (/V): flattening the other fields changes the pages the signature covers.
+        var signed = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 4 0 R] /SigFlags 3 >> >>", Pages,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R 4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (sig) /Rect [0 0 0 0] /V << /Type /Sig >> >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /Rect [100 700 300 720] >>");
+        var (_, signedFlat) = Flatten(signed);
+        Require(signedFlat.Warnings.Single().Message.Contains("report the signature as broken", StringComparison.Ordinal), "flattening a signed form is reported");
+        var (_, untouched) = Fill(certified, new() { ["other"] = "Hello" });
+        Require(untouched.Warnings.Single().Message.Contains("no field is named", StringComparison.Ordinal), "a certified form that stays as it is has no signature warning");
+    }
+
     private static void FillsEncryptedForm()
     {
         // ADR-0052: an encrypted form is filled and flattened with its password; the update is encrypted with its key.
@@ -639,13 +736,14 @@ internal static class PdfFormChecks
 
         // Review: flattening every field keeps the signature (it is no field to draw); named, it is reported and kept.
         var (flat, all) = Flatten(bytes);
-        Require(PdfSignatureReader.Read(flat).Count == 1 && all.Warnings.Count == 0, "flattening keeps the signature");
+        Require(PdfSignatureReader.Read(flat).Count == 1 && all.Warnings.Single().Message.Contains("report the signature as broken", StringComparison.Ordinal), "flattening keeps the signature and says that it breaks");
         var signatureName = PdfForm.Read(new MemoryStream(bytes)).Fields.Single(field => field.Kind == PdfFormFieldKind.Signature).Name;
         var (_, named) = Flatten(bytes, [signatureName]);
         Require(named.Warnings.Any(warning => warning.Message.Contains("is a signature", StringComparison.Ordinal)), "a named signature is reported");
 
         // A form field updated after signing: the signature stays valid over its revision.
-        var (filled, _) = Fill(bytes, new() { ["name"] = "Ada" });
+        var (filled, afterSigning) = Fill(bytes, new() { ["name"] = "Ada" });
+        Require(afterSigning.Warnings.Any(warning => warning.Message.Contains("changes after the signature", StringComparison.Ordinal)), "filling a signed form is reported");
         Require(PdfSignatureReader.Read(filled).Single().IsValid && PdfForm.Read(new MemoryStream(filled)).Fields.Single(field => field.Name == "name").Value == "Ada", "filled after signing");
     }
 

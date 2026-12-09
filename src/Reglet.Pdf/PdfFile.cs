@@ -17,6 +17,9 @@ internal sealed class PdfFile
     private long _objectStreamBytes;
     private Dictionary<int, int>? _scannedOffsets;
     private PdfDecryptor? _decryptor;
+
+    /// <summary>The highest object number of the cross-reference table, 0 without objects.</summary>
+    internal int HighestObjectNumber => Math.Max(_offsets.Keys.DefaultIfEmpty().Max(), _compressed.Keys.DefaultIfEmpty().Max());
     private PdfDictionary? _encryptDictionary;
     private string? _password;
     private int _encryptObjectNumber = -1;

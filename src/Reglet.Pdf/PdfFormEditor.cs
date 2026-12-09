@@ -227,11 +227,14 @@ internal sealed class PdfAcroFormTree
         }
         else
         {
+            // A widget listed twice is one widget: each gets an appearance of its own when the field is filled.
+            var listed = new HashSet<int>();
             foreach (var kid in kids)
             {
-                if (_file.Dictionary(kid) is { } widget)
+                int? kidNumber = kid is PdfReference widgetReference ? widgetReference.ObjectNumber : null;
+                if ((kidNumber is not { } repeated || listed.Add(repeated)) && _file.Dictionary(kid) is { } widget)
                 {
-                    field.Widgets.Add(new Widget(kid is PdfReference widgetReference ? widgetReference.ObjectNumber : null, widget));
+                    field.Widgets.Add(new Widget(kidNumber, widget));
                 }
             }
         }
@@ -266,6 +269,7 @@ internal sealed class PdfFormEditor
     private PdfFormEditor(byte[] bytes, List<string> warnings, PdfFormFillOptions options, bool flatten)
     {
         _options = options;
+        _flatten = flatten;
         _original = bytes;
         _file = PdfFile.Load(bytes, options.Password);
 
@@ -301,17 +305,20 @@ internal sealed class PdfFormEditor
             warnings.Add($"PDF: the font family \"{family}\" is not in the fonts of the options; values are drawn without it.");
         }
 
-        var fields = editor._tree.Fields.GroupBy(field => field.Name, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        // Fields of one name are one field to the form's user (ISO 32000-1, 12.7.3.2): each gets the value.
+        var fields = editor._tree.Fields.ToLookup(field => field.Name, StringComparer.Ordinal);
         foreach (var (name, value) in values)
         {
-            if (!fields.TryGetValue(name, out var field))
+            if (!fields.Contains(name))
             {
                 warnings.Add($"PDF: no field is named \"{name}\"; its value is not filled.");
                 continue;
             }
 
-            ArgumentNullException.ThrowIfNull(value, nameof(values));
-            editor.FillField(field, value);
+            foreach (var field in fields[name])
+            {
+                editor.FillField(field, value);
+            }
         }
 
         editor.DropXfa();
@@ -470,8 +477,9 @@ internal sealed class PdfFormEditor
     private void FillCheckBox(PdfAcroFormTree.Field field, string value)
     {
         var states = field.Widgets.Select(widget => PdfAcroFormTree.Field.OnState(_file, widget)).OfType<string>().ToList();
-        var on = value.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on" or "x" ? states.FirstOrDefault()
-            : states.FirstOrDefault(state => state == value);
+        // A state of the box first: boxes with the states "0" and "1" exist, and "1" then means that state.
+        var on = states.FirstOrDefault(state => state == value)
+            ?? (value.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on" or "x" ? states.FirstOrDefault() : null);
         if (on is null && value.Trim().ToLowerInvariant() is not ("false" or "0" or "no" or "off" or ""))
         {
             _warnings.Add($"PDF: \"{value}\" is no state of the check box \"{field.Name}\" (true, false or {string.Join(", ", states)}); it is not filled.");
@@ -822,24 +830,35 @@ internal sealed class PdfFormEditor
     private static List<string> Wrap(string text, double width, Func<string, double> measure)
     {
         var lines = new List<string>();
+        var space = measure(" ");
         foreach (var paragraph in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            var line = string.Empty;
+            // The width of the line is kept, not measured again for each word: a long line in a wide field stays linear.
+            var line = new StringBuilder();
+            var lineWidth = 0.0;
             foreach (var word in paragraph.Split(' '))
             {
-                var candidate = line.Length == 0 ? word : line + " " + word;
-                if (line.Length > 0 && measure(candidate) > width)
+                var wordWidth = measure(word);
+                if (line.Length > 0 && lineWidth + space + wordWidth > width)
                 {
-                    lines.Add(line);
-                    line = word;
+                    lines.Add(line.ToString());
+                    line.Clear().Append(word);
+                    lineWidth = wordWidth;
                 }
                 else
                 {
-                    line = candidate;
+                    if (line.Length > 0)
+                    {
+                        line.Append(' ');
+                        lineWidth += space;
+                    }
+
+                    line.Append(word);
+                    lineWidth += wordWidth;
                 }
             }
 
-            lines.Add(line);
+            lines.Add(line.ToString());
         }
 
         return lines;
@@ -917,7 +936,7 @@ internal sealed class PdfFormEditor
             var next = 0;
             var drawing = new StringBuilder("Q\n");
             var forms = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
-            foreach (var number in annotations.OfType<PdfReference>().Select(reference => reference.ObjectNumber).Where(ours.Contains))
+            foreach (var number in annotations.OfType<PdfReference>().Select(reference => reference.ObjectNumber).Where(ours.Contains).Distinct())
             {
                 var (field, widget) = widgets[number];
                 if (Appearance(field, widget) is { } form)
@@ -1170,6 +1189,7 @@ internal sealed class PdfFormEditor
         => (_changes.TryGetValue(number, out var changes) ? changes : _changes[number] = [])[key] = value;
 
     private readonly byte[] _original;
+    private readonly bool _flatten;
 
     private byte[] Complete()
     {
@@ -1177,6 +1197,15 @@ internal sealed class PdfFormEditor
         if (_changes.Count == 0 && _embedded.Count == 0)
         {
             return _original;
+        }
+
+        // The signed bytes stay, but the update changes what the signature covered: said here, not found in a viewer.
+        if (_file.Dictionary(_file.Dictionary(_file.Trailer.Get("Root"))?.Get("Perms"))?.Get("DocMDP") is not null
+            || _tree.Fields.Any(field => field.Kind == PdfFormFieldKind.Signature && field.Value is not null))
+        {
+            _warnings.Add(_flatten
+                ? "PDF: the file is signed or certified; flattening changes its pages, so viewers will report the signature as broken."
+                : "PDF: the file is signed or certified; the filled values are changes after the signature, which viewers report and a certification or a field lock may forbid.");
         }
 
         foreach (var embedded in _embedded.Values)
