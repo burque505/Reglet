@@ -72,6 +72,11 @@ internal static class MergeDataSourceChecks
         Require(rows.Count == 2, "XML: two rows are read.");
         Require(rows[0]["name"] == "Ada", "XML: a child element is a field.");
         Require(rows[1]["id"] == "2", "XML: an attribute is a field.");
+
+        // A default namespace: the row element is found by its local name, as the fields are.
+        using var qualified = new StringReader("<data xmlns=\"urn:x\"><group><row><Name>Ann</Name></row></group></data>");
+        var named = MergeDataSource.FromXml(qualified, "row");
+        Require(named.Count == 1 && named[0]["Name"] == "Ann", "XML: a named row element in a default namespace is found.");
     }
 
     private static void ReadsJson()

@@ -95,9 +95,10 @@ public static class MergeDataSource
         }
 
         var root = document.Root ?? throw new InvalidDataException("The XML data source is empty.");
+        // By local name, as the fields are read: a default namespace of the file does not hide the rows.
         var rows = rowElement is null
             ? root.Elements().ToList()
-            : root.Descendants(rowElement).ToList();
+            : root.Descendants().Where(element => element.Name.LocalName == rowElement || element.Name.ToString() == rowElement).ToList();
 
         var result = new List<IReadOnlyDictionary<string, string?>>();
         foreach (var element in rows)
