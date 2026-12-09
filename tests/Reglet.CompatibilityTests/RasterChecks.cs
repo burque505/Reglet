@@ -110,9 +110,13 @@ internal static partial class RasterChecks
         Require(square.Is(30, 60, 255, 0, 0) && square.Is(5, 60, 255, 255, 255) && square.Is(30, 30, 255, 255, 255), "a filled square");
         Require(square.Image.Width == 100 && square.Image.Height == 100, "one pixel a unit at 72 dpi");
 
-        // Half a pixel covered is half the colour.
-        var half = Draw("0 g 10.5 10 50 50 re f");
+        // Half a pixel covered is half the colour; a filled rectangle's edges are rounded to the pixels instead (poppler's
+        // stroke adjustment on the page: 10.5 to 11, 90.7 to 91).
+        var half = Draw("0 g 10.5 10 m 60 10 l 60 60 l 10.5 60 l 10.5 30 l h f");
         Require(half.Is(10, 60, 128, 128, 128, 3) && half.Is(11, 60, 0, 0, 0), $"anti-aliased edge {half[10, 60]}");
+        var snapped = Draw("0 g 10.5 10 50 50 re f 70.3 10 20.4 50.6 re f");
+        Require(snapped.Is(10, 60, 255, 255, 255) && snapped.Is(11, 60, 0, 0, 0) && snapped.Is(69, 60, 255, 255, 255) && snapped.Is(70, 60, 0, 0, 0)
+            && snapped.Is(90, 60, 0, 0, 0) && snapped.Is(91, 60, 255, 255, 255) && snapped.Is(80, 38, 255, 255, 255) && snapped.Is(80, 39, 0, 0, 0), "a filled rectangle on whole pixels");
 
         // Two squares turning the same way: non-zero fills the inner one, even-odd leaves it out.
         const string rings = "10 10 80 80 re 30 30 40 40 re";

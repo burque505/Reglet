@@ -4,15 +4,12 @@ namespace Reglet;
 /// Shadings and patterns (ADR-0053 phase 7c, second step): the sh operator and shading patterns of all seven types,
 /// tiling patterns (coloured and uncoloured), for fills, strokes and text. As poppler's Splash does, an axial, radial or
 /// function-based shading takes its colour at each pixel's corner mapped back into shading space; meshes are filled
-/// triangle by triangle, every pixel each touches (patches cut into triangles first); a tiling pattern's cell is drawn
-/// once into a tile at the page's resolution and repeated.
+/// triangle by triangle, every pixel each touches (patches cut into triangles first); tiling patterns are laid out as
+/// poppler lays them out (see PdfPagePainter.Tiling.cs).
 /// </summary>
 internal sealed partial class PdfPagePainter
 {
     private const int MaxPatternDepth = 3;
-
-    /// <summary>The pixels one pattern tile may have.</summary>
-    private const long MaxTilePixels = 4_000_000;
 
     /// <summary>The bytes of pattern tiles and shading buffers one page keeps for reuse.</summary>
     private const long MaxPatternCacheBytes = 64L * 1024 * 1024;
@@ -119,8 +116,12 @@ internal sealed partial class PdfPagePainter
         }
     }
 
-    /// <summary>The fill's or stroke's pattern as a colour source, or null (with a warning) when it cannot be drawn.</summary>
-    private PixelSource? PatternSource(bool fill)
+    /// <summary>
+    /// The fill's or stroke's pattern as a colour source over the device box <paramref name="area"/> (the clip's box
+    /// with the shape's) and the pixels of <paramref name="pixels"/> (the area if not given), or null (with a warning)
+    /// when it cannot be drawn.
+    /// </summary>
+    private PixelSource? PatternSource(bool fill, (double X0, double Y0, double X1, double Y1) area, (double X0, double Y0, double X1, double Y1)? pixels = null)
     {
         var (value, color) = fill ? (_state.FillPattern, _state.FillPatternColor) : (_state.StrokePattern, _state.StrokePatternColor);
         var stream = _file.GetStream(value);
@@ -143,17 +144,21 @@ internal sealed partial class PdfPagePainter
             return null;
         }
 
+        // A tiling pattern is drawn for the area each time (poppler lays its tiles out from the clip's box).
+        var type = _file.Integer(dictionary.Get("PatternType"));
+        if (type == 1)
+        {
+            return stream is null || PopplerPattern(Matrix(dictionary.Get("Matrix")) ?? Affine.Identity, _state.PatternBase, _state.Ctm) is not { } device
+                ? null
+                : TileSource(stream, device.Pattern, device.Inverse, color, area, pixels ?? area, CellState(fill));
+        }
+
         if (_patternCache.TryGetValue(dictionary, out var cached) && cached.Matrix == matrix && cached.Color == color && Covers(cached.Source))
         {
             return cached.Source;
         }
 
-        PixelSource? source = _file.Integer(dictionary.Get("PatternType")) switch
-        {
-            1 when stream is not null => TileSource(stream, matrix, color),
-            2 => WithBackground(dictionary.Get("Shading"), ShadingSource(dictionary.Get("Shading"), matrix)),
-            _ => null,
-        };
+        var source = type == 2 ? WithBackground(dictionary.Get("Shading"), ShadingSource(dictionary.Get("Shading"), matrix)) : null;
         if (source is null)
         {
             return null;
@@ -161,6 +166,16 @@ internal sealed partial class PdfPagePainter
 
         Keep(dictionary, matrix, color, source);
         return source;
+    }
+
+    /// <summary>
+    /// The state a tiling pattern's cell starts in when drawn as a form: poppler's Gfx draws it in the filling state, its
+    /// colours black, the line width 0 for a fill.
+    /// </summary>
+    private Func<GraphicsState> CellState(bool fill)
+    {
+        var (width, cap, join, miter, dashes, phase) = (fill ? 0 : _state.LineWidth, _state.Cap, _state.Join, _state.MiterLimit, _state.Dashes, _state.DashPhase);
+        return () => new GraphicsState { LineWidth = width, Cap = cap, Join = join, MiterLimit = miter, Dashes = dashes, DashPhase = phase };
     }
 
     /// <summary>A shading pattern's shading with its /Background where the shading paints nothing, as poppler fills it.</summary>
@@ -897,87 +912,8 @@ internal sealed partial class PdfPagePainter
         }
     }
 
-    /// <summary>A tiling pattern: its cell drawn into a tile (one period, the neighbours' overlap included) and repeated.</summary>
-    private PixelSource? TileSource(PdfStreamValue stream, Affine matrix, (double R, double G, double B)? color)
-    {
-        var dictionary = stream.Dictionary;
-        var paintType = _file.Integer(dictionary.Get("PaintType")) ?? 1;
-        var box = Numbers(dictionary.Get("BBox"), 4);
-        var xStep = Math.Abs(_file.Number(dictionary.Get("XStep")) ?? 0);
-        var yStep = Math.Abs(_file.Number(dictionary.Get("YStep")) ?? 0);
-        if (box is null || !double.IsFinite(xStep) || !double.IsFinite(yStep) || xStep < 1e-6 || yStep < 1e-6 || (paintType == 2 && color is null))
-        {
-            _warn("PDF raster: a pattern that cannot be read is left out.");
-            return null;
-        }
-
-        if (_patternDepth >= MaxPatternDepth)
-        {
-            _warn("PDF raster: patterns nested more than three deep are left out.");
-            return null;
-        }
-
-        // The tile at the page's resolution along each axis of the pattern, within the pixel limit.
-        var scaleX = Math.Sqrt(matrix.A * matrix.A + matrix.B * matrix.B);
-        var scaleY = Math.Sqrt(matrix.C * matrix.C + matrix.D * matrix.D);
-        var tileWidth = Math.Clamp(Math.Ceiling(xStep * scaleX), 1, MaxTilePixels);
-        var tileHeight = Math.Clamp(Math.Ceiling(yStep * scaleY), 1, MaxTilePixels);
-        if (tileWidth * tileHeight > MaxTilePixels)
-        {
-            var shrink = Math.Sqrt(MaxTilePixels / (tileWidth * tileHeight));
-            (tileWidth, tileHeight) = (Math.Max(1, Math.Floor(tileWidth * shrink)), Math.Max(1, Math.Floor(tileHeight * shrink)));
-        }
-
-        var (width, height) = ((int)tileWidth, (int)tileHeight);
-        var (bx0, by0, bx1, by1) = (Math.Min(box[0], box[2]), Math.Min(box[1], box[3]), Math.Max(box[0], box[2]), Math.Max(box[1], box[3]));
-        if (!(bx1 > bx0) || !(by1 > by0))
-        {
-            // A box of no area: the cell paints nothing.
-            return null;
-        }
-
-        Spend((long)width * height);
-        var tile = new PdfPagePainter(this, width, height);
-        var device = new Affine(width / xStep, 0, 0, height / yStep, 0, 0);
-        var content = _file.DecodeStream(stream);
-        var resources = _file.Dictionary(dictionary.Get("Resources"));
-
-        // Each copy of the cell whose box reaches into the period [0, XStep) × [0, YStep): at most 8 along each axis
-        // (a box much larger than the step is cut to the copies nearest the cell).
-        var (iFrom, iTo) = (Copies(-bx1 / xStep, true), Copies((xStep - bx0) / xStep, false));
-        var (jFrom, jTo) = (Copies(-by1 / yStep, true), Copies((yStep - by0) / yStep, false));
-        static long Copies(double value, bool low) => (long)Math.Clamp(low ? Math.Floor(value) : Math.Ceiling(value), -4, 4);
-        var copies = 0;
-        for (var i = iFrom; i <= iTo; i++)
-        {
-            for (var j = jFrom; j <= jTo; j++)
-            {
-                if (bx1 + i * xStep <= 0 || bx0 + i * xStep >= xStep || by1 + j * yStep <= 0 || by0 + j * yStep >= yStep)
-                {
-                    continue;
-                }
-
-                copies++;
-                Spend(10_000 + content.Length + (long)width * height);
-                tile.RunTile(content, resources, device.After(new Affine(1, 0, 0, 1, i * xStep, j * yStep)), (bx0, by0, bx1, by1), _depth + 1);
-                if (_stopped)
-                {
-                    return null;
-                }
-            }
-        }
-
-        if (Inverse(matrix) is not { } inverse)
-        {
-            return null;
-        }
-
-        (int, int, int)? fixedColor = paintType == 2 && color is { } c ? ((int)(Channel(c.R) + 0.5f), (int)(Channel(c.G) + 0.5f), (int)(Channel(c.B) + 0.5f)) : null;
-        return new Tiled(tile._pixels, tile._alpha, width, height, inverse, xStep, yStep, fixedColor) { Bytes = (long)width * height * 4 };
-    }
-
-    /// <summary>A tile's cell: a fresh state in pattern space, clipped to the pattern's box.</summary>
-    private void RunTile(byte[] content, PdfDictionary? resources, Affine device, (double X0, double Y0, double X1, double Y1) box, int depth)
+    /// <summary>A tile's cell: a fresh state in pattern space, clipped to the pattern's box if one is given.</summary>
+    private void RunTile(byte[] content, PdfDictionary? resources, Affine device, (double X0, double Y0, double X1, double Y1)? box, int depth, GraphicsState? start = null)
     {
         if (depth >= MaxFormDepth)
         {
@@ -986,62 +922,16 @@ internal sealed partial class PdfPagePainter
         }
 
         ReaderGuard.EnsureStack();
-        _state = new GraphicsState { Ctm = device, PatternBase = device };
+        _state = start ?? new GraphicsState();
+        (_state.Ctm, _state.PatternBase) = (device, device);
         _path = new RasterPath();
-        _path.Rectangle(box.X0, box.Y0, box.X1 - box.X0, box.Y1 - box.Y0);
-        _pendingClip = false;
-        EndPath();
-        Execute(content, resources, depth);
-    }
-
-    /// <summary>
-    /// A tile repeated: each pixel samples it bilinearly (wrapping around), so that a turned tile's edges are smoothed as
-    /// poppler smooths the tile image it draws; where the tile's pixels meet the page's, the sample is the tile's own.
-    /// </summary>
-    private sealed class Tiled(byte[] pixels, byte[] tileAlpha, int width, int height, Affine inverse, double xStep, double yStep, (int R, int G, int B)? color) : PixelSource
-    {
-        public override int Get(int x, int y, out int red, out int green, out int blue)
+        if (box is { } cell)
         {
-            // poppler lays its tiles one pixel row lower than the pattern's place (measured with pdftoppm).
-            var (u, v) = inverse.Apply(x + 0.5, y - 0.5);
-            var tx = u * width / xStep - 0.5;
-            var ty = v * height / yStep - 0.5;
-            var (x0, y0) = (Math.Floor(tx), Math.Floor(ty));
-            var (fx, fy) = (tx - x0, ty - y0);
-            if (!double.IsFinite(fx) || !double.IsFinite(fy))
-            {
-                (red, green, blue) = (0, 0, 0);
-                return 0;
-            }
-
-            // The four tile pixels around the point, wrapped; colours weighted by their alpha.
-            double alpha = 0, r = 0, g = 0, b = 0;
-            for (var corner = 0; corner < 4; corner++)
-            {
-                var weight = ((corner & 1) == 0 ? 1 - fx : fx) * ((corner & 2) == 0 ? 1 - fy : fy);
-                if (weight <= 1e-9)
-                {
-                    continue;
-                }
-
-                var cx = (long)(x0 + (corner & 1)) % width;
-                var cy = (long)(y0 + (corner >> 1)) % height;
-                var pixel = (cy < 0 ? cy + height : cy) * width + (cx < 0 ? cx + width : cx);
-                var a = tileAlpha[pixel] * weight;
-                alpha += a;
-                r += pixels[pixel * 3] * a;
-                g += pixels[pixel * 3 + 1] * a;
-                b += pixels[pixel * 3 + 2] * a;
-            }
-
-            if (alpha <= 0)
-            {
-                (red, green, blue) = (0, 0, 0);
-                return 0;
-            }
-
-            (red, green, blue) = color ?? ((int)(r / alpha + 0.5), (int)(g / alpha + 0.5), (int)(b / alpha + 0.5));
-            return (int)(alpha + 0.5);
+            _path.Rectangle(cell.X0, cell.Y0, cell.X1 - cell.X0, cell.Y1 - cell.Y0);
+            _pendingClip = false;
+            EndPath();
         }
+
+        Execute(content, resources, depth);
     }
 }

@@ -757,7 +757,52 @@ model that is already there.
 - **Checks:** a page of Lab fills (D65 and D50 white points, a narrow range), CalRGB and CalGray fills, a Lab stroke, a
   Lab axial shading and Lab, CalRGB, CalGray and indexed-over-Lab images is compared with poppler: mean difference
   0.012, the fills and the images to the sample but one, the shading within 1 (poppler interpolates its function
-  through a cache) and its unextended end on a pixel edge. The six raster corpora draw as before.
+  through a cache) and its unextended end on a pixel edge. The raster corpora name no CIE-based space in plain text
+  (their pages are compared again under the fourth step).
+
+## Phase 7d, fourth step: tiling patterns as poppler lays them out (2026-12-09)
+
+- **Scope:** tiling patterns were drawn from one tile sampled bilinearly at every pixel, which blurred scaled tiles
+  and put turned ones out of phase (a page of tiles at 0.7 times differed from pdftoppm by 84 on average). They are now
+  drawn by poppler's own procedure (Gfx::doTilingPatternFill, SplashOutputDev::tilingPatternFill).
+- **Decisions:** the cells come from the clip's box once the shape clips (GfxState's box: the path's points, for a
+  stroke widened by half the line width as poppler widens it), taken to pattern space by the inverse of PTM·BTM. Where
+  the step equals the pattern's box and more than four tiles are needed, one tile is drawn into a bitmap of poppler's
+  size (the pattern matrix's larger entry an axis at the output's resolution, rescaled to the cells, at most 0x800000
+  pixels and 16384 a side), unclipped and without stroke adjustment as poppler's tile Splash draws it, repeated into
+  an image as tilingBitmapSrc fills it (a coloured tile's last alpha column copied from the one before, an uncoloured
+  tile drawn grey in a fresh state and mixed with the colour, its last row past 50 taking the alpha above) and placed
+  through poppler's image matrix with Splash::drawImage's rules (no interpolation when upright; the tiling size rule
+  when turned), or copied pixel for pixel when that matrix is upright and unscaled. Otherwise each cell is drawn as a
+  form clipped to its box. Everything is drawn into a layer over the shape's pixels, which the shape's coverage then
+  paints, as poppler clips to the shape and draws. The pattern matrix is multiplied out as poppler does it,
+  PTM·BTM·CTM⁻¹ then the CTM, with each a·b + c·d fused as clang contracts it on arm64 (the pdftoppm the checks use):
+  on a turned page this leaves the upright matrix 2.6e-17 from zero and Splash draws the tiles as a turned image,
+  which the renderer must do too to match. Two rules of Splash's page drawing came with it: a filled axis-aligned
+  rectangle has its edges rounded to the pixels while stroke adjustment is on (the page; 10.5 to 11), and lines are
+  widened to a pixel only then (tiles and groups keep their width). Tiling patterns are no longer cached between
+  fills, since their layout depends on each shape's box.
+- **Limits:** the repeated image has at most 16 million pixels, larger ones go cell by cell; each cell costs 10,000
+  units and its content, the tile its pixels, the image twice its pixels, the layer its pixels.
+- **Checks:** a corpus of 16 tiling pages (scaled, enlarged, offset, flipped, sheared, turned, turned by 45°, on a
+  turned page, uncoloured, stroked, a step larger and a box larger than the period, a thin line) at 72 and 150 dpi:
+  mean difference from pdftoppm 0.0 to 3.6 (was up to 87); the rest is Splash's own edge smoothing (4 × 4 samples,
+  a gamma of 1.5, without stroke adjustment the right and bottom quarter-pixel counted), which this renderer does not
+  copy. Six of these pages join the poppler comparison (`ShadingsMatchPoppler`, mean under 4), hostile pages (a tile
+  repeated a hundred million times, 160,000 cells drawn one by one, a tile enlarged 100,000 times) end within 75 ms.
+  Over the six raster corpora 37 pages changed (with the CIE colours of the third step), 20 nearer to poppler, the
+  sum of their mean differences from 126.7 to 81.0; one is farther (1.07 to 1.90: a soft mask's rectangle, whose edge
+  Splash's smoothing covers fully, against the now rounded fill).
+- **Audit** (an independent review): one severe finding, fixed with a test: a pattern laid out from 1e19 units away
+  made the copied tiles' origin overflow and the page fail (an origin beyond 1e9 pixels now puts nothing down, and a
+  matrix that is not finite goes cell by cell, as poppler checks it). Also fixed: the layer, the tile and the image of
+  tiles count against the page's 256 MB for masks while they are made (patterns within patterns hold several); cells
+  drawn as forms start in the filling state (line width 0 for a fill, the stroke's dashes, caps and joins), as Gfx
+  draws them; a stroke's layer reaches as far as its miters and a line of no width keeps a pixel; tiles are kept for
+  the page by pattern and scale (within the 64 MB of patterns), since every fill lays its tiles out anew; a pattern's
+  rectangle is not rounded to the pixels (poppler clips to it, and clips are not adjusted). Not changed: the area takes
+  a clip mask's whole pixels, not poppler's fractional box, and a text clip's box is not taken; an uncoloured tile
+  drawn as one image ignores colours its content sets.
 
 ## Consequences
 

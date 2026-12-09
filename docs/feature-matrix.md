@@ -896,6 +896,8 @@ placed by their offsets; written on the diagram path.
 - [x] Swift port of knockout groups
 - [x] CIE-based colours (7d, third step): Lab, CalRGB and CalGray as poppler converts them without a colour profile (Bradford to D65, its sRGB matrix and curve), for fills, strokes, shadings, images (Lab over its `/Range`) and indexed tables over Lab
 - [x] Swift port of CIE-based colours
+- [x] Tiling patterns as poppler lays them out (7d, fourth step): cells from the clip's box, one tile repeated into an image through Splash's image matrix or drawn cell by cell, poppler's matrix rounding; filled rectangles on whole pixels under stroke adjustment
+- [ ] Swift port of poppler's tiling patterns
 - [ ] hinting; per-glyph vertical metrics (`/W2`); predefined CMaps other than Identity
 - [x] Swift port of 7a (`RegletImaging`)
 - [x] Swift port of 7b (with `render_pdf_page` in the Swift MCP server)

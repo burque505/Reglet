@@ -168,7 +168,7 @@ internal sealed partial class PdfPagePainter
             {
                 color = fill;
             }
-            else if ((pattern = PatternSource(fill: true)) is null)
+            else if (UnitSquare() is not { } square || (pattern = PatternSource(fill: true, square)) is null)
             {
                 return;
             }
@@ -188,6 +188,14 @@ internal sealed partial class PdfPagePainter
         {
             _stencilPattern = null;
         }
+    }
+
+    /// <summary>The image's unit square on the device, cut by the clip's box (poppler clips a stencil's pattern to it).</summary>
+    private (double X0, double Y0, double X1, double Y1)? UnitSquare()
+    {
+        var ctm = _state.Ctm;
+        (double X, double Y)[] corners = [ctm.Apply(0, 0), ctm.Apply(1, 0), ctm.Apply(0, 1), ctm.Apply(1, 1)];
+        return ClipBounds((corners.Min(point => point.X), corners.Min(point => point.Y), corners.Max(point => point.X), corners.Max(point => point.Y)));
     }
 
     /// <summary>The pattern a stencil mask being drawn paints with, if its fill is one.</summary>
@@ -771,7 +779,16 @@ internal sealed partial class PdfPagePainter
     {
         // Splash's image matrix: the unit square, its first row at the top, in device pixels.
         var ctm = _state.Ctm;
-        var mat = (A: ctm.A, B: ctm.B, C: -ctm.C, D: -ctm.D, E: ctm.C + ctm.E, F: ctm.D + ctm.F);
+        Place(source, color, interpolate, (ctm.A, ctm.B, -ctm.C, -ctm.D, ctm.C + ctm.E, ctm.D + ctm.F), tiling: false);
+    }
+
+    /// <summary>
+    /// Places the image through Splash's image matrix as Splash::drawImage does; for a tiling pattern's image (its
+    /// <paramref name="tiling"/> flag) upright placements are not interpolated and others are scaled to Splash's size
+    /// for tiles.
+    /// </summary>
+    private void Place(ImageSource source, (double R, double G, double B)? color, bool interpolate, (double A, double B, double C, double D, double E, double F) mat, bool tiling)
+    {
         var (vx0, vy0, vx1, vy1) = Visible();
         if (vx0 >= vx1 || vy0 >= vy1)
         {
@@ -797,7 +814,7 @@ internal sealed partial class PdfPagePainter
                 }
 
                 // The maps hold the visible pixels only: an image may be zoomed far beyond the page.
-                var bilinear = Bilinear(source, pixelsWide, pixelsHigh, interpolate);
+                var bilinear = !tiling && Bilinear(source, pixelsWide, pixelsHigh, interpolate);
                 var firstRow = flip ? (long)(y1 - bottom) : (long)(top - y0);
                 var columns = AxisMap.Create(source.Width, pixelsWide, (long)(left - x0), right - left, bilinear);
                 var rows = AxisMap.Create(source.Height, pixelsHigh, firstRow, bottom - top, bilinear);
@@ -825,7 +842,11 @@ internal sealed partial class PdfPagePainter
         }
 
         var (boxWidth, boxHeight) = (xMax - xMin, yMax - yMin);
-        var (width, height) = Math.Abs(mat.A) > Math.Abs(mat.B) ? (boxWidth, boxHeight) : (boxHeight, boxWidth);
+        var (width, height) = Math.Abs(mat.A) >= Math.Abs(mat.B) ? (boxWidth, boxHeight) : (boxHeight, boxWidth);
+        if (width <= 1 || height <= 1 || tiling)
+        {
+            (width, height) = (Math.Max(1, TileScale(mat.A, mat.B, mat.C, mat.D, mat.E, mat.F)), Math.Max(1, TileScale(mat.C, mat.D, mat.A, mat.B, mat.E, mat.F, height: true)));
+        }
         var direct = width * height > MaxScaledSamples || width > MaxScaledSide || height > MaxScaledSide;
         if (direct)
         {
@@ -883,6 +904,34 @@ internal sealed partial class PdfPagePainter
             return (columnMap, (int)u, rowMap, (int)v);
         });
 
+    }
+
+    /// <summary>
+    /// Splash's scaled width (or, with <paramref name="height"/>, height) of an image too thin to measure by its box, and
+    /// of a tiling pattern's: the larger extent of its side along x and y, for the height at least the shear's.
+    /// </summary>
+    private static double TileScale(double a, double b, double c, double d, double e, double f, bool height = false)
+    {
+        static double Lower(double value) => Math.Floor(value);
+        static double Upper(double value) => Math.Floor(value) + 1;
+        var t0 = a >= 0 ? Upper(a + e) - Lower(e) : Upper(e) - Lower(a + e);
+        var t1 = b >= 0 ? Upper(b + f) - Lower(f) : Upper(f) - Lower(b + f);
+        if (height)
+        {
+            // Here (a, b) is the image's second column and (c, d) its first: Splash's th terms use mat[0..3] in order.
+            var (m0, m1, m2, m3) = (c, d, a, b);
+            if (Math.Abs(m1) >= 1)
+            {
+                t0 = Math.Max(t0, m2 >= 0 ? Upper(m2) - Lower(m0 * m3 / m1) : Upper(m0 * m3 / m1) - Lower(m2));
+            }
+
+            if (Math.Abs(m0) >= 1)
+            {
+                t1 = Math.Max(t1, m3 >= 0 ? Upper(m3) - Lower(m1 * m2 / m0) : Upper(m1 * m2 / m0) - Lower(m3));
+            }
+        }
+
+        return Math.Max(t0, t1);
     }
 
     /// <summary>Whether Splash interpolates: both axes grow, by less than four times (integer quotients), or /Interpolate.</summary>

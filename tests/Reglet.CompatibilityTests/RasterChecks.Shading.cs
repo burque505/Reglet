@@ -197,6 +197,14 @@ internal static partial class RasterChecks
             [Stream("/Pattern cs /P scn 0 0 10 10 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /Pattern << /P 5 0 R >> >>")]), "a pattern painting with itself");
         Timed(Page("/Pattern cs /P scn 0 0 100 100 re f", "/Resources << /Pattern << /P 5 0 R >> >>",
             [Stream("0 0 0.001 0.001 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1000 1000] /XStep 0.001 /YStep 0.001 /Resources << >>")]), "a tiny tile with a huge box");
+        Timed(Page("/Pattern cs /P scn 0 0 100 100 re f", "/Resources << /Pattern << /P 5 0 R >> >>",
+            [Stream("0 0 0.005 0.005 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.01 0.01] /XStep 0.01 /YStep 0.01 /Resources << >>")]), "a tile repeated a hundred million times");
+        Timed(Page("/Pattern cs /P scn 0 0 100 100 re f", "/Resources << /Pattern << /P 5 0 R >> >>",
+            [Stream("0 0 0.2 0.2 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.4 0.4] /XStep 0.25 /YStep 0.25 /Resources << >>")]), "160,000 cells drawn one by one");
+        Timed(Page("/Pattern cs /P scn 0 0 100 100 re f", "/Resources << /Pattern << /P 5 0 R >> >>",
+            [Stream("0 0 10 10 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 20] /XStep 20 /YStep 20 /Matrix [100000 0 0 100000 0 0] /Resources << >>")]), "a tile a hundred thousand times enlarged");
+        Timed(Page("/Pattern cs /P scn 0 0 100 100 re f", "/Resources << /Pattern << /P 5 0 R >> >>",
+            [Stream("0 0 1 1 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 1 /YStep 1 /Matrix [2 0 0 -2 -10000000000000000000.0 0] /Resources << >>")]), "tiles laid out from 1e19 units away");
         Timed(Page(string.Concat(Enumerable.Repeat("/S sh ", 100_000)), "/Resources << /Shading << /S 5 0 R >> >>",
             ["<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [50 50 0 50 50 40] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"]), "a shading drawn 100,000 times");
 
@@ -246,34 +254,6 @@ internal static partial class RasterChecks
         }
     }
 
-    /// <summary>The share of mostly red, mostly blue and white pixels of a page.</summary>
-    private static (double Red, double Blue, double White) Shares(byte[] png)
-    {
-        var image = PdfPngDecoder.Decode(png);
-        var (red, blue, white) = (0, 0, 0);
-        var pixels = image.Samples.Length / 3;
-        for (var pixel = 0; pixel < pixels; pixel++)
-        {
-            var (r, g, b) = (image.Samples[pixel * 3], image.Samples[pixel * 3 + 1], image.Samples[pixel * 3 + 2]);
-            red += r > 160 && b < 100 && g < 100 ? 1 : 0;
-            blue += b > 160 && r < 100 && g < 100 ? 1 : 0;
-            white += r > 200 && g > 200 && b > 200 ? 1 : 0;
-        }
-
-        return ((double)red / pixels, (double)blue / pixels, (double)white / pixels);
-    }
-
-    private static byte[] PopplerPng(string pdftoppm, string file)
-    {
-        var output = Path.Combine(Path.GetDirectoryName(file)!, "poppler");
-        using (var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(pdftoppm, ["-r", "72", "-singlefile", "-png", file, output]) { RedirectStandardError = true })!)
-        {
-            process.WaitForExit();
-        }
-
-        return File.ReadAllBytes(output + ".png");
-    }
-
     /// <summary>With REGLET_PDFTOPPM set: each kind of shading and pattern close to what poppler draws.</summary>
     private static void ShadingsMatchPoppler()
     {
@@ -313,10 +293,18 @@ internal static partial class RasterChecks
                  "[/DeviceN [/Cyan /Spot] /DeviceCMYK 7 0 R]", Stream("{ 0.5 mul exch 0 exch 0 }", "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]")]),
         };
 
-        // A turned tiling pattern: poppler draws its tiles as a turned image (its own phase and smoothing), this renderer
-        // samples the tile at each pixel; the same pattern, so the same share of each colour.
-        pages = [.. pages, ("turned", "/Pattern cs /T scn 10 10 180 180 re f", "/Pattern << /T 5 0 R >>",
-            [Stream("1 0 0 rg 0 0 6 6 re f 0 0 1 rg 6 6 6 6 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 12 12] /XStep 12 /YStep 12 /Matrix [0.9 0.3 -0.3 0.9 0 0] /Resources << >>")])];
+        // Tiling patterns as poppler lays them out: turned, scaled down, uncoloured, on a turned page (where poppler's
+        // rounding leaves the pattern's matrix a hair from upright), and with a step other than the box (cell by cell).
+        string Tiles(string matrix, string box = "0 0 12 12", string step = "12", int paintType = 1, string content = "1 0 0 rg 0 0 6 6 re f 0 0 1 rg 6 6 6 6 re f")
+            => Stream(content, $"/PatternType 1 /PaintType {paintType} /TilingType 1 /BBox [{box}] /XStep {step} /YStep {step} /Matrix [{matrix}] /Resources << >>");
+        pages = [.. pages,
+            ("turned", "/Pattern cs /T scn 10 10 180 180 re f", "/Pattern << /T 5 0 R >>", [Tiles("0.9 0.3 -0.3 0.9 0 0")]),
+            ("turned45", "/Pattern cs /T scn 100 100 m 180 100 l 140 180 l h f /Pattern CS /T SCN 12 w 20 20 m 150 40 l S", "/Pattern << /T 5 0 R >>", [Tiles("0.7071 0.7071 -0.7071 0.7071 0 0")]),
+            ("scaled", "/Pattern cs /T scn 10 10 180 180 re f", "/Pattern << /T 5 0 R >>", [Tiles("0.7 0 0 0.7 0 0")]),
+            ("uncoloured", "/P cs 0.1 0.6 0.3 /T scn 10 10 180 180 re f", "/Pattern << /T 5 0 R >> /ColorSpace << /P [/Pattern /DeviceRGB] >>",
+                [Tiles("0.9 0.3 -0.3 0.9 0 0", paintType: 2, content: "0 0 6 6 re f 6 6 6 6 re f")]),
+            ("turnedpage", "q 0.866 0.5 -0.5 0.866 100 -20 cm /Pattern cs /T scn 10 10 180 180 re f Q", "/Pattern << /T 5 0 R >>", [Tiles("1 0 0 1 0 0")]),
+            ("cells", "/Pattern cs /T scn 10 10 180 180 re f", "/Pattern << /T 5 0 R >>", [Tiles("1 0 0 1 0 0", "-2 -2 14 14", content: "1 0 0 rg -2 -2 8 8 re f 0 0 1 rg 6 6 8 8 re f")])];
         foreach (var (name, content, resources, objects) in pages)
         {
             var all = new List<string>
@@ -331,18 +319,11 @@ internal static partial class RasterChecks
             var file = Path.Combine(directory.FullName, name + ".pdf");
             File.WriteAllBytes(file, Pdf([.. all]));
             var ours = PdfRasterizer.RenderPage(new MemoryStream(File.ReadAllBytes(file)), 1, new PdfRasterOptions { Resolution = 72 });
-            if (name == "turned")
-            {
-                var (mine, theirs) = (Shares(ours.Png), Shares(PopplerPng(pdftoppm, file)));
-                Console.WriteLine($"Raster: turned tiles red/blue/white {mine.Red:0.000}/{mine.Blue:0.000}/{mine.White:0.000}, poppler {theirs.Red:0.000}/{theirs.Blue:0.000}/{theirs.White:0.000}.");
-                Require(Math.Abs(mine.Red - theirs.Red) < 0.03 && Math.Abs(mine.Blue - theirs.Blue) < 0.03, "a turned tiling pattern with poppler's share of each colour");
-                directory.Delete(recursive: true);
-                continue;
-            }
-
             var mean = AgainstPoppler(pdftoppm, file, 1, ours, 72);
             Console.WriteLine($"Raster: {name} shadings against poppler, mean difference {mean:0.000} ({string.Join(" | ", ours.Warnings.Select(warning => warning.Message))}).");
-            Require(mean < 1.5, $"{name} close to poppler (mean {mean:0.000})");
+            // Tiles keep Splash's own edge smoothing (4 × 4 samples, a gamma of 1.5, no stroke adjustment), this renderer's is exact.
+            var limit = name is "turned" or "turned45" or "scaled" or "uncoloured" or "turnedpage" or "cells" ? 4 : 1.5;
+            Require(mean < limit, $"{name} close to poppler (mean {mean:0.000})");
             directory.Delete(recursive: true);
         }
     }

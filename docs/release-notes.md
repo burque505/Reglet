@@ -79,6 +79,8 @@ var pages = await DocumentRasterizer.RenderPagesAsync(document, new PdfRasterOpt
   widths: `PdfRasterOptions.FontCollection`, by default the system's fonts (read once); `FontCollection.Empty` leaves
   such text out with a warning.
 - Lab, CalRGB and CalGray colours converted as poppler converts them (Lab was drawn grey before).
+- Tiling patterns laid out as poppler lays them out: scaled and turned tiles were blurred or out of phase before.
+  Filled rectangles on the page now sit on whole pixels, as poppler's stroke adjustment puts them.
 - Images (JPEG, JPEG 2000, JBIG2 and CCITT fax decoded) with their masks, shadings of all seven types, tiling patterns, spot colours
   through their tint transforms, blend modes, soft masks and transparency groups (knockout groups too), composed as poppler draws them.
 - Documents (DOCX, ODT, HTML, RTF, Markdown or built in code) through `DocumentRasterizer`: laid out by the PDF writer,

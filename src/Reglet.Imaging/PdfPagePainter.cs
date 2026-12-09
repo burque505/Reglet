@@ -51,6 +51,9 @@ internal sealed partial class PdfPagePainter
     private long _maskBytes;
     private bool _stopped;
 
+    /// <summary>The page's device pixels a point (poppler's resolution over 72), on the root painter.</summary>
+    private double _deviceScale = 1;
+
     public PdfPagePainter(PdfFile file, int width, int height, FontCollection fonts, Action<string> warn, CancellationToken cancellationToken)
     {
         _file = file;
@@ -158,6 +161,7 @@ internal sealed partial class PdfPagePainter
     public void Run(byte[] content, PdfDictionary? resources, Affine device)
     {
         _state = new GraphicsState { Ctm = device, PatternBase = device };
+        _deviceScale = Math.Sqrt(Math.Abs(device.A * device.D - device.B * device.C));
         Execute(content, resources, depth: 0);
     }
 
@@ -739,7 +743,7 @@ internal sealed partial class PdfPagePainter
 
         if (_state.FillColor is not { } color)
         {
-            if ((source = PatternSource(fill: true)) is null)
+            if (PathBounds(_state.Ctm, 0) is not { } bounds || (source = PatternSource(fill: true, bounds)) is null)
             {
                 return;
             }
@@ -753,11 +757,23 @@ internal sealed partial class PdfPagePainter
         }
 
         _raster.Clear();
-        foreach (var (points, _) in lines)
+        if (_strokeAdjust && source is null && lines is [{ Points: var corners }] && Rectangle(corners) is { } box)
         {
-            if (points.Count > 2)
+            // Splash's stroke adjustment of a filled rectangle: each edge rounded to the pixel grid (at least a pixel wide);
+            // a pattern's fill clips instead, and clips are not adjusted.
+            var (x0, x1) = (Math.Floor(box.X0 + 0.5), Math.Floor(box.X1 + 0.5));
+            var (y0, y1) = (Math.Floor(box.Y0 + 0.5), Math.Floor(box.Y1 + 0.5));
+            (x1, y1) = (x1 == x0 ? x1 + 1 : x1, y1 == y0 ? y1 + 1 : y1);
+            _raster.AddPolygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+        }
+        else
+        {
+            foreach (var (points, _) in lines)
             {
-                _raster.AddPolygon(points);
+                if (points.Count > 2)
+                {
+                    _raster.AddPolygon(points);
+                }
             }
         }
 
@@ -780,7 +796,9 @@ internal sealed partial class PdfPagePainter
 
         if (_state.StrokeColor is not { } color)
         {
-            if ((source = PatternSource(fill: false)) is null)
+            // The cells reach the clip's box poppler takes (half the width out); the layer reaches as far as miters may.
+            if (PathBounds(ctm, _state.LineWidth) is not { } bounds
+                || (source = PatternSource(fill: false, bounds, PathBounds(ctm, Math.Max(_state.LineWidth, 1 / Math.Sqrt(Math.Abs(ctm.A * ctm.D - ctm.B * ctm.C))) * Math.Max(_state.MiterLimit, 1) + 2))) is null)
             {
                 return;
             }
@@ -796,8 +814,9 @@ internal sealed partial class PdfPagePainter
 
         // No line is thinner than one pixel (a width of 0 included), as Acrobat and poppler draw them; thinner ones would fade.
         // The widest a line can show is across the axis the mapping stretches most, the thinnest across the other.
+        // Without stroke adjustment (tiles, groups: Splash draws them without it) a line keeps its width, but for width 0.
         var minScale = Math.Abs(a * d - b * c) / maxScale;
-        var width = Math.Max(_state.LineWidth, 1 / minScale);
+        var width = _strokeAdjust || _state.LineWidth <= 0 ? Math.Max(_state.LineWidth, 1 / minScale) : _state.LineWidth;
         var budget = MaxShapePoints;
         List<List<(double X, double Y)>> outlines;
         if (width * maxScale <= 1.5 && _strokeAdjust)
@@ -850,6 +869,57 @@ internal sealed partial class PdfPagePainter
         }
 
         Paint(evenOdd: false, color, _state.StrokeAlpha, source);
+    }
+
+    /// <summary>
+    /// The clip's box once the path clips, as poppler's GfxState keeps it: the path's points through the mapping (widened
+    /// by half the line width for a stroke, by the mapping's x and y scales as poppler takes them), cut by the clip's box.
+    /// </summary>
+    private (double X0, double Y0, double X1, double Y1)? PathBounds(Affine map, double lineWidth)
+    {
+        var (x0, y0, x1, y1) = (double.PositiveInfinity, double.PositiveInfinity, double.NegativeInfinity, double.NegativeInfinity);
+        void Add((double X, double Y) point)
+        {
+            var (x, y) = map.Apply(point.X, point.Y);
+            (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
+        }
+
+        foreach (var figure in _path.Figures)
+        {
+            Add(figure.Start);
+            foreach (var (c1, c2, to, curve) in figure.Segments)
+            {
+                if (curve)
+                {
+                    Add(c1);
+                    Add(c2);
+                }
+
+                Add(to);
+            }
+        }
+
+        if (lineWidth > 0)
+        {
+            var across = 0.5 * lineWidth * Math.Max(Math.Abs(map.A), Math.Abs(map.C));
+            var down = 0.5 * lineWidth * Math.Max(Math.Abs(map.A), Math.Abs(map.D));
+            (x0, y0, x1, y1) = (x0 - across, y0 - down, x1 + across, y1 + down);
+        }
+
+        return ClipBounds((x0, y0, x1, y1));
+    }
+
+    /// <summary>A device box cut by the clip's box (the page, each clip's box), or null where nothing is left.</summary>
+    private (double X0, double Y0, double X1, double Y1)? ClipBounds((double X0, double Y0, double X1, double Y1) box)
+    {
+        var (x0, y0, x1, y1) = _state.ClipBox ?? (0, 0, _width, _height);
+        (x0, y0, x1, y1) = (Math.Max(Math.Max(x0, 0), box.X0), Math.Max(Math.Max(y0, 0), box.Y0), Math.Min(Math.Min(x1, _width), box.X1), Math.Min(Math.Min(y1, _height), box.Y1));
+        if (_state.ClipMask is { } mask)
+        {
+            (x0, y0, x1, y1) = (Math.Max(x0, mask.X), Math.Max(y0, mask.Y), Math.Min(x1, mask.X + mask.Width), Math.Min(y1, mask.Y + mask.Height));
+        }
+
+        return x0 <= x1 && y0 <= y1 ? (x0, y0, x1, y1) : null;
     }
 
     /// <summary>Paints the rasterized shape in the colour, or in the source's colours where it has them.</summary>

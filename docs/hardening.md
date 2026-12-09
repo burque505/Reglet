@@ -62,9 +62,10 @@ The readers treat every file as untrusted:
   nest 8 deep with 8 inputs and 32 outputs, are read once a page by their object (at most 256 anew for one function),
   a sampled function holds 4 million samples, a calculator program 10,000 tokens on a stack of 100, each evaluation
   costs its outputs and steps (`copy`, `index`, `roll` the values they move); a pixel painted from a shading or pattern
-  costs four units, a mesh pixel two, and past the work limit no further pixel takes a colour; a tile has 4 million
-  pixels at most and costs them once and again per copy of the cell (8 copies a side at most); a lattice row longer
-  than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; tiles and mesh buffers are kept for 64 MB a page; a pattern's tile painter shares the
+  costs four units, a mesh pixel two, and past the work limit no further pixel takes a colour; a tile bitmap has 0x800000
+  pixels and 16384 a side at most (as poppler; larger tiles are drawn cell by cell), the image of repeated tiles 16
+  million pixels, each cell drawn costs 10,000 units and its content, a tile its pixels, the image twice its pixels; a lattice row longer
+  than its data is not drawn; patterns nest 3 deep and a tile's content counts the nesting of the content using it; mesh buffers and shading patterns are kept for 64 MB a page; a pattern's tile painter shares the
   page's work and mask limits. Transparency: a group's or soft mask's buffer is its box's pixels within the buffer it
   is drawn into and counts against the page's 256 MB for masks while it is drawn; past it a group is drawn without its
   buffer and a mask is not applied, with a warning; making a buffer costs its pixels (a knockout group's twice), laying a group on the page or
