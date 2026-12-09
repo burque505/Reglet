@@ -63,7 +63,8 @@ internal sealed partial class PdfPagePainter
             (xMin, yMin, xMax, yMax) = (Math.Min(xMin, u), Math.Min(yMin, v), Math.Max(xMax, u), Math.Max(yMax, v));
         }
 
-        static int Index(double value) => (int)Math.Clamp(value, -1e9, 1e9);
+        // A cell index as a whole number, 0 for NaN (a cast of NaN differs between platforms).
+        static int Index(double value) => double.IsNaN(value) ? 0 : (int)Math.Clamp(value, -1e9, 1e9);
         var (xi0, xi1) = box[0] < box[2]
             ? (Index(Math.Ceiling((xMin - box[2]) / xStep)), Index(Math.Floor((xMax - box[0]) / xStep)) + 1)
             : (Index(Math.Ceiling((xMin - box[0]) / xStep)), Index(Math.Floor((xMax - box[2]) / xStep)) + 1);
