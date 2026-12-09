@@ -119,6 +119,7 @@ public sealed class DocumentTools(PathPolicy paths)
     public string ReadWorkbook(
         [Description("The workbook to read (.xlsx or .ods).")] string path,
         [Description("The most rows to return per sheet (default 200).")] int max_rows = 200,
+        [Description("The most characters to return (default 20000).")] int max_characters = DefaultMaxCharacters,
         CancellationToken cancellationToken = default)
     {
         var input = paths.Existing(path);
@@ -127,13 +128,20 @@ public sealed class DocumentTools(PathPolicy paths)
             ? new OdsWorkbookReader().Read(stream, cancellationToken)
             : new XlsxWorkbookReader().Read(stream, cancellationToken));
         var limit = Math.Clamp(max_rows, 1, 100_000);
+        var characters = Math.Clamp(max_characters, 100, MaxCharactersLimit);
         var text = new StringBuilder();
         foreach (var sheet in workbook.Worksheets)
         {
+            // Long cells, many sheets: nothing is built beyond what is returned.
+            if (text.Length > characters)
+            {
+                break;
+            }
+
             text.Append("## ").AppendLine(sheet.Name);
             var rows = sheet.Cells.GroupBy(cell => cell.Row).OrderBy(group => group.Key).ToList();
             var cut = false;
-            foreach (var row in rows.Take(limit))
+            foreach (var row in rows.Take(limit).TakeWhile(_ => text.Length <= characters))
             {
                 var cells = row.ToDictionary(cell => cell.Column);
                 var last = cells.Keys.Max();
@@ -160,7 +168,9 @@ public sealed class DocumentTools(PathPolicy paths)
             text.AppendLine();
         }
 
-        return text.ToString().TrimEnd();
+        return text.Length > characters
+            ? text.ToString(0, characters) + $"\n\n[… cut at {characters} characters]"
+            : text.ToString().TrimEnd();
 
         static string Shown(WorksheetCell cell)
             => (cell.Formula is { } formula && cell.Value is null ? "=" + formula : cell.GetFormattedText(CultureInfo.InvariantCulture))
@@ -239,13 +249,19 @@ public sealed class DocumentTools(PathPolicy paths)
         return Written(path, result);
     }
 
+    /// <summary>The output path, refused unless it names a file of the kind the tool writes (not a script or a dot file).</summary>
+    private static string WithExtension(string output, string extension)
+        => output.EndsWith(extension, StringComparison.OrdinalIgnoreCase) && Path.GetFileName(output).Length > extension.Length
+            ? output
+            : throw new McpException($"The output file must end in {extension}.");
+
     private static bool IsOds(string path) => path.EndsWith(".ods", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The <c>merge_pdfs</c> tool; see its description.</summary>
     [McpServerTool(Name = "merge_pdfs", OpenWorld = false), Description("Merges the pages of several PDF files into one, in the given order.")]
     public string MergePdfs(
         [Description("The PDF files to merge, in order.")] List<string> input_paths,
-        [Description("The PDF to write.")] string output_path,
+        [Description("The PDF to write (.pdf).")] string output_path,
         [Description("Replace the output file if it exists.")] bool overwrite = false)
     {
         if (input_paths is not { Count: > 0 and <= MaxMergeInputs })
@@ -254,7 +270,7 @@ public sealed class DocumentTools(PathPolicy paths)
         }
 
         var inputs = input_paths.Select(paths.Existing).ToList();
-        var output = paths.Writable(output_path, overwrite);
+        var output = WithExtension(paths.Writable(output_path, overwrite), ".pdf");
         var streams = inputs.Select(File.OpenRead).ToList();
         try
         {
@@ -280,11 +296,11 @@ public sealed class DocumentTools(PathPolicy paths)
     public string ExtractPdfPages(
         [Description("The PDF to read.")] string input_path,
         [Description("The pages, such as \"2\", \"1-3\" or \"1-3,7,5\".")] string pages,
-        [Description("The PDF to write.")] string output_path,
+        [Description("The PDF to write (.pdf).")] string output_path,
         [Description("Replace the output file if it exists.")] bool overwrite = false)
     {
         var input = paths.Existing(input_path);
-        var output = paths.Writable(output_path, overwrite);
+        var output = WithExtension(paths.Writable(output_path, overwrite), ".pdf");
         var list = PageList(pages);
         using var source = File.OpenRead(input);
         WriteFile(output, destination =>
@@ -299,14 +315,14 @@ public sealed class DocumentTools(PathPolicy paths)
     [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, ODT, HTML, Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
     public string RenderPage(
         [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf or .txt).")] string input_path,
-        [Description("The PNG to write.")] string output_path,
+        [Description("The PNG to write (.png).")] string output_path,
         [Description("The page, counted from 1.")] int page = 1,
         [Description("Pixels an inch, 1 to 600 (96 shows the page as a screen does at 100 %).")] double resolution = 96,
         [Description("Replace the output file if it exists.")] bool overwrite = false,
         CancellationToken cancellationToken = default)
     {
         var input = paths.Existing(input_path);
-        var output = paths.Writable(output_path, overwrite);
+        var output = WithExtension(paths.Writable(output_path, overwrite), ".png");
         if (!(resolution is >= 1 and <= 600))
         {
             throw new McpException("The resolution must be between 1 and 600 pixels an inch.");

@@ -78,10 +78,19 @@ try
     Check(odsSheet == sheet, $"create_workbook and read_workbook give the same for .ods as for .xlsx:\n{odsSheet}");
     Check(tools.ValidateFile("sums.ods").Contains("ODS: valid", StringComparison.Ordinal), "The ODS workbook is valid.");
 
+    // Long cells: read_workbook returns at most max_characters and says that it cut.
+    await tools.CreateWorkbookAsync("long.xlsx", [new SheetInput { Name = "Long", Rows = [.. Enumerable.Range(0, 30).Select(_ => Enumerable.Repeat(new string('A', 2000), 5).ToList<string?>())] }]);
+    var longSheet = tools.ReadWorkbook("long.xlsx");
+    Check(longSheet.Length < 20_100 && longSheet.EndsWith("[… cut at 20000 characters]", StringComparison.Ordinal), $"read_workbook cuts long sheets with a note ({longSheet.Length} characters).");
+    Check(tools.ReadWorkbook("long.xlsx", max_characters: 100).EndsWith("[… cut at 100 characters]", StringComparison.Ordinal), "read_workbook takes max_characters.");
+
     tools.MergePdfs(["report.pdf", "report.pdf"], "both.pdf");
     var pages = DocumentReader.ReadPdfPages(File.OpenRead(Path.Combine(root.FullName, "both.pdf"))).Count;
     tools.ExtractPdfPages("both.pdf", $"2-{pages}", "rest.pdf");
     Check(DocumentReader.ReadPdfPages(File.OpenRead(Path.Combine(root.FullName, "rest.pdf"))).Count == pages - 1, "merge_pdfs and extract_pdf_pages.");
+    Throws(() => tools.MergePdfs(["report.pdf"], "hook.sh"), "must end in .pdf", "merge_pdfs writes .pdf only.");
+    Throws(() => tools.ExtractPdfPages("both.pdf", "1", ".pdf"), "must end in .pdf", "extract_pdf_pages writes a named .pdf only.");
+    Throws(() => tools.RenderPage("report.pdf", ".gitignore", overwrite: true), "must end in .png", "render_page writes .png only.");
     var rendered = tools.RenderPage("report.pdf", "page.png", page: 1, resolution: 50);
     var png = File.ReadAllBytes(Path.Combine(root.FullName, "page.png"));
     Check(rendered.StartsWith("Wrote ", StringComparison.Ordinal) && png.AsSpan(1, 3).SequenceEqual("PNG"u8), "render_page writes a PNG: " + rendered);
