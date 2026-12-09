@@ -44,28 +44,33 @@ internal static class MarkdownTable
     }
 
     /// <summary>Turns the collected lines of a table into rows and cells; a row has as many cells as the header.</summary>
-    internal static void Build(MarkdownNode table)
+    /// <param name="table">The table block.</param>
+    /// <param name="cells">The cells of all tables of the document so far; this table's are added.</param>
+    internal static void Build(MarkdownNode table, ref long cells)
     {
         // The delimiter row leaves an empty line behind; a blank line would have ended the table.
         var lines = table.Content.ToString().Split('\n').Where(line => line.Trim(' ', '\t').Length > 0).ToArray();
         var columns = table.Alignments.Count;
 
         // Short rows are filled up to the header: a wide header times many rows must stay within the cell limit.
-        if ((long)columns * lines.Length > ResourceLimits.Default.MaxTableCells)
+        // Counted over the document: many tables of the allowed size would take as much memory as one far past it.
+        cells += (long)columns * lines.Length;
+        if (cells > ResourceLimits.Default.MaxTableCells)
         {
-            throw new DocumentValidationException("The Markdown table has too many cells.", "input");
+            throw new DocumentValidationException("The Markdown tables have too many cells.", "input");
         }
+
         for (var index = 0; index < lines.Length; index++)
         {
             var row = new MarkdownNode(MarkdownKind.TableRow) { Header = index == 0 };
-            var cells = SplitCells(lines[index]);
+            var texts = SplitCells(lines[index]);
             for (var column = 0; column < columns; column++)
             {
                 var cell = new MarkdownNode(MarkdownKind.TableCell) { Header = index == 0, Alignment = table.Alignments[column] };
-                if (column < cells.Count)
+                if (column < texts.Count)
                 {
                     // An escaped pipe is a pipe in the cell, also inside code (GFM example 200).
-                    cell.Content.Append(cells[column].Trim(' ', '\t').Replace("\\|", "|", StringComparison.Ordinal));
+                    cell.Content.Append(texts[column].Trim(' ', '\t').Replace("\\|", "|", StringComparison.Ordinal));
                 }
 
                 row.AppendChild(cell);

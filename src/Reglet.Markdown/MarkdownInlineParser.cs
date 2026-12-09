@@ -370,8 +370,21 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
         return true;
     }
 
+    /// <summary>
+    /// Shortens the text of a delimiter run to the markers that are left. Done once, when the run leaves the stack: per
+    /// match it copied the run each time, quadratic for a long run closed one marker at a time.
+    /// </summary>
+    private static void Settle(Delimiter delimiter)
+    {
+        if (delimiter.Count < delimiter.Node.Literal.Length)
+        {
+            delimiter.Node.Literal = delimiter.Node.Literal[..delimiter.Count];
+        }
+    }
+
     private void RemoveDelimiter(Delimiter delimiter)
     {
+        Settle(delimiter);
         if (delimiter.Previous is { } previous)
         {
             previous.Next = delimiter.Next;
@@ -448,8 +461,6 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
                 var closerNode = closer.Node;
                 opener.Count -= used;
                 closer.Count -= used;
-                openerNode.Literal = openerNode.Literal[..^used];
-                closerNode.Literal = closerNode.Literal[..^used];
                 var kind = closer.Character == '~' ? MarkdownKind.Strikethrough : used == 1 ? MarkdownKind.Emphasis : MarkdownKind.Strong;
                 var emphasis = new MarkdownNode(kind);
                 var node = openerNode.Next;
@@ -463,6 +474,11 @@ internal sealed partial class MarkdownInlineParser(Dictionary<string, (string De
                 openerNode.InsertAfter(emphasis);
                 if (opener.Next != closer)
                 {
+                    for (var skipped = opener.Next; skipped is not null && skipped != closer; skipped = skipped.Next)
+                    {
+                        Settle(skipped);
+                    }
+
                     opener.Next = closer;
                     closer.Previous = opener;
                 }

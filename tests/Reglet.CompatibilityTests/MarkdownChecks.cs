@@ -16,6 +16,7 @@ internal static class MarkdownChecks
             WritesAndRoundTrips();
             EscapesText();
             KeepsAuditCases();
+            KeepsSecondAuditCases();
             ReadsAndWritesPlainText();
             WorksThroughTheFacade();
             ConvertsToOtherFormats();
@@ -379,6 +380,42 @@ internal static class MarkdownChecks
         Require(tooLong, "Plain text beyond the text limit is rejected.");
     }
 
+    /// <summary>The cases of the audit of 2026-12-09: limits of the reader.</summary>
+    private static void KeepsSecondAuditCases()
+    {
+        // The cell limit counted one table: many tables of an allowed size took gigabytes.
+        var table = "|" + string.Concat(Enumerable.Repeat("a|", 1000)) + "\n|" + string.Concat(Enumerable.Repeat("-|", 1000)) + "\n" + string.Concat(Enumerable.Repeat("x\n", 98)) + "\n";
+        var refusal = string.Empty;
+        try
+        {
+            Read(string.Concat(Enumerable.Repeat(table, 12)));
+        }
+        catch (DocumentValidationException exception)
+        {
+            refusal = exception.Message;
+        }
+
+        Require(refusal.Contains("tables have too many cells", StringComparison.Ordinal), "Many wide tables are refused by the cell limit: " + refusal);
+
+        // A long delimiter run closed one marker at a time copied the run for every match.
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        try
+        {
+            Read(new string('*', 60_000) + string.Concat(Enumerable.Repeat("a* ", 60_000)) + "\n");
+        }
+        catch (DocumentValidationException)
+        {
+            // Nested too deep: a clean answer, reached without the copies.
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Require(allocated < 500_000_000, $"A long delimiter run allocates {allocated / 1_000_000} MB.");
+        var runs = ((Paragraph)Blocks("***a* b** *c")[0]).Inlines.OfType<TextRun>().Select(run => run.Text + (run.Bold == true ? "B" : "") + (run.Italic == true ? "I" : ""));
+        Require(string.Join('|', runs) == "aBI| bB| *c", "Partly used delimiter runs keep the markers that are left: " + string.Join('|', runs));
+
+        Require(Text(((Paragraph)Blocks("*a __b_ c*")[0]).Inlines) == "a _b c", "A partly used run inside another emphasis keeps one marker: " + Text(((Paragraph)Blocks("*a __b_ c*")[0]).Inlines));
+    }
+
     private static void ReadsAndWritesPlainText()
     {
         var text = "first line\r\n\r\nthird\tline\fafter break\nlast";
@@ -489,6 +526,7 @@ internal static class MarkdownChecks
             ["unclosed declarations"] = "x" + string.Concat(Enumerable.Repeat("<!A ", 80_000)),
             ["unclosed comments"] = "x" + string.Concat(Enumerable.Repeat("<!-- ", 80_000)) + ">",
             ["tags before one >"] = string.Concat(Enumerable.Repeat("<a ", 80_000)) + ">",
+            ["blank lines in an html block"] = "<!--\n" + new string('\n', 60_000) + "x\n",
             ["table rows"] = "| a | b |\n| - | - |\n" + string.Concat(Enumerable.Repeat("| 1 | 2 |\n", 80_000)),
         };
         foreach (var (name, markdown) in cases)

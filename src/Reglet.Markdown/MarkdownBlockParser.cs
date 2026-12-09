@@ -28,6 +28,7 @@ internal sealed partial class MarkdownBlockParser
     private bool _partiallyConsumedTab;
     private bool _allClosed = true;
     private int _blocks;
+    private long _tableCells;
 
     private MarkdownBlockParser(CancellationToken cancellationToken)
     {
@@ -725,7 +726,7 @@ internal sealed partial class MarkdownBlockParser
                 FinalizeCode(block);
                 break;
             case MarkdownKind.HtmlBlock:
-                block.Literal = TrailingBlankLines().Replace(block.Content.ToString(), string.Empty);
+                block.Literal = WithoutTrailingBlankLines(block.Content.ToString());
                 break;
             case MarkdownKind.Item:
                 block.EndLine = block.LastChild?.EndLine ?? block.StartLine;
@@ -735,15 +736,33 @@ internal sealed partial class MarkdownBlockParser
                 block.ListData!.Tight = IsTight(block);
                 break;
             case MarkdownKind.Table:
-                MarkdownTable.Build(block);
+                MarkdownTable.Build(block, ref _tableCells);
                 break;
         }
 
         _tip = above ?? _document;
     }
 
-    [GeneratedRegex(@"(\n *)+$")]
-    private static partial Regex TrailingBlankLines();
+    /// <summary>The text without the line ends and blank lines at its end; a loop, as a regex retried from every blank line.</summary>
+    private static string WithoutTrailingBlankLines(string text)
+    {
+        var end = text.Length;
+        while (true)
+        {
+            var at = end;
+            while (at > 0 && text[at - 1] == ' ')
+            {
+                at--;
+            }
+
+            if (at == 0 || text[at - 1] != '\n')
+            {
+                return text[..end];
+            }
+
+            end = at - 1;
+        }
+    }
 
     private static void FinalizeCode(MarkdownNode block)
     {
