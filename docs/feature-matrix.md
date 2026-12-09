@@ -886,7 +886,8 @@ placed by their offsets; written on the diagram path.
 - [x] Limits for glyphs, composites, charstrings and CMaps; hand-made fonts, damaged and hostile fonts, comparison with poppler; `REGLET_RASTER_CORPUS` against poppler over a folder of PDFs
 - [x] Images (7c, first step): image XObjects and inline images, 1 to 16 bits, every colour space, `/Decode`, stencil masks, colour-key, explicit and soft masks (`/Matte`); JPEG (baseline and progressive, as libjpeg-turbo decodes) and CCITT fax (Group 3 and 4) decoded; placed and scaled as poppler's Splash does; device CMYK as poppler shows it
 - [x] JBIG2 images (7d, first step): generic, refinement, symbol and text, pattern and halftone segments, arithmetic, MMR and Huffman, global segments; the 116 SerenityOS test files decode to their image
-- [ ] JPEG 2000 images (reported)
+- [x] JPEG 2000 images (7d, second step): JP2 and codestreams, tiles, both wavelets, every progression order and POC, precincts, layers, all code-block styles, SOP/EPH, PPM/PPT, ROI, component transforms, palettes and channel definitions, subsampling, 1 to 31 bits; the samples OpenJPEG 2.5.4 gives (as poppler), every one on 44 test files
+- [ ] Swift port of JPEG 2000
 - [x] Swift port of JBIG2
 - [x] Shadings and patterns (7c, second step): `sh` and shading patterns of all seven types, tiling patterns (coloured and uncoloured) for fills, strokes and text; PDF functions of all four types; Separation and DeviceN through their tint transforms
 - [x] Transparency (7c, third step): the sixteen blend modes, soft masks in the graphics state (alpha and luminosity, backdrop colour, transfer function), transparency groups isolated and not, as poppler composes them

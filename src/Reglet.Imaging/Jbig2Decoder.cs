@@ -131,8 +131,11 @@ internal static class Jbig2Decoder
         }
     }
 
-    /// <summary>The MQ arithmetic decoder (T.88 annex E); a context is a byte: its state index times 2 plus its MPS.</summary>
-    private sealed class Arithmetic
+    /// <summary>
+    /// The MQ arithmetic decoder (T.88 annex E, also JPEG 2000's in T.800 annex C); a context is a byte: its state index
+    /// times 2 plus its MPS.
+    /// </summary>
+    internal sealed class Arithmetic
     {
         private static readonly ushort[] Qe =
         [

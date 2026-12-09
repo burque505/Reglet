@@ -19,6 +19,7 @@ internal static partial class RasterChecks
         JpegMatchesLibjpeg();
         CcittMatchesLibtiff();
         Jbig2MatchesReference();
+        JpxMatchesOpenJpeg();
         PlacesAndScalesImages();
         ColoursAndMasks();
         DecodedImagesOnPages();
@@ -112,6 +113,109 @@ internal static partial class RasterChecks
 
             Require(bits.Length == expected.Length && differ == 0, $"JBIG2 {name}: {differ} pixels differ from the reference");
         }
+    }
+
+    /// <summary>
+    /// A JPEG 2000 codestream: SIZ (8-bit components), COD (5/3, 4 × 4 code-blocks, given precinct sizes), QCD, then
+    /// the tiles' tile-parts (the first with the body, the others empty) and EOC.
+    /// </summary>
+    private static byte[] J2k(long width, long height, int components, long tile, int levels, int layers, byte[] precincts, int tiles, byte[]? body = null,
+        byte[]? main = null, byte[]? part = null, long x0 = 0, byte dx = 1)
+    {
+        static byte[] Be(long value, int bytes) => [.. Enumerable.Range(0, bytes).Select(index => (byte)(value >> (8 * (bytes - 1 - index))))];
+        var bytes = new List<byte> { 0xFF, 0x4F, 0xFF, 0x51 };
+        bytes.AddRange(Be(38 + 3 * components, 2));
+        bytes.AddRange([0, 0, .. Be(width, 4), .. Be(height, 4), .. Be(x0, 4), .. Be(0, 4), .. Be(tile, 4), .. Be(tile, 4), .. Be(0, 4), .. Be(0, 4), .. Be(components, 2)]);
+        for (var component = 0; component < components; component++)
+        {
+            bytes.AddRange([7, component == 0 ? (byte)1 : dx, 1]);
+        }
+
+        bytes.AddRange([0xFF, 0x52, .. Be(12 + precincts.Length, 2), (byte)(precincts.Length > 0 ? 1 : 0), 0, .. Be(layers, 2), 0, (byte)levels, 2, 2, 0, 1, .. precincts]);
+        bytes.AddRange([0xFF, 0x5C, .. Be(4 + 3 * levels, 2), 0x40, .. Enumerable.Repeat((byte)(9 << 3), 1 + 3 * levels), .. main ?? []]);
+        for (var index = 0; index < tiles; index++)
+        {
+            var data = index == 0 ? body ?? [] : [];
+            var header = part ?? [];
+            bytes.AddRange([0xFF, 0x90, 0, 10, .. Be(index, 2), .. Be(14 + header.Length + data.Length, 4), 0, 1, .. header, 0xFF, 0x93, .. data]);
+        }
+
+        bytes.AddRange([0xFF, 0xD9]);
+        return [.. bytes];
+    }
+
+    private static byte[] Jpx(string name) => File.ReadAllBytes(Path.Combine(JpxFixtures, name));
+
+    private static string JpxFixtures => Path.Combine(GoldenPaths.RepositoryRoot, "tests", "Reglet.CompatibilityTests", "fixtures", "jpx");
+
+    /// <summary>
+    /// The JPEG 2000 decoder against OpenJPEG 2.5.4 (opj_decompress, which poppler decodes with): 42 files made with
+    /// opj_compress (both wavelets, layers, every progression order and a progression change, precincts, tiles and
+    /// tile-parts, image and tile offsets, every code-block style, SOP/EPH, PLT/TLM, regions of interest, 1 to 7
+    /// levels, 8 to 16 bits, signed samples, subsampled components, alpha, four components) and two JP2 files with a palette and channel
+    /// definitions. Every sample the same.
+    /// </summary>
+    private static void JpxMatchesOpenJpeg()
+    {
+        var names = Directory.GetFiles(JpxFixtures).Where(path => path.EndsWith(".j2k", StringComparison.Ordinal) || path.EndsWith(".jp2", StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal).ToArray();
+        Require(names.Length >= 44, "the JPEG 2000 fixtures are there");
+        var failures = new List<string>();
+        foreach (var path in names)
+        {
+            var image = JpxDecoder.Decode(File.ReadAllBytes(path), true, 50_000_000, 1_000_000_000, out _, out _);
+            var expected = File.ReadAllBytes(path[..^4] + ".raw");
+            if (image is null)
+            {
+                failures.Add($"{Path.GetFileName(path)}: not decoded");
+                continue;
+            }
+
+            var actual = JpxRaw(image);
+            var differ = 0;
+            var largest = 0;
+            for (var index = 0; index < Math.Min(actual.Length, expected.Length); index++)
+            {
+                if (actual[index] != expected[index])
+                {
+                    differ++;
+                    largest = Math.Max(largest, Math.Abs(actual[index] - expected[index]));
+                }
+            }
+
+            if (differ > 0 || actual.Length != expected.Length)
+            {
+                failures.Add($"{Path.GetFileName(path)}: {differ} bytes differ (largest {largest}), {actual.Length} against {expected.Length} bytes"
+                    );
+            }
+        }
+
+        Require(failures.Count == 0, "JPEG 2000 against OpenJPEG: " + string.Join("; ", failures));
+    }
+
+    /// <summary>A decoded image as opj_decompress writes it raw: each component in turn, one or two bytes a sample (signed ones cut to their precision), little-endian.</summary>
+    private static byte[] JpxRaw(JpxImage image)
+    {
+        var bytes = new List<byte>();
+        foreach (var component in image.Components)
+        {
+            foreach (var sample in component.Data)
+            {
+                // Signed samples in two's complement of the precision.
+                var value = sample & (int)((1L << component.Precision) - 1);
+                if (component.Precision <= 8)
+                {
+                    bytes.Add(unchecked((byte)value));
+                }
+                else
+                {
+                    bytes.Add(unchecked((byte)value));
+                    bytes.Add(unchecked((byte)(value >> 8)));
+                }
+            }
+        }
+
+        return [.. bytes];
     }
 
     /// <summary>An image XObject as object 5 of a page drawing it.</summary>
@@ -273,7 +377,7 @@ internal static partial class RasterChecks
         string Warnings(string dictionary, byte[] data)
             => string.Join(" | ", DrawImage("q 50 0 0 50 0 0 cm /Im Do Q", data, dictionary).Image.Warnings.Select(warning => warning.Message));
 
-        Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode", [0, 0, 0]).Contains("JPEG 2000 images are not drawn"), "JPEG 2000");
+        Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode", [0, 0, 0]).Contains("an image that cannot be decoded is left out"), "damaged JPEG 2000");
         Require(Warnings("/Width 10000 /Height 10000 /ColorSpace /DeviceGray /BitsPerComponent 1", [0]).Contains("images of more than 50 million pixels are left out"), "a huge image");
         Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode", [0xFF, 0xD8, 0xFF, 0xD9]).Contains("an image that cannot be decoded is left out"), "a JPEG without a frame");
         Require(Warnings("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 3", [0]).Contains("an image that cannot be decoded is left out"), "3 bits a sample");
@@ -351,6 +455,29 @@ internal static partial class RasterChecks
             }
         }
 
+        // Damaged copies of the JPEG 2000 fixtures: an image or none, never an exception.
+        foreach (var name in new[] { "rgb-97-layers.jp2", "big-rpcl.j2k", "big-tiles.j2k", "rgb-all-modes.j2k", "rgb-sop-eph.j2k", "rgb-roi.j2k", "big-poc.j2k", "palette.jp2", "subsampled.j2k", "big-tiny-precincts.j2k" })
+        {
+            var original = Jpx(name);
+            for (var copy = 0; copy < 150; copy++)
+            {
+                var bytes = (byte[])original.Clone();
+                for (var change = random.Next(1, 6); change > 0; change--)
+                {
+                    bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+                }
+
+                if (copy % 3 == 0)
+                {
+                    Array.Resize(ref bytes, random.Next(1, bytes.Length));
+                }
+
+                var image = JpxDecoder.Decode(bytes, true, 50_000_000, 200_000_000, out _, out _);
+                Require(image is null || image.Components.All(component => component.Data.Length == (long)component.Width * component.Height),
+                    "damaged JPEG 2000 data gives whole components or none");
+            }
+        }
+
         // A JPEG claiming 65,535 × 65,535 is refused before anything is allocated.
         var huge = File.ReadAllBytes(Path.Combine(JpegFixtures, "gray.jpg"));
         var frame = IndexOf(huge, [0xFF, 0xC0]);
@@ -380,6 +507,24 @@ internal static partial class RasterChecks
         Timed(Page("BI /W 100 /H 100 /CS /G /BPC 8 /F /AHx ID 00", ""), "an inline image without EI");
         Timed(Page("q 50 0 0 50 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
             [Binary([0], "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 5 0 R")]), "a soft mask that is its own image");
+
+        // JPEG 2000 that costs too much: an image of 2^32 × 2^32; 49 million precincts of one sample; 65,535 layers;
+        // 4,096 tiles of 10,000 components each.
+        byte[] Jpx2(byte[] codestream, int width, int height, string space = "/DeviceGray") => Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
+            [Binary(codestream, $"/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {space} /Filter /JPXDecode")]);
+        Timed(Jpx2(J2k(-1, -1, 1, 1, 0, 1, [], 0), 1, 1), "a JPEG 2000 image of 2^32 × 2^32");
+        Timed(Jpx2(J2k(7000, 7000, 1, 7000, 0, 1, [0], 1), 7000, 7000), "a JPEG 2000 image of 49 million precincts");
+        Timed(Jpx2(J2k(64, 64, 1, 64, 2, 65535, [], 1, new byte[2000]), 64, 64), "a JPEG 2000 image of 65,535 layers");
+        Timed(Jpx2(J2k(64, 64, 10_000, 1, 1, 1, [], 4096), 64, 64), "a JPEG 2000 image of 4,096 tiles of 10,000 components");
+
+        // Audit cases: 31 progression changes of no components over a precinct grid of a million positions; 4,096 tiles
+        // of 200 components, each tile-part with COC, QCC and RGN; a component of no samples (dx 255 over 1 pixel).
+        byte[] changes = [0xFF, 0x5F, .. BitConverter.GetBytes((ushort)(2 + 7 * 31)).Reverse(), .. Enumerable.Repeat<byte[]>([0, 1, 0, 1, 1, 1, 2], 31).SelectMany(entry => entry)];
+        Timed(Jpx2(J2k(2000, 2000, 2, 2000, 0, 1, [1], 1, main: changes), 2000, 2000), "a JPEG 2000 image of 31 progression changes of no components");
+        byte[] overrides = [0xFF, 0x53, 0, 9, 1, 0, 0, 2, 2, 0, 1, 0xFF, 0x5D, 0, 5, 1, 0x40, 9 << 3, 0xFF, 0x5E, 0, 5, 1, 0, 3];
+        Timed(Jpx2(J2k(64, 64, 200, 1, 0, 1, [], 4096, part: overrides), 64, 64), "a JPEG 2000 image of 4,096 tile-parts with COC, QCC and RGN");
+        var noSamples = DrawImage("q 50 0 0 50 0 0 cm /Im Do Q", J2k(2, 1, 3, 1, 0, 1, [], 1, x0: 1, dx: 255), "/Width 1 /Height 1 /ColorSpace /DeviceRGB /Filter /JPXDecode");
+        Require(noSamples.Image.Warnings.Any(warning => warning.Message.Contains("an image that cannot be decoded is left out")), "a JPEG 2000 component of no samples");
 
         // Audit cases: sides whose product overflows; an image zoomed a billion times, drawn 10,000 times; a fax of
         // 40,000 vertical codes a row; 130,000 JPEG scans of no components; a fax narrower and wider than its image.
@@ -532,6 +677,15 @@ internal static partial class RasterChecks
                 [Binary(Jbig2("bitmap-halftone-grid").Data, "/Width 399 /Height 400 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode"),
                  Binary(Jbig2("bitmap-symbol-texthuffrefine").Data, "/Width 399 /Height 400 /ImageMask true /Filter /JBIG2Decode"),
                  Binary(Jbig2("bitmap-mmr").Data, "/Width 399 /Height 400 /ImageMask true /Decode [1 0] /Filter /JBIG2Decode")]),
+            ("jpx", string.Concat(Enumerable.Range(0, 8).Select(index => $"q 45 0 0 60 {3 + index % 4 * 49} {120 - index / 4 * 100} cm /Im{index} Do Q ")),
+                [Binary(Jpx("rgb-97-layers.jp2"), "/Width 61 /Height 47 /Filter /JPXDecode"),
+                 Binary(Jpx("gray16-53.j2k"), "/Width 40 /Height 30 /ColorSpace /DeviceGray /Filter /JPXDecode"),
+                 Binary(Jpx("signed12.j2k"), "/Width 32 /Height 24 /Filter /JPXDecode"),
+                 Binary(Jpx("palette.jp2"), "/Width 37 /Height 29 /Filter /JPXDecode"),
+                 Binary(Jpx("palette.jp2"), "/Width 37 /Height 29 /ColorSpace [/Indexed /DeviceRGB 15 <" + string.Concat(Enumerable.Range(0, 16).Select(index => $"{index * 16:X2}{255 - index * 16:X2}{index * 40 % 256:X2}")) + ">] /Filter /JPXDecode"),
+                 Binary(Jpx("rgba.jp2"), "/Width 50 /Height 40 /Filter /JPXDecode"),
+                 Binary(Jpx("cmyk.j2k"), "/Width 40 /Height 30 /Filter /JPXDecode"),
+                 Binary(Jpx("big-tiles-97.jp2"), "/Width 129 /Height 97 /ColorSpace /DeviceRGB /Decode [1 0 1 0 1 0] /Filter /JPXDecode")]),
         };
 
         foreach (var (name, content, images) in pages)

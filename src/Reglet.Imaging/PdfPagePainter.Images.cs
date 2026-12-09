@@ -15,6 +15,9 @@ internal sealed partial class PdfPagePainter
     /// <summary>The samples (pixels times components) a JPEG may have: its coefficients take two bytes each.</summary>
     private const long MaxJpegSamples = 128_000_000;
 
+    /// <summary>The samples a JPEG 2000 image may have: it takes some 12 bytes each while it is decoded.</summary>
+    private const long MaxJpxSamples = 64_000_000;
+
     /// <summary>The longest side of the box a rotated image is scaled to before it is sampled straight from its source.</summary>
     private const int MaxScaledSide = 65_536;
 
@@ -219,8 +222,9 @@ internal sealed partial class PdfPagePainter
             space = ColorSpace.Gray;
         }
 
-        // The filters up to the image filter; JPEG and JBIG2 are decoded here, JPEG 2000 is not.
+        // The filters up to the image filter; JPEG, JPEG 2000, JBIG2 and fax images are decoded here.
         byte[] data;
+        byte[]? jpxAlpha = null;
         var bits = stencil ? 1 : (int)(_file.Integer(image.Get("BitsPerComponent")) ?? 8);
         try
         {
@@ -231,8 +235,27 @@ internal sealed partial class PdfPagePainter
             switch (imageFilter < 0 ? null : filters[imageFilter].Name)
             {
                 case "JPXDecode":
-                    _warn("PDF raster: JPEG 2000 images are not drawn.");
-                    return null;
+                    // Decoded as OpenJPEG does it for poppler: the palette applied unless the colour space is Indexed.
+                    var indexed = space?.Kind == "Indexed";
+                    var jpx = JpxDecoder.Decode(data, !indexed, MaxJpxSamples, Math.Max(0, MaxWork - _root._work), out var jpxWork, out var jpxExceeded);
+                    Spend(jpxWork);
+                    var picture = jpx ?? throw new ImageException(jpxExceeded ? "JPEG 2000: the image exceeds a limit." : "JPEG 2000: the image is damaged.");
+                    if ((long)picture.Components[0].Width * picture.Components[0].Height > MaxImageSamples)
+                    {
+                        _warn("PDF raster: images of more than 50 million pixels are left out.");
+                        return null;
+                    }
+
+                    var withAlpha = (_file.Integer(image.Get("SMaskInData")) ?? 0) != 0;
+                    (data, w, h, var count, jpxAlpha) = JpxSamples(picture, indexed, withAlpha);
+                    Spend(2L * data.Length);
+                    bits = 8;
+                    if (!stencil && (space is null || (!indexed && space.Components != count)))
+                    {
+                        space = count switch { 1 => ColorSpace.Gray, 3 => ColorSpace.Rgb, _ => ColorSpace.Cmyk };
+                    }
+
+                    break;
                 case "JBIG2Decode":
                     // Global segments shared by the images of a document come in their own stream.
                     var globals = _file.Resolve(filters[imageFilter].Params?.Get("JBIG2Globals")) is PdfStreamValue shared ? Decoded(shared) : null;
@@ -314,10 +337,103 @@ internal sealed partial class PdfPagePainter
         byte[]? alpha = null;
         if (masks)
         {
-            alpha = SoftMask(image, w, h, rgb, space, resources) ?? ExplicitMask(image, samples, w, h, components, resources);
+            alpha = SoftMask(image, w, h, rgb, space, resources) ?? jpxAlpha ?? ExplicitMask(image, samples, w, h, components, resources);
         }
 
         return new ImageSource(w, h, rgb, alpha, Smooth: true);
+    }
+
+    /// <summary>
+    /// A JPEG 2000 image as poppler reads it (JPXStream): 8 bits a component, more bits rounded down by their top bits
+    /// (OpenJPEG's <c>adjustComp</c>), fewer shifted up, signed ones offset by half the first component's range, palette
+    /// indices as they are. A fourth component of an sRGB or sYCC image, the second of two and the last of more than four
+    /// is alpha, which poppler's Splash drops; with <c>/SMaskInData</c> it is the soft mask here. Unlike poppler,
+    /// components of a smaller size are spread over the first's (poppler draws no image) and sYCC is converted to RGB.
+    /// </summary>
+    private static (byte[] Data, int Width, int Height, int Components, byte[]? Alpha) JpxSamples(JpxImage image, bool indexed, bool withAlpha)
+    {
+        var components = image.Components;
+        var first = components[0];
+        var hasAlpha = (image.ColorSpace is 16 or 18 && components.Length == 4) || components.Length == 2 || components.Length > 4;
+        var count = hasAlpha ? components.Length switch { 2 => 1, 4 => 3, _ => 4 } : components.Length;
+        if (count == 3 && image.ColorSpace == 18 && !indexed)
+        {
+            components = [.. Sycc(components), .. components[3..]];
+        }
+
+        var (width, height) = (first.Width, first.Height);
+        int Sample(JpxComponent component, int x, int y)
+        {
+            // The component's sample over this pixel of the first, when it is smaller.
+            var cx = component.Width == width ? x : Math.Min((int)((long)x * first.Dx / component.Dx), component.Width - 1);
+            var cy = component.Height == height ? y : Math.Min((int)((long)y * first.Dy / component.Dy), component.Height - 1);
+            var value = component.Data[cy * component.Width + cx];
+            if (!indexed)
+            {
+                value += component.Signed ? 1 << (first.Precision - 1) : 0;
+                if (component.Precision > 8)
+                {
+                    var adjust = component.Precision - 8;
+                    value = (value >> adjust) + (value >> (adjust - 1)) % 2;
+                }
+                else if (component.Precision < 8)
+                {
+                    value <<= 8 - component.Precision;
+                }
+            }
+
+            return Math.Min(value, 255);
+        }
+
+        var data = new byte[(long)width * height * count];
+        var alpha = hasAlpha && withAlpha ? new byte[(long)width * height] : null;
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var pixel = (long)y * width + x;
+                for (var component = 0; component < count; component++)
+                {
+                    data[pixel * count + component] = unchecked((byte)Sample(components[component], x, y));
+                }
+
+                if (alpha is not null)
+                {
+                    alpha[pixel] = unchecked((byte)Sample(components[^1], x, y));
+                }
+            }
+        }
+
+        return (data, width, height, count, alpha);
+    }
+
+    /// <summary>sYCC converted to RGB as OpenJPEG's tools convert it (colour.c, without upsampling).</summary>
+    private static JpxComponent[] Sycc(JpxComponent[] components)
+    {
+        var (luma, blue, red) = (components[0], components[1], components[2]);
+        var offset = 1 << (luma.Precision - 1);
+        var top = (1 << luma.Precision) - 1;
+        var (r, g, b) = (new int[luma.Data.Length], new int[luma.Data.Length], new int[luma.Data.Length]);
+        for (var y = 0; y < luma.Height; y++)
+        {
+            for (var x = 0; x < luma.Width; x++)
+            {
+                var index = y * luma.Width + x;
+                var cb = blue.Data[Math.Min(y * luma.Dy / blue.Dy, blue.Height - 1) * blue.Width + Math.Min(x * luma.Dx / blue.Dx, blue.Width - 1)] - offset;
+                var cr = red.Data[Math.Min(y * luma.Dy / red.Dy, red.Height - 1) * red.Width + Math.Min(x * luma.Dx / red.Dx, red.Width - 1)] - offset;
+                var value = luma.Data[index];
+                r[index] = Math.Clamp(value + (int)(1.402f * cr), 0, top);
+                g[index] = Math.Clamp(value - (int)(0.344f * cb + 0.714f * cr), 0, top);
+                b[index] = Math.Clamp(value + (int)(1.772f * cb), 0, top);
+            }
+        }
+
+        return
+        [
+            new JpxComponent(luma.Width, luma.Height, luma.Dx, luma.Dy, luma.Precision, false, r),
+            new JpxComponent(luma.Width, luma.Height, luma.Dx, luma.Dy, luma.Precision, false, g),
+            new JpxComponent(luma.Width, luma.Height, luma.Dx, luma.Dy, luma.Precision, false, b),
+        ];
     }
 
     /// <summary>The samples of an image's data: rows of whole bytes, components interleaved, 1 to 16 bits each.</summary>

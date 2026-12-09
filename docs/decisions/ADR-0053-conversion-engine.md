@@ -689,6 +689,57 @@ model that is already there.
   pages: ten costly images on one page (2.1 seconds), a region of no width and 2^31 rows, a halftone grid of
   2^32 × 2^31 cells, a dictionary of 2^32 symbols.
 
+## Phase 7d, second step: JPEG 2000 images (2026-12-09)
+
+- **Scope:** the JPXDecode filter (ISO/IEC 15444-1) in Reglet's own decoder (`JpxDecoder`): JP2 files and bare
+  codestreams; tiles and tile-parts, image and tile offsets, up to 16,384 components with subsampling and 1 to 31 bits,
+  signed or not; the reversible 5/3 and irreversible 9/7 wavelets with 0 to 32 levels; all five progression orders and
+  progression order changes (POC); precincts, layers, code-blocks of every size; all code-block styles (selective
+  arithmetic coding bypass, context reset, termination on each pass, vertically causal contexts, predictable
+  termination, segmentation symbols); SOP and EPH markers; packed packet headers (PPM, PPT); scalar quantization
+  (derived and expounded) and none; regions of interest by max-shift (RGN); the reversible and irreversible component
+  transforms; JP2 palettes with their component mapping and channel definitions. TLM, PLM, PLT, CRG and COM are
+  skipped. High-throughput codestreams (Part 15, HTJ2K) and Part 2 extensions are refused with the warning that the
+  image cannot be decoded.
+- **Decisions:** the samples are OpenJPEG 2.5.4's, which poppler decodes with: a coded bit-plane is reconstructed at
+  half its next step (values held twice as large), the 9/7 lifting runs in single precision with OpenJPEG's constants
+  (K and 2/K, the decoder's sub-band gain of 0 that goes with it) and with fused multiply-adds where clang contracts
+  them for arm64 (the irreversible component transform too), level shifting rounds to even (`lrintf`), a lone 5/3
+  sample on an odd coordinate is halved towards 0 and a lone 9/7 sample is left as it is, tiles without data stay 0.
+  Then the image as poppler's `JPXStream` gives it: 8 bits a component (more bits rounded down by their top bits as
+  its `adjustComp`, fewer shifted up), signed samples offset by half the first component's range, the image's own size;
+  a palette is applied unless the colour space is Indexed (whose indices are taken as they are); without a
+  `/ColorSpace` one component is grey, three RGB, four CMYK. A fourth component of an sRGB or sYCC image, the second of
+  two and the last of more than four are alpha, which poppler's Splash drops. The decoder holds a tile-component as
+  32-bit integers or floats, so JPEG 2000 images have 64 million samples at most.
+- **Not as poppler:** where poppler draws nothing or something wrong, Reglet draws what the file means: components of a
+  smaller size (4:2:0) are spread over the first's (poppler leaves such an image out), sYCC is converted to RGB as
+  OpenJPEG's tools do (poppler shows the YCC values as RGB), with `/SMaskInData` the alpha component is the image's soft
+  mask (poppler keeps it as a colour component and the pixels slide), and a colour space whose component count does
+  not match the image's is replaced by the count's (as for JPEG).
+- **Checks:** 42 codestreams and JP2 files made with `opj_compress` from synthetic pictures (both wavelets, 1 to 3
+  layers, every progression order and a POC, precincts down to 2 × 2, tiles, tile-parts, image and tile offsets, every
+  code-block style and all at once, SOP/EPH, PLT/TLM, ROI on either wavelet, 1 to 7 levels, 8, 12 and 16 bits, signed
+  12-bit samples, a subsampled component, alpha, four components, one guard bit) and two hand-made JP2 files with a
+  palette and with channel definitions decode to the samples `opj_decompress` writes, every one; two pictures of
+  2,400 × 1,800 do too (0.4 seconds lossy, 1.9 lossless). A page of eight JPEG 2000 images (JP2 colour, 16 bits,
+  signed, palette as RGB and as Indexed, RGBA, CMYK, tiles with a Decode array) matches poppler: mean difference 0.000.
+  Damaged copies of ten fixtures give an image or none; under checked arithmetic, 300 damaged copies of each fixture
+  raise nothing. SIZ of 2^32 × 2^32 is refused, 49 million precincts and 65,535 layers end at once, 4,096 tiles of
+  10,000 components in 0.7 seconds (the work limit).
+- **Audit (4 severe findings, fixed):** progression changes with an empty range walked every position without cost (now
+  skipped, positions and component steps cost a unit, at most 32 changes as OpenJPEG takes); the set of packets read
+  under progression changes cost one unit an entry of some 30 bytes (now 32); a tile-part's COC, QCC or RGN made an
+  array of all components for one unit (now a map of those given); a component of no samples (dx 255 over one pixel)
+  made the painter read before its data (now damage). Also fixed: COC, QCC and RGN read their component before checking
+  the segment's length, palettes with more than 31 bits a channel and palettes larger than the sample limit are
+  refused before anything is allocated, the tile count's product could overflow, tile progression changes come after
+  the main header's (as OpenJPEG appends them), the image's own size counts against the 50 million pixels of an image,
+  tag trees are made when a precinct's first packet comes, and precincts and code-blocks cost 128 units (a grid of two
+  million precincts under 31 empty progression changes ends in 2.4 seconds). Not changed: CEpoc 0 means all components
+  (the standard; OpenJPEG takes none), precinct exponents above 31 are skipped only above 40, an Indexed space over
+  three components gives what the samples give.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.
