@@ -34,6 +34,7 @@ jobs:
         run: |
           command -v java >/dev/null || { apt-get update -qq && apt-get install -y -qq default-jre-headless; }
           curl -sSLo /tmp/verapdf.zip https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip
+          echo "04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23  /tmp/verapdf.zip" | sha256sum -c -
           unzip -q -o /tmp/verapdf.zip -d /tmp/verapdf-installer
           cat > /tmp/verapdf-auto.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8" standalone="no"?>
