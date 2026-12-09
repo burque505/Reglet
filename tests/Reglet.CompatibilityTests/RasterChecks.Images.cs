@@ -638,6 +638,18 @@ internal static partial class RasterChecks
         Timed(Page("q 100 0 0 100 0 0 cm /Im Do Q", "/Resources << /XObject << /Im 5 0 R >> >>",
             [Hostile(Jbig2Segment(2, 0, [0, 0, 3, 255, 253, 255, 2, 254, 254, 254, .. Be(1), .. Be(-1), .. Noise(100)]))]), "a JBIG2 dictionary of 2^32 symbols");
 
+        // A text region naming one dictionary of 64 symbols many times: the references are paid for before the list is
+        // built, and more than four million are refused. A pattern dictionary of 500,000 patterns of one pixel pays for
+        // each bitmap, not only for its pixel.
+        static byte[] Bits(string bits) => [.. Enumerable.Range(0, (bits.Length + 7) / 8).Select(index => Convert.ToByte(bits.PadRight((bits.Length + 7) / 8 * 8, '0').Substring(index * 8, 8), 2))];
+        byte[] dictionary = Jbig2Segment(0, 0, [0, 1, .. Be(64), .. Be(64), .. Bits("010" + new string('0', 63) + "11111100000"), .. new byte[8], .. Bits("0000010" + "00110000")]);
+        byte[] Naming(int times) => [.. dictionary, .. Be(1), 6, .. Be(unchecked((int)0xE0000000) | times), .. new byte[(times + 8) / 8], .. new byte[times], 1, .. Be(27),
+            .. Be(1), .. Be(1), .. Be(0), .. Be(0), 0, 0, 0, .. Be(0), 0, 0, 0, 0];
+        Jbig2Decoder.Decode(Naming(1_000), null, 8, 8, 50_000_000, 1_000_000_000, out var named);
+        Jbig2Decoder.Decode(Naming(100_000), null, 8, 8, 50_000_000, 1_000_000_000, out var refused);
+        Require(named >= 8 * 64_000 && refused < 1_000_000, $"JBIG2 symbols named again and again: {named} and {refused} units");
+        Require(Jbig2Decoder.Decode(Jbig2Segment(0, 16, [0, 1, 1, .. Be(499_999)]), null, 8, 8, 50_000_000, 100_000_000, out _) is null, "500,000 JBIG2 patterns of one pixel exceed a work limit of 100 million");
+
         // Damaged pages with images: an image or a DocumentValidationException.
         var jpegPage = Page("q 61 0 0 45 0 0 cm /Im Do Q BI /W 4 /H 4 /CS /RGB /BPC 8 ID 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF EI",
             "/Resources << /XObject << /Im 5 0 R >> >>",

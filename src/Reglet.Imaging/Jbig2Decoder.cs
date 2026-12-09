@@ -54,7 +54,8 @@ internal static class Jbig2Decoder
                 throw owner.TooLarge();
             }
 
-            owner.Spend((long)Math.Max(width, 1) * Math.Max(height, 1));
+            // 256 for the bitmap itself: millions of bitmaps of one pixel take memory their pixels do not pay for.
+            owner.Spend(256 + (long)Math.Max(width, 1) * Math.Max(height, 1));
             Width = width;
             Height = height;
             Pixels = new byte[(long)width * height];
@@ -560,6 +561,9 @@ internal static class Jbig2Decoder
 
     private sealed class Decoding(long maxPixels, long maxWork)
     {
+        /// <summary>The most symbols one segment may refer to (a reference is eight bytes).</summary>
+        private const int MaxSymbols = 4_000_000;
+
         public readonly long MaxPixels = maxPixels;
         public long Work;
         public bool Exceeded;
@@ -1009,7 +1013,7 @@ internal static class Jbig2Decoder
             position += 8;
 
             var dictionaries = referred.Select(segment => _segments.GetValueOrDefault(segment)).OfType<SymbolDictionary>().ToList();
-            var input = dictionaries.SelectMany(dictionary => dictionary.Symbols).ToList();
+            var input = Symbols(dictionaries);
             var tables = ReferredTables(referred);
             var nextTable = 0;
             var heights = ((flags >> 2) & 3) switch { 0 => Huffman.B4, 1 => Huffman.B5, _ => Custom(tables, ref nextTable) };
@@ -1232,6 +1236,32 @@ internal static class Jbig2Decoder
             return new SymbolDictionary(result, retain ? generic : null, retain ? refinement : null);
         }
 
+        /// <summary>
+        /// The symbols of the dictionaries a segment refers to, counted and paid for before the list is built: a segment
+        /// may name one dictionary a million times.
+        /// </summary>
+        private List<Bitmap> Symbols(IEnumerable<SymbolDictionary> dictionaries)
+        {
+            long total = 0;
+            foreach (var dictionary in dictionaries)
+            {
+                total += dictionary.Symbols.Count;
+                if (total > MaxSymbols)
+                {
+                    throw new ImageException("JBIG2: a segment refers to too many symbols.");
+                }
+            }
+
+            Spend(1 + 8 * total);
+            var symbols = new List<Bitmap>((int)total);
+            foreach (var dictionary in dictionaries)
+            {
+                symbols.AddRange(dictionary.Symbols);
+            }
+
+            return symbols;
+        }
+
         /// <summary>A text region segment (7.4.3).</summary>
         private Bitmap TextRegionSegment(List<long> referred, byte[] data, int start, int end)
         {
@@ -1268,8 +1298,7 @@ internal static class Jbig2Decoder
 
             text.Instances = U32(data, position);
             position += 4;
-            text.Symbols = [.. referred.Select(segment => _segments.GetValueOrDefault(segment)).OfType<SymbolDictionary>().SelectMany(dictionary => dictionary.Symbols)];
-            Spend(1 + text.Symbols.Count);
+            text.Symbols = Symbols(referred.Select(segment => _segments.GetValueOrDefault(segment)).OfType<SymbolDictionary>());
             var tables = ReferredTables(referred);
             var nextTable = 0;
             var reader = new BitReader(data, position, end);
