@@ -6,7 +6,7 @@ namespace Reglet;
 /// <summary>Plays the GDI records of an EMF picture onto a <see cref="MetafileCanvas"/> (ADR-0053 phase 6).</summary>
 internal static class EmfPlayer
 {
-    public static byte[] Play(ReadOnlySpan<byte> data, Action<string> warn)
+    public static byte[] Play(ReadOnlySpan<byte> data, Action<string> warn, ReaderGuard.MediaBudget? media = null)
     {
         var (deviceX, deviceY, mmX, mmY) = (I32(data, 72), I32(data, 76), I32(data, 80), I32(data, 84));
         var (pixelsPerMmX, pixelsPerMmY) = deviceX > 0 && deviceY > 0 && mmX > 0 && mmY > 0
@@ -35,6 +35,7 @@ internal static class EmfPlayer
         {
             PixelsPerMmX = pixelsPerMmX,
             PixelsPerMmY = pixelsPerMmY,
+            Media = media,
         };
         var objects = new Dictionary<uint, object>();
         var emfPlus = false;
@@ -230,7 +231,7 @@ internal static class EmfPlayer
                     78 or 79 or 116 => "masked, parallelogram and transparent bitmap transfers are left out",
                     96 or 97 => "PolyTextOut records are left out",
                     118 => "gradient fills are left out",
-                    _ => $"EMF records of type {type} are left out",
+                    _ => "EMF records of an unknown type are left out",
                 });
                 break;
         }
@@ -404,6 +405,12 @@ internal static class EmfPlayer
     /// <summary>An EMR_COMMENT with EMF+ records.</summary>
     private static bool EmfPlus(ReadOnlySpan<byte> r) => r.Length >= 16 && U32(r, 12) == 0x2B464D45;
 
+    /// <summary>
+    /// Points or rectangles one record may hold: the size limit of the picture is checked after a record, and a point
+    /// of four bytes becomes up to thirty characters, copied several times on the way.
+    /// </summary>
+    private const int MaxRecordItems = 1_000_000;
+
     /// <summary>The rectangles of RGNDATA at <paramref name="at"/>; null for a damaged one.</summary>
     private static List<(double Left, double Top, double Right, double Bottom)>? Region(ReadOnlySpan<byte> r, int at, int size)
     {
@@ -413,7 +420,7 @@ internal static class EmfPlayer
         }
 
         var count = I32(r, at + 8);
-        if (count < 0 || 32 + (long)count * 16 > size)
+        if (count is < 0 or > MaxRecordItems || 32 + (long)count * 16 > size)
         {
             return null;
         }
@@ -462,7 +469,7 @@ internal static class EmfPlayer
     internal static List<(double X, double Y)> ReadPoints(ReadOnlySpan<byte> r, int at, int count, bool small)
     {
         var size = small ? 4 : 8;
-        if (count < 0 || at + (long)count * size > r.Length)
+        if (count is < 0 or > MaxRecordItems || at + (long)count * size > r.Length)
         {
             throw new ArgumentOutOfRangeException(nameof(r));
         }

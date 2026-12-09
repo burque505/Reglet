@@ -2576,7 +2576,7 @@ public sealed class OdtDocumentReader : IDocumentReader
 
                 // PNG and JPEG as they are, BMP, GIF and TIFF as PNG, EMF and WMF as SVG, an SVG as it is; other bytes (SVM) are reported.
                 var declared = SvgMetadata.Read(bytes) is not null ? ImageMediaType.Svg : ImageMediaType.Png;
-                if (ImageConversion.ForReading(bytes, declared, "ODT", previewName, message => Warn(context.Warnings, message)) is { } picture)
+                if (ImageConversion.ForReading(bytes, declared, "ODT", previewName, message => Warn(context.Warnings, message), context.Media) is { } picture)
                 {
                     preview = new ImageBlock(picture.Data, picture.Type);
                 }
@@ -2630,7 +2630,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
 
         // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another name is taken as it is.
-        if (ImageConversion.ForReading(bytes, mediaType, "ODT", href, message => Warn(warnings, message)) is not { } picture)
+        if (ImageConversion.ForReading(bytes, mediaType, "ODT", href, message => Warn(warnings, message), context.Media) is not { } picture)
         {
             return null;
         }
@@ -2793,13 +2793,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 : 1);
 
     /// <summary>Adds a warning if the same message is not already present.</summary>
-    private static void Warn(List<ReadWarning> warnings, string message)
-    {
-        if (!warnings.Any(warning => warning.Message == message))
-        {
-            warnings.Add(new ReadWarning(message));
-        }
-    }
+    private static void Warn(List<ReadWarning> warnings, string message) => ReaderGuard.Warn(warnings, message);
 
     private static bool IsPageBreakParagraph(XElement p)
     {

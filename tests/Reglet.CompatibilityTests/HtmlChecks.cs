@@ -15,6 +15,7 @@ internal static class HtmlChecks
             WriterKeepsCssClosed();
             ReadsTables();
             ReadsStylesheets();
+            KeepsAuditCases();
             ReadsMarginsAndTableLayout();
             WritesXhtml();
             ReadsAndWritesFormFields();
@@ -107,6 +108,41 @@ internal static class HtmlChecks
     }
 
     private static byte[] Png() => Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+    /// <summary>What the audit of the whole repository found.</summary>
+    private static void KeepsAuditCases()
+    {
+        // At-rules without a block are skipped one by one without cutting out the text up to the next brace each time.
+        var atRules = "<style>" + string.Concat(Enumerable.Repeat("@a;", 20_000)) + "p{font-weight:bold}</style><p>x";
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var bold = Read(atRules);
+        Require(GC.GetAllocatedBytesForCurrentThread() - before < 100 << 20, "At-rules without a block are not quadratic.");
+        Require(Blocks(bold).OfType<Paragraph>().Single().Inlines.OfType<TextRun>().Single().Bold == true, "The rule after at-rules without a block applies.");
+        var stray = Read("<style>;@import url(x); ; @charset \"a\";p{font-weight:bold}</style><p>x");
+        Require(Blocks(stray).OfType<Paragraph>().Single().Inlines.OfType<TextRun>().Single().Bold == true, "Stray semicolons and at-rules before a rule are skipped.");
+
+        // The work limit counts the classes of a compound: each is looked up for every element.
+        var classes = "<style>" + string.Concat(Enumerable.Repeat(string.Concat(Enumerable.Repeat(".a", 2_500)) + ".zz{color:red}\n", 100)) + "</style>" + string.Concat(Enumerable.Repeat("<p class=a>x", 100));
+        Require(Read(classes).Warnings.Any(warning => warning.Message.Contains("stylesheet is too large", StringComparison.Ordinal)), "A sheet of long class compounds counts against the work limit.");
+
+        // Values that the model refuses are left out instead of ending the read with an argument error.
+        Require(Text(Blocks(Read("<p><a href=' '>x</a></p>")).OfType<Paragraph>().Single()) == "x", "A link to nothing but a space stays text.");
+        var huge = Read("<div style='position:relative;height:100pt'><div style='position:absolute;left:1e308pt;width:1e308pt;height:10pt;border:1pt solid red'>x</div></div>");
+        Require(huge.Warnings.Any(warning => warning.Message.Contains("positioned area", StringComparison.Ordinal)), "A positioned area of no finite width is left out.");
+
+        // Warnings do not carry what the file says: many different values give one warning.
+        var fields = Read("<input type=t1><input type=t2><img src='data:image/x-a,x'><img src='data:image/x-b,x'><meta charset=x-c>").Warnings.Select(warning => warning.Message).ToList();
+        Require(fields.Count(message => message.Contains("form field", StringComparison.Ordinal)) == 1 && fields.Count(message => message.Contains("an image of a type", StringComparison.Ordinal)) == 1
+            && !fields.Any(message => message.Contains("t1", StringComparison.Ordinal) || message.Contains("x-", StringComparison.Ordinal)), "Warnings name no values of the file: " + string.Join(" | ", fields));
+        // The same warning is added once, also to a list that already holds it.
+        var list = new List<ReadWarning> { new("a") };
+        foreach (var message in new[] { "a", "b", "b" })
+        {
+            ReaderGuard.Warn(list, message);
+        }
+
+        Require(list.Select(warning => warning.Message).SequenceEqual(["a", "b"]), "A warning is added once.");
+    }
 
     private static void ReadsStylesheets()
     {

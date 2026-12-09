@@ -535,6 +535,16 @@ internal static class MetafileChecks
 
     private static void RejectsDamagedAndHostileFiles()
     {
+        // A record of more than a million points is left out: the size limit is only checked after a record.
+        var auditWarnings = new List<string>();
+        var tooMany = Translate(new Emf().Raw(87, [.. new byte[16], .. Int(1_000_001), .. new byte[4 * 1_000_001]]).Add(43, 0, 0, 10, 10).Build(), auditWarnings);
+        Require(tooMany.ToString().Length < 10_000 && auditWarnings.Contains("damaged records are left out"), "A polyline of over a million points is left out: " + string.Join(" | ", auditWarnings));
+
+        // Records of unknown types give one warning, without the type the file names.
+        auditWarnings.Clear();
+        Translate(new Emf().Raw(1000, []).Raw(1001, []).Add(43, 0, 0, 10, 10).Build(), auditWarnings);
+        Require(auditWarnings.SequenceEqual(["EMF records of an unknown type are left out"]), "Unknown record types give one warning: " + string.Join(" | ", auditWarnings));
+
         // Damaged copies of the fixtures and of hand-built pictures: an SVG or an image error, nothing else.
         var random = new Random(53);
         var originals = Directory.GetFiles(Fixtures).Where(path => !path.EndsWith(".svg", StringComparison.Ordinal)).Select(File.ReadAllBytes).ToList();

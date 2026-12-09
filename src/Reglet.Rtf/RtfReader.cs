@@ -96,6 +96,7 @@ internal sealed class RtfReader
     private int _blocks;
     private long _cells;
     private long _mediaBytes;
+    private readonly ReaderGuard.MediaBudget _media = new();
 
     private RtfReader(byte[] data, CancellationToken cancellationToken, Dictionary<string, AnnotationBuilder>? annotations)
     {
@@ -2083,7 +2084,7 @@ internal sealed class RtfReader
                 return;
             }
 
-            if (ImageConversion.ForReading(data, ImageMediaType.Png, "RTF", "picture", Warn) is not { Type: ImageMediaType.Svg } svg)
+            if (ImageConversion.ForReading(data, ImageMediaType.Png, "RTF", "picture", Warn, _media) is not { Type: ImageMediaType.Svg } svg)
             {
                 return;
             }

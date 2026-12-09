@@ -41,9 +41,9 @@ public static class ImageConversion
     public static byte[] ToPng(ReadOnlySpan<byte> data) => ToPng(data, out _);
 
     /// <summary>Decodes and encodes as PNG; <paramref name="moreFrames"/> tells that frames or pages after the first were left out.</summary>
-    internal static byte[] ToPng(ReadOnlySpan<byte> data, out bool moreFrames)
+    internal static byte[] ToPng(ReadOnlySpan<byte> data, out bool moreFrames, ReaderGuard.MediaBudget? media = null)
     {
-        var raster = Decode(data);
+        var raster = Decode(data, media);
         moreFrames = raster.MoreFrames;
         return PngEncoder.Encode(raster.Width, raster.Height, raster.Pixels, raster.HasAlpha);
     }
@@ -51,15 +51,16 @@ public static class ImageConversion
     /// <summary>
     /// For the readers: the picture and its type as the bytes show it, whatever the part name or MIME type said. BMP,
     /// GIF and TIFF become PNG (frames or pages after the first reported), EMF and WMF SVG; PNG and JPEG keep their bytes; an SVG declared
-    /// as such stays SVG. Null, with a warning, for a picture that cannot be read: a writer would fail on it.
+    /// as such stays SVG. Null, with a warning, for a picture that cannot be read: a writer would fail on it. The pixels
+    /// decoded count against <paramref name="media"/>, the budget of the document being read.
     /// </summary>
-    internal static (byte[] Data, ImageMediaType Type)? ForReading(byte[] data, ImageMediaType declared, string format, string name, Action<string> warn)
+    internal static (byte[] Data, ImageMediaType Type)? ForReading(byte[] data, ImageMediaType declared, string format, string name, Action<string> warn, ReaderGuard.MediaBudget media)
     {
         if (Metafile.IsMetafile(data))
         {
             try
             {
-                return (Metafile.ToSvg(data, message => warn($"{format}: in the picture '{name}', {message}.")), ImageMediaType.Svg);
+                return (Metafile.ToSvg(data, message => warn($"{format}: in the picture '{name}', {message}."), media), ImageMediaType.Svg);
             }
             catch (ImageException exception)
             {
@@ -72,7 +73,7 @@ public static class ImageConversion
         {
             try
             {
-                var png = ToPng(data, out var more);
+                var png = ToPng(data, out var more, media);
                 if (more)
                 {
                     warn($"{format}: only the first frame or page of the image '{name}' is read.");
@@ -137,15 +138,15 @@ public static class ImageConversion
         return RasterFormat.None;
     }
 
-    internal static Raster Decode(ReadOnlySpan<byte> data)
+    internal static Raster Decode(ReadOnlySpan<byte> data, ReaderGuard.MediaBudget? media = null)
     {
         try
         {
             return Detect(data) switch
             {
-                RasterFormat.Bmp => BmpDecoder.Decode(data),
-                RasterFormat.Gif => GifDecoder.Decode(data),
-                RasterFormat.Tiff => TiffDecoder.Decode(data),
+                RasterFormat.Bmp => BmpDecoder.Decode(data, media),
+                RasterFormat.Gif => GifDecoder.Decode(data, media),
+                RasterFormat.Tiff => TiffDecoder.Decode(data, media),
                 _ => throw new ImageException("The image is not a BMP, GIF or TIFF file."),
             };
         }
@@ -155,8 +156,8 @@ public static class ImageConversion
         }
     }
 
-    /// <summary>Allocates the RGBA buffer after checking the size against the pixel limit.</summary>
-    internal static byte[] Allocate(long width, long height)
+    /// <summary>Allocates the RGBA buffer after checking the size against the pixel limit and the document's budget.</summary>
+    internal static byte[] Allocate(long width, long height, ReaderGuard.MediaBudget? media)
     {
         if (width <= 0 || height <= 0)
         {
@@ -168,6 +169,7 @@ public static class ImageConversion
             throw new ImageException($"The image has {width} × {height} pixels, more than the limit of {ResourceLimits.Default.MaxImagePixels}.");
         }
 
+        media?.ChargePixels(width * height);
         return new byte[width * height * 4];
     }
 }
@@ -295,7 +297,7 @@ internal static class PngEncoder
 /// <summary>Windows bitmaps: core and info headers up to V5, 1/4/8-bit palettes, 16/24/32 bits, bit fields, RLE4/RLE8.</summary>
 internal static class BmpDecoder
 {
-    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> data)
+    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> data, ReaderGuard.MediaBudget? media)
     {
         var pixelOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[10..]);
         var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[14..]);
@@ -340,7 +342,21 @@ internal static class BmpDecoder
 
         var topDown = height < 0;
         height = Math.Abs(height);
-        var pixels = ImageConversion.Allocate(width, height);
+        var image = data[(int)Math.Min(pixelOffset, (uint)data.Length)..];
+        var stride = ((long)width * bitCount + 31) / 32 * 4;
+
+        // Before the buffer is made: a header alone must not cost a large image (run-length data may be short).
+        if (compression is not (0 or 1 or 2 or 3 or 6))
+        {
+            throw new ImageException($"BMP: compression {compression} (embedded JPEG or PNG) is not decoded.");
+        }
+
+        if (compression is not (1 or 2) && stride * height > image.Length)
+        {
+            throw new ImageException("BMP: the pixel data is shorter than the image.");
+        }
+
+        var pixels = ImageConversion.Allocate(width, height, media);
         var paletteStart = 14 + headerSize + (headerSize == 40 && compression is 3 ? 12 : headerSize == 40 && compression is 6 ? 16 : 0);
         var palette = Array.Empty<byte>();
         if (bitCount <= 8)
@@ -364,7 +380,6 @@ internal static class BmpDecoder
             pixels[p + 3] = 255;
         }
 
-        var image = data[(int)Math.Min(pixelOffset, (uint)data.Length)..];
         if (compression is 1 or 2)
         {
             if (bitCount != (compression == 1 ? 8 : 4) || topDown)
@@ -385,20 +400,9 @@ internal static class BmpDecoder
             return new ImageConversion.Raster(width, height, pixels, false, false);
         }
 
-        if (compression is not (0 or 3 or 6))
-        {
-            throw new ImageException($"BMP: compression {compression} (embedded JPEG or PNG) is not decoded.");
-        }
-
         if (bitCount is 16 or 32 && compression == 0)
         {
             (red, green, blue, alpha) = bitCount == 16 ? (0x7C00u, 0x03E0u, 0x001Fu, 0u) : (0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0u);
-        }
-
-        var stride = ((long)width * bitCount + 31) / 32 * 4;
-        if (stride * height > image.Length)
-        {
-            throw new ImageException("BMP: the pixel data is shorter than the image.");
         }
 
         for (var y = 0; y < height; y++)
@@ -518,7 +522,7 @@ internal static class BmpDecoder
 /// <summary>GIF87a/89a: the first frame on the logical screen, with its transparent color; LZW, interlacing.</summary>
 internal static class GifDecoder
 {
-    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> data)
+    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> data, ReaderGuard.MediaBudget? media)
     {
         int width = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
         int height = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
@@ -580,7 +584,7 @@ internal static class GifDecoder
                 (width, height) = (left + frameWidth, top + frameHeight);
             }
 
-            var pixels = ImageConversion.Allocate(width, height);
+            var pixels = ImageConversion.Allocate(width, height, media);
             if ((long)frameWidth * frameHeight > ResourceLimits.Default.MaxImagePixels)
             {
                 throw new ImageException("GIF: the frame exceeds the pixel limit.");
@@ -798,7 +802,7 @@ internal static class TiffDecoder
 
     private static readonly HashSet<int> UsedTags = [256, 257, 258, 259, 262, 266, 273, 274, 277, 278, 279, 284, 317, 320, 322, 323, 324, 325, 338, 339];
 
-    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> span)
+    internal static ImageConversion.Raster Decode(ReadOnlySpan<byte> span, ReaderGuard.MediaBudget? media)
     {
         var reader = new Reader(span.ToArray(), span[0] == 'I');
         var ifd = reader.U32(4);
@@ -823,14 +827,18 @@ internal static class TiffDecoder
             var type = reader.U16(entry + 2);
             var values = reader.U32(entry + 4);
             var size = type switch { 1 or 2 or 6 or 7 => 1, 3 or 8 => 2, 4 or 9 => 4, _ => 0 };
-            if (size == 0 || values > reader.Data.Length / size)
+
+            // Offsets and byte counts are 16 or 32 bits wide; of the other tags only as many values as they can mean
+            // are kept (8 samples, a colour map of 3 × 65,536): twenty tags of bytes over the whole file took 80 times it.
+            var blocks = tag is 273 or 279 or 324 or 325;
+            if (size == 0 || values > reader.Data.Length / size || (blocks && size == 1))
             {
                 continue;
             }
 
             var at = size * (long)values <= 4 ? entry + 8 : reader.U32(entry + 8);
-            var array = new uint[values];
-            for (var v = 0; v < values; v++)
+            var array = new uint[blocks ? values : Math.Min(values, tag == 320 ? 3u << 16 : 8u)];
+            for (var v = 0; v < array.Length; v++)
             {
                 array[v] = size switch
                 {
@@ -847,7 +855,7 @@ internal static class TiffDecoder
         var more = reader.U32(ifd + 2 + count * 12L) != 0;
         var width = One(256, 0);
         var height = One(257, 0);
-        var pixels = ImageConversion.Allocate(width, height);
+        var pixels = ImageConversion.Allocate(width, height, media);
         var compression = One(259, 1);
         var photometric = One(262, 1);
         var samples = (int)One(277, 1);
@@ -909,7 +917,11 @@ internal static class TiffDecoder
         // Without byte counts (as libtiff allows) a strip may run to the end of the file; it is decoded only as far as needed.
         if (counts.Length < offsets.Length)
         {
-            counts = [.. offsets.Select(offset => (uint)Math.Max(0, reader.Data.Length - (long)offset))];
+            // A strip ends where the next one begins, the last at the end of the file.
+            var sorted = offsets.Distinct().Order().ToArray();
+            counts = [.. offsets.Select(offset => Array.BinarySearch(sorted, offset) + 1 is var next && next < sorted.Length
+                ? sorted[next] - offset
+                : (uint)Math.Max(0, reader.Data.Length - (long)offset))];
         }
 
         // Tiles may reach past the image to a multiple of 16; far beyond is not an image.
@@ -949,16 +961,20 @@ internal static class TiffDecoder
             var rows = Math.Min(blockHeight, height - y0);
             var source = reader.Data;
             var offset = (int)start;
-            if (fillOrder == 2)
+            // Strips may share their bytes: what is copied or decompressed is bounded, or many strips over one long
+            // run would be quadratic (packed and LZW data can be read to its end without giving a pixel).
+            if (fillOrder == 2 || compression != 1)
             {
-                // Bits from least to most significant in each byte. Strips may share their bytes: the copies are
-                // bounded, or many strips over one long run would be quadratic.
                 copied += length;
                 if (copied > 4L * reader.Data.Length + 65536)
                 {
                     throw new ImageException("TIFF: the strips overlap too much.");
                 }
+            }
 
+            if (fillOrder == 2)
+            {
+                // Bits from least to most significant in each byte.
                 var reversed = reader.Data.AsSpan(offset, (int)length).ToArray();
                 for (var b = 0; b < reversed.Length; b++)
                 {

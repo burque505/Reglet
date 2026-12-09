@@ -18,6 +18,7 @@ internal static class ImageConversionChecks
             RejectsDamagedAndHostileFiles();
             KeepsAuditCases();
             KeepsSecondAuditCases();
+            KeepsThirdAuditCases();
             Console.WriteLine("Image conversion: all checks passed.");
             return 0;
         }
@@ -300,6 +301,70 @@ internal static class ImageConversionChecks
     }
 
     private const uint DataAt = uint.MaxValue;
+
+    /// <summary>What the audit of the whole repository found.</summary>
+    private static void KeepsThirdAuditCases()
+    {
+        // The pictures of one document share a pixel budget: a GIF of 29 bytes can claim a screen of 100 million pixels.
+        var gif = File.ReadAllBytes(Path.Combine(Fixtures, "gif-plain.gif"));
+        var warnings = new List<string>();
+        var media = new ReaderGuard.MediaBudget();
+        var size = ImageConversion.Decode(gif);
+        media.ChargePixels(ReaderGuard.MaxConvertedPixelsPerDocument - size.Width * size.Height);
+        Require(ImageConversion.ForReading(gif, ImageMediaType.Png, "HTML", "x", warnings.Add, media) is { Type: ImageMediaType.Png } && warnings.Count == 0, "A GIF within the budget is converted.");
+        Require(ImageConversion.ForReading(gif, ImageMediaType.Png, "HTML", "x", warnings.Add, media) is null && warnings.Single().Contains("converted images of the document", StringComparison.Ordinal),
+            "A GIF beyond the document's pixel budget is left out with a warning: " + string.Join(" | ", warnings));
+
+        // A BMP header alone does not cost the image it claims.
+        Require(Allocated(() => ImageConversion.Decode(Bmp(10_000, 10_000)), out var bmpRefused) < 1 << 20 && bmpRefused, "A BMP of a header only is refused before its pixels are allocated.");
+
+        // Packed strips that overlap (no byte counts, every offset in a run of no-op bytes) are refused, not read whole each.
+        var packed = new List<(ushort, ushort, uint[])> { (256, 3, [1]), (257, 4, [20_000]), (258, 3, [8]), (259, 3, [32773]), (262, 3, [1]), (277, 3, [1]), (278, 3, [1]) };
+        var noOps = new byte[40_000];
+        Array.Fill(noOps, (byte)0x80);
+        var overlapping = TiffWith([.. packed, (273, 3, Enumerable.Repeat(0x8080u, 20_000).ToArray())], noOps);
+        Require(Refused(overlapping, TimeSpan.FromSeconds(2)), "Overlapping packed strips are refused.");
+
+        // Packed strips one after another without byte counts are still read: each ends where the next begins.
+        var strips = Enumerable.Range(0, 2_000).SelectMany(row => new byte[] { 1, (byte)row, (byte)(row >> 8) }).ToArray();
+        var first = 8 + 2 + 8 * 12 + 4;
+        var sequential = TiffWith([(256, 3, [2]), (257, 4, [2_000]), (258, 3, [8]), (259, 3, [32773]), (262, 3, [1]), (277, 3, [1]), (278, 3, [1]),
+            (273, 4, Enumerable.Range(0, 2_000).Select(row => (uint)(first + 3 * row)).ToArray())], strips);
+        var raster = ImageConversion.Decode(sequential);
+        Require(raster.Height == 2_000 && raster.Pixels[4 * (2 * 1_999)] == 1_999 % 256 && raster.Pixels[4 * (2 * 1_999 + 1)] == 1_999 >> 8, "Packed strips without byte counts are read.");
+
+        // Twenty tags of bytes over the whole file are not read as twenty arrays of it.
+        var tags = new byte[400_000];
+        "II*\0"u8.CopyTo(tags);
+        tags[4] = 8;
+        ushort[] used = [256, 257, 258, 259, 262, 266, 273, 274, 277, 278, 279, 284, 317, 320, 322, 323, 324, 325, 338, 339];
+        BitConverter.GetBytes((ushort)used.Length).CopyTo(tags, 8);
+        for (var index = 0; index < used.Length; index++)
+        {
+            BitConverter.GetBytes(used[index]).CopyTo(tags, 10 + index * 12);
+            tags[12 + index * 12] = 1;
+            BitConverter.GetBytes(tags.Length).CopyTo(tags, 14 + index * 12);
+        }
+
+        Require(Allocated(() => ImageConversion.Decode(tags), out var tagsRefused) < 4 << 20 && tagsRefused, "Tags of bytes over the whole file are not read whole.");
+    }
+
+    /// <summary>The bytes the action allocates on this thread; <paramref name="refused"/> tells that it ended in an image error.</summary>
+    private static long Allocated(Action action, out bool refused)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        refused = false;
+        try
+        {
+            action();
+        }
+        catch (ImageException)
+        {
+            refused = true;
+        }
+
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
 
     private static bool Refused(byte[] bytes, TimeSpan within)
     {

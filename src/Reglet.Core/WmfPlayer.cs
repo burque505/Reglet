@@ -12,7 +12,7 @@ internal static class WmfPlayer
     /// <summary>Units an inch of a WMF without a placeable header: screen pixels.</summary>
     private const int PixelsPerInch = 96;
 
-    public static byte[] Play(ReadOnlySpan<byte> data, Action<string> warn)
+    public static byte[] Play(ReadOnlySpan<byte> data, Action<string> warn, ReaderGuard.MediaBudget? media = null)
     {
         var start = 0;
         (double Left, double Top, double Right, double Bottom)? box = null;
@@ -36,14 +36,14 @@ internal static class WmfPlayer
                 ?? throw new ImageException("The WMF picture has no size.");
         }
 
-        return Run(data, first, box.Value, unitsPerInch, warn).Finish();
+        return Run(data, first, box.Value, unitsPerInch, warn, media).Finish();
     }
 
-    private static MetafileCanvas Run(ReadOnlySpan<byte> data, int first, (double Left, double Top, double Right, double Bottom) box, double unitsPerInch, Action<string> warn)
+    private static MetafileCanvas Run(ReadOnlySpan<byte> data, int first, (double Left, double Top, double Right, double Bottom) box, double unitsPerInch, Action<string> warn, ReaderGuard.MediaBudget? media = null)
     {
         var (left, top, right, bottom) = box;
         var view = (Math.Min(left, right), Math.Min(top, bottom), Math.Abs(right - left), Math.Abs(bottom - top));
-        var canvas = new MetafileCanvas(warn, view, view.Item3 / unitsPerInch * 72, view.Item4 / unitsPerInch * 72, unitsPerInch / PixelsPerInch);
+        var canvas = new MetafileCanvas(warn, view, view.Item3 / unitsPerInch * 72, view.Item4 / unitsPerInch * 72, unitsPerInch / PixelsPerInch) { Media = media };
         var state = canvas.State;
         state.MapMode = 8;
         (state.WindowX, state.WindowY, state.WindowWidth, state.WindowHeight) = (left, top, right - left, bottom - top);

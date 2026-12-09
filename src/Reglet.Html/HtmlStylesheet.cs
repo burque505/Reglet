@@ -65,7 +65,8 @@ internal static class HtmlStylesheet
             }
         }
 
-        if (rules.Sum(rule => (long)rule.Selector.Parts.Length) * elements.Count > MaxWork)
+        // A compound costs one test and one more for each of its classes.
+        if (rules.Sum(rule => rule.Selector.Parts.Sum(part => 1L + part.Classes.Length)) * elements.Count > MaxWork)
         {
             warn("HTML: the stylesheet is too large for a document of this size; it is left out.");
             return;
@@ -167,23 +168,35 @@ internal static class HtmlStylesheet
     private static void Parse(string css, List<Rule> rules, Action<string> warn, int nesting)
     {
         var i = 0;
+        var open = -1;
         while (i < css.Length)
         {
-            var open = css.IndexOf('{', i);
-            // Only up to the brace: searching to the end for every rule made a long sheet without ";" quadratic.
-            var semicolon = css.IndexOf(';', i, (open < 0 ? css.Length : open) - i);
+            // The brace found for an at-rule without a block is kept: searched and cut out again for each of them,
+            // a long run of "@a;" was quadratic.
+            if (open < i)
+            {
+                open = css.IndexOf('{', i);
+            }
+
             if (open < 0)
             {
                 return;
             }
 
-            var prelude = css[i..open].Trim().TrimStart(';').Trim(); // a stray ";" between rules is skipped, as browsers do
-            if (prelude.StartsWith('@') && semicolon >= 0 && semicolon < open)
+            // A stray ";" between rules is skipped, as browsers do.
+            while (i < open && (css[i] == ';' || char.IsWhiteSpace(css[i])))
+            {
+                i++;
+            }
+
+            // Only up to the brace: searching to the end for every rule made a long sheet without ";" quadratic.
+            if (css[i] == '@' && css.IndexOf(';', i, open - i) is >= 0 and var semicolon)
             {
                 i = semicolon + 1; // @import, @charset: nothing to read
                 continue;
             }
 
+            var prelude = css[i..open].Trim();
             var close = BlockEnd(css, open);
             var body = css[(open + 1)..close];
             i = close + 1;

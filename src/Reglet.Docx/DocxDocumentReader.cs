@@ -1353,13 +1353,7 @@ public sealed class DocxDocumentReader : IDocumentReader
     }
 
     /// <summary>Adds a warning if the same message is not already present.</summary>
-    private static void Warn(List<ReadWarning> warnings, string message)
-    {
-        if (!warnings.Any(warning => warning.Message == message))
-        {
-            warnings.Add(new ReadWarning(message));
-        }
-    }
+    private static void Warn(List<ReadWarning> warnings, string message) => ReaderGuard.Warn(warnings, message);
 
     /// <summary>
     /// reads the inline content of a paragraph (text, formatting, page number field, tab,
@@ -1894,7 +1888,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                         var bytes = resources.Media.Read(previewEntry, ResourceLimits.Default.MaxImageBytes);
 
                         // A GIF, BMP or TIFF preview becomes PNG, an EMF or WMF one SVG; the bytes decide the type.
-                        preview = bytes.Length > 0 && ImageConversion.ForReading(bytes, MediaTypeOf(previewPath)!.Value, "DOCX", previewPath, message => Warn(warnings, message)) is { } picture
+                        preview = bytes.Length > 0 && ImageConversion.ForReading(bytes, MediaTypeOf(previewPath)!.Value, "DOCX", previewPath, message => Warn(warnings, message), resources.Media) is { } picture
                             ? new ImageBlock(picture.Data, picture.Type)
                             : null;
                     }
@@ -2150,7 +2144,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
 
             // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another name is taken as it is.
-            if (ImageConversion.ForReading(bytes, mediaType, "DOCX", path, message => Warn(warnings, message)) is not { } picture)
+            if (ImageConversion.ForReading(bytes, mediaType, "DOCX", path, message => Warn(warnings, message), resources.Media) is not { } picture)
             {
                 return;
             }
@@ -2167,7 +2161,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                     try
                     {
                         var fallbackBytes = resources.Media.Read(fallbackEntry, ResourceLimits.Default.MaxImageBytes);
-                        if (fallbackBytes.Length > 0 && ImageConversion.ForReading(fallbackBytes, MediaTypeOf(fallbackPath)!.Value, "DOCX", fallbackPath, message => Warn(warnings, message)) is { Type: not ImageMediaType.Svg } raster)
+                        if (fallbackBytes.Length > 0 && ImageConversion.ForReading(fallbackBytes, MediaTypeOf(fallbackPath)!.Value, "DOCX", fallbackPath, message => Warn(warnings, message), resources.Media) is { Type: not ImageMediaType.Svg } raster)
                         {
                             fallback = new ImageBlock(raster.Data, raster.Type);
                         }

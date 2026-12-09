@@ -24,12 +24,12 @@ internal static class Metafile
                 && BinaryPrimitives.ReadUInt16LittleEndian(data[4..]) is 0x100 or 0x300);
 
     /// <summary>The picture as SVG; <paramref name="warn"/> gets what is not translated. An <see cref="ImageException"/> when nothing can be drawn.</summary>
-    public static byte[] ToSvg(ReadOnlySpan<byte> data, Action<string> warn)
+    public static byte[] ToSvg(ReadOnlySpan<byte> data, Action<string> warn, ReaderGuard.MediaBudget? media = null)
     {
         try
         {
-            return IsEmf(data) ? EmfPlayer.Play(data, warn)
-                : IsWmf(data) ? WmfPlayer.Play(data, warn)
+            return IsEmf(data) ? EmfPlayer.Play(data, warn, media)
+                : IsWmf(data) ? WmfPlayer.Play(data, warn, media)
                 : throw new ImageException("The picture is not an EMF or WMF file.");
         }
         catch (Exception exception) when (IsDamage(exception))
@@ -128,6 +128,9 @@ internal sealed class MetafileCanvas
     private bool _figure;
     private int _ids;
     private long _pixels;
+
+    /// <summary>The budget of the document the picture is read for; its bitmaps count against it.</summary>
+    public ReaderGuard.MediaBudget? Media { get; set; }
 
     public MetafileCanvas(Action<string> warn, (double X, double Y, double Width, double Height) view, double widthPoints, double heightPoints, double devicePixel)
     {
@@ -1011,7 +1014,7 @@ internal sealed class MetafileCanvas
         var symbol = font.Face.Equals("Symbol", StringComparison.OrdinalIgnoreCase);
         if (font.Charset == 2 && !symbol)
         {
-            Report($"text in the symbol font '{font.Face}' is drawn with a substitute font");
+            Report("text in a symbol font is drawn with a substitute font");
         }
 
         var result = new StringBuilder(text.Length);
@@ -1196,7 +1199,7 @@ internal sealed class MetafileCanvas
         bits.CopyTo(file.AsSpan(14 + info.Length));
         try
         {
-            return ImageConversion.Decode(file);
+            return ImageConversion.Decode(file, Media);
         }
         catch (ImageException)
         {

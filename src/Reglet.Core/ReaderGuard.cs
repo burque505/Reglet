@@ -212,6 +212,7 @@ internal static class ReaderGuard
     public sealed class MediaBudget
     {
         private long _used;
+        private long _pixels;
 
         /// <summary>
         /// Reads a media part after charging its declared size (the ZIP reader never returns more): once the budget
@@ -230,7 +231,24 @@ internal static class ReaderGuard
 
             return ReadBoundedBytes(entry, limit);
         }
+
+        /// <summary>
+        /// Charges the pixels a BMP, GIF or TIFF picture (also one inside a metafile) decodes to: a header of a few
+        /// bytes can claim the largest image, so a document of many would cost each one's time and memory.
+        /// </summary>
+        /// <exception cref="ImageException">The pictures of the document exceed <see cref="MaxConvertedPixelsPerDocument"/>.</exception>
+        public void ChargePixels(long pixels)
+        {
+            _pixels += pixels;
+            if (_pixels > MaxConvertedPixelsPerDocument)
+            {
+                throw new ImageException($"The converted images of the document exceed the limit of {MaxConvertedPixelsPerDocument} pixels.");
+            }
+        }
     }
+
+    /// <summary>Pixels the BMP, GIF and TIFF pictures of one document may decode to in total: ten pictures at the limit of one.</summary>
+    public const long MaxConvertedPixelsPerDocument = 1_000_000_000;
 
     /// <summary>The data points all charts of one read may hold (the limit of <see cref="ResourceLimits.MaxTableCells"/>).</summary>
     public const int MaxChartPointsPerDocument = 1_000_000;
@@ -283,6 +301,20 @@ internal static class ReaderGuard
         }
 
         return parts;
+    }
+
+    private static readonly ConditionalWeakTable<List<ReadWarning>, HashSet<string>> Warned = [];
+
+    /// <summary>
+    /// Adds a warning unless the same message is already there. The messages are kept in a set beside the list (for
+    /// as long as the list lives): searching the list for each of many different warnings was quadratic.
+    /// </summary>
+    public static void Warn(List<ReadWarning> warnings, string message)
+    {
+        if (Warned.GetValue(warnings, list => [.. list.Select(warning => warning.Message)]).Add(message))
+        {
+            warnings.Add(new ReadWarning(message));
+        }
     }
 
     /// <summary>

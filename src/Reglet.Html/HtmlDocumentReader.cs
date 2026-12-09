@@ -15,12 +15,15 @@ public sealed class HtmlDocumentReader : IDocumentReader
         ArgumentNullException.ThrowIfNull(input);
         cancellationToken.ThrowIfCancellationRequested();
         var bytes = ReaderGuard.ReadAllBounded(input, "HTML");
-        var warnings = new List<ReadWarning>();
-        var html = HtmlEncoding.Decode(bytes, message => HtmlConverter.Warn(warnings, message));
-        var root = HtmlParser.Parse(html);
-        HtmlStylesheet.Apply(root, message => HtmlConverter.Warn(warnings, message), cancellationToken);
-        var converter = new HtmlConverter(warnings, cancellationToken);
-        return converter.Convert(root);
+        return ReaderGuard.Run("HTML", () =>
+        {
+            var warnings = new List<ReadWarning>();
+            var html = HtmlEncoding.Decode(bytes, message => HtmlConverter.Warn(warnings, message));
+            var root = HtmlParser.Parse(html);
+            HtmlStylesheet.Apply(root, message => HtmlConverter.Warn(warnings, message), cancellationToken);
+            var converter = new HtmlConverter(warnings, cancellationToken);
+            return converter.Convert(root);
+        });
     }
 
     /// <summary>
@@ -98,7 +101,7 @@ internal static class HtmlEncoding
                 case "utf-16be":
                     return Encoding.BigEndianUnicode.GetString(bytes);
                 default:
-                    warn($"HTML: the character set '{head[start..end]}' is not known; the file is read as UTF-8.");
+                    warn("HTML: the character set the file names is not known; the file is read as UTF-8.");
                     break;
             }
         }
@@ -176,18 +179,19 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         "input", "select", "textarea", "button", "datalist",
     };
 
+    private readonly ReaderGuard.MediaBudget _media = new();
+
+    /// <summary>The input types of HTML that are not form fields here.</summary>
+    private static readonly HashSet<string> InputTypes = new(StringComparer.Ordinal)
+    {
+        "button", "color", "date", "datetime-local", "file", "hidden", "image", "month", "range", "reset", "submit", "time", "week",
+    };
     private int _blocks;
     private bool _usesBullet;
     private bool _usesNumber;
     private string? _title;
 
-    internal static void Warn(List<ReadWarning> list, string message)
-    {
-        if (!list.Any(warning => warning.Message == message))
-        {
-            list.Add(new ReadWarning(message));
-        }
-    }
+    internal static void Warn(List<ReadWarning> list, string message) => ReaderGuard.Warn(list, message);
 
     private void Warn(string message) => Warn(warnings, message);
 
@@ -504,7 +508,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 continue;
             }
 
-            if (name == "a" && child.Attribute("href") is { Length: > 0 } href)
+            if (name == "a" && child.Attribute("href") is { } href && !string.IsNullOrWhiteSpace(href))
             {
                 CloseRun(builder);
                 var start = builder.Inlines.Count;
@@ -701,7 +705,8 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         };
         if (kind is not { } fieldKind)
         {
-            Warn($"HTML: a <{name}{(name == "input" ? $" type=\"{type}\"" : string.Empty)}> is not a form field Reglet writes; it is left out.");
+            // Only a type HTML knows is named: the warnings carry no values of the file, and each other one would be its own.
+            Warn($"HTML: a <{name}{(name == "input" && InputTypes.Contains(type) ? $" type=\"{type}\"" : string.Empty)}> is not a form field Reglet writes; it is left out.");
             return null;
         }
 
@@ -760,7 +765,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
         catch (ArgumentException exception)
         {
-            Warn($"HTML: the form field \"{fieldName}\" is left out: {exception.Message}");
+            Warn($"HTML: a form field is left out: {exception.Message}");
             return null;
         }
     }
@@ -811,7 +816,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
 
         var width = HtmlStyles.ParseLength(style.GetValueOrDefault("width"), 0) is { } given && !style["width"].Trim().EndsWith('%') ? given
             : items.Select(item => (item.OffsetX?.Points ?? 0) + item.Width.Points).DefaultIfEmpty(1).Max();
-        if (height <= 0 || width <= 0 || items.Count > PositionedArea.MaxItems)
+        if (height <= 0 || width <= 0 || !double.IsFinite(width) || !double.IsFinite(height) || items.Count > PositionedArea.MaxItems)
         {
             Warn("HTML: a positioned area without a height or with too many items is not read.");
             return;
@@ -1189,7 +1194,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         };
         if (type is null)
         {
-            Warn($"HTML: an image of the type '{header.Split(';')[0]}' is not read.");
+            Warn("HTML: an image of a type other than PNG, JPEG, SVG, GIF, BMP or TIFF is not read.");
             return null;
         }
 
@@ -1214,6 +1219,6 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
 
         // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another MIME type is taken as it is.
-        return ImageConversion.ForReading(bytes, type.Value, "HTML", "data: URI", Warn);
+        return ImageConversion.ForReading(bytes, type.Value, "HTML", "data: URI", Warn, _media);
     }
 }
