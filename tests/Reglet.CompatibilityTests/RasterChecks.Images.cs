@@ -650,6 +650,11 @@ internal static partial class RasterChecks
         Require(named >= 8 * 64_000 && refused < 1_000_000, $"JBIG2 symbols named again and again: {named} and {refused} units");
         Require(Jbig2Decoder.Decode(Jbig2Segment(0, 16, [0, 1, 1, .. Be(499_999)]), null, 8, 8, 50_000_000, 100_000_000, out _) is null, "500,000 JBIG2 patterns of one pixel exceed a work limit of 100 million");
 
+        // A marker in the last bytes of a JPEG, its length cut off: the image before it stays.
+        var cutJpeg = File.ReadAllBytes(Path.Combine(JpegFixtures, "gray.jpg"))[..^2];
+        var whole = JpegDecoder.Decode(cutJpeg, null, 128_000_000).Samples;
+        Require(new byte[][] { [0xFF, 0xE1], [0xFF, 0xE1, 0x40] }.All(tail => JpegDecoder.Decode([.. cutJpeg, .. tail], null, 128_000_000).Samples.SequenceEqual(whole)), "a JPEG ending inside a marker's length");
+
         // Damaged pages with images: an image or a DocumentValidationException.
         var jpegPage = Page("q 61 0 0 45 0 0 cm /Im Do Q BI /W 4 /H 4 /CS /RGB /BPC 8 ID 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF EI",
             "/Resources << /XObject << /Im 5 0 R >> >>",

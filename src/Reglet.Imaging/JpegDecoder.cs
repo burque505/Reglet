@@ -108,7 +108,7 @@ internal static class JpegDecoder
                     continue;
                 }
 
-                var length = U16(_at);
+                var length = _at + 2 <= data.Length ? U16(_at) : 0;
                 var start = _at + 2;
                 var end = _at + length;
                 if (length < 2 || end > data.Length)
@@ -871,8 +871,9 @@ internal static class JpegDecoder
                 return plane;
             }
 
+            // libjpeg smooths only planes more than two samples wide; narrower ones are replicated below.
             var output = new byte[(long)_width * _height];
-            if (integral && factorX == 2 && factorY == 1)
+            if (integral && factorX == 2 && factorY == 1 && width > 2)
             {
                 var row = new byte[width * 2];
                 for (var y = 0; y < _height; y++)
@@ -884,7 +885,7 @@ internal static class JpegDecoder
                 return output;
             }
 
-            if (integral && factorX == 2 && factorY == 2)
+            if (integral && factorX == 2 && factorY == 2 && width > 2)
             {
                 var row = new byte[width * 2];
                 for (var y = 0; y < _height; y++)
