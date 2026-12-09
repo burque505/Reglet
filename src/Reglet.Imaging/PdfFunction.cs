@@ -117,6 +117,14 @@ internal abstract class PdfFunction
             return null;
         }
 
+        for (var index = 0; range is not null && index < range.Length; index += 2)
+        {
+            if (range[index] > range[index + 1])
+            {
+                return null;
+            }
+        }
+
         PdfFunction? function = file.Integer(dictionary.Get("FunctionType")) switch
         {
             0 when stream is not null && range is not null => Sampled.Create(file, stream, domain, range, spend),

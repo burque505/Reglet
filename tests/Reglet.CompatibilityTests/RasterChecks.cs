@@ -20,6 +20,7 @@ internal static partial class RasterChecks
             RejectsDamagedAndHostileFiles();
             BoundsFontTables();
             BoundsMemoryByTheWorkLimit();
+            KeepsDamagedPages();
             MatchesPoppler();
             Text();
             Images();
@@ -359,6 +360,19 @@ internal static partial class RasterChecks
         var zoomed = Cost(Page("0 0 1 1 re W n 1500000 0 0 1500000 -750000 -750000 cm " + string.Concat(Enumerable.Repeat("/I Do ", 2000)), "/Resources << /XObject << /I 5 0 R >> >>",
             [Stream("\x80", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true")]));
         Require(zoomed.Warnings.Contains(WorkLimit), $"an interpolated image far off the page is not paid for ({zoomed.Warnings}).");
+    }
+
+    /// <summary>Audit: damage in the content keeps what the page drew before it.</summary>
+    private static void KeepsDamagedPages()
+    {
+        // Damage keeps the page: a stray "]", operands cut short, a function with a reversed range.
+        var stray = Draw("0 g 0 0 10 10 re f ] 20 20 10 10 re f");
+        Require(stray.Is(5, 95, 0, 0, 0) && stray.Is(25, 75, 0, 0, 0) && stray.Image.Warnings.Any(warning => warning.Message.Contains("damaged content is skipped")), "a stray ] is skipped");
+        var cut = Draw("0 g 0 0 10 10 re f BT [ (abc) 12");
+        Require(cut.Is(5, 95, 0, 0, 0) && cut.Image.Warnings.Any(warning => warning.Message.Contains("cannot be read")), "operands cut short keep what was drawn");
+        var reversed = Draw("0 g 0 0 10 10 re f /S1 sh", "/Resources << /Shading << /S1 5 0 R >> >>",
+            ["<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function << /FunctionType 2 /Domain [0 1] /Range [1 0] /N 1 >> >>"]);
+        Require(reversed.Is(5, 95, 0, 0, 0) && reversed.Image.Warnings.Any(warning => warning.Message.Contains("a shading that cannot be read")), "a reversed range leaves the shading out");
     }
 
     /// <summary>The same page from poppler at 72 dpi: nearly every pixel within a small difference.</summary>

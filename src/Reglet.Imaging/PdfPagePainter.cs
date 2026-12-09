@@ -323,7 +323,25 @@ internal sealed partial class PdfPagePainter
                     operands.Clear();
                 }
 
-                operands.Add(parser.ParseValue());
+                // Damage keeps what was drawn, as viewers do: a stray "]" or ">>" is skipped, operands cut short end the stream.
+                if (token.Kind is PdfTokenKind.ArrayClose or PdfTokenKind.DictionaryClose)
+                {
+                    parser.Advance();
+                    Spend(16);
+                    _warn("PDF raster: damaged content is skipped.");
+                    continue;
+                }
+
+                try
+                {
+                    operands.Add(parser.ParseValue());
+                }
+                catch (DocumentValidationException)
+                {
+                    _warn("PDF raster: damaged content is left out from where it cannot be read.");
+                    break;
+                }
+
                 continue;
             }
 
