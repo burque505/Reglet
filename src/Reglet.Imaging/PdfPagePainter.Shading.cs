@@ -14,6 +14,9 @@ internal sealed partial class PdfPagePainter
     /// <summary>The bytes of pattern tiles and shading buffers one page keeps for reuse.</summary>
     private const long MaxPatternCacheBytes = 64L * 1024 * 1024;
 
+    /// <summary>The most vertices in a row of a lattice mesh: two rows are kept, and no page has that many pixels a side.</summary>
+    private const int MaxLatticeRow = 65_536;
+
     /// <summary>The colours a univariate shading samples along its axis, interpolated between.</summary>
     private const int ShadingSamples = 1024;
 
@@ -482,7 +485,7 @@ internal sealed partial class PdfPagePainter
         var decode = Numbers(dictionary.Get("Decode"), 4 + 2 * values);
         var perRow = (int)(_file.Integer(dictionary.Get("VerticesPerRow")) ?? 0);
         if (coordinateBits is not (1 or 2 or 4 or 8 or 12 or 16 or 24 or 32) || componentBits is not (1 or 2 or 4 or 8 or 12 or 16)
-            || (type != 5 && flagBits is not (2 or 4 or 8)) || decode is null || values < 1 || (type == 5 && perRow < 2))
+            || (type != 5 && flagBits is not (2 or 4 or 8)) || decode is null || values < 1 || (type == 5 && perRow is < 2 or > MaxLatticeRow))
         {
             return null;
         }

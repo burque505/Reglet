@@ -164,6 +164,12 @@ internal sealed class RasterPath
                 {
                     points.Add(end);
                 }
+
+                // Checked a segment: one figure of many curves would else be flattened whole first.
+                if (total + points.Count > maxPoints)
+                {
+                    return null;
+                }
             }
 
             total += points.Count;
@@ -238,11 +244,13 @@ internal static class Stroker
                 if (cap == 1)
                 {
                     polygons.Add(Circle(points[0], half, tolerance));
+                    budget -= polygons[^1].Count;
                 }
                 else if (cap == 2)
                 {
                     var (x, y) = points[0];
                     polygons.Add([(x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)]);
+                    budget -= 4;
                 }
 
                 continue;
@@ -292,8 +300,9 @@ internal static class Stroker
 
         var before = polygons.Count;
 
+        // The budget is counted as the polygons are made: one long line would else build them all before it is cut short.
         var segments = closed ? points.Count : points.Count - 1;
-        for (var index = 0; index < segments; index++)
+        for (var index = 0; index < segments && budget >= 0; index++, budget -= 4)
         {
             var a = points[index];
             var b = points[(index + 1) % points.Count];
@@ -302,10 +311,15 @@ internal static class Stroker
         }
 
         // Joins at the inner points, and where a closed line meets itself.
-        for (var index = closed ? 0 : 1; index < (closed ? points.Count : points.Count - 1); index++)
+        before = polygons.Count;
+        for (var index = closed ? 0 : 1; index < (closed ? points.Count : points.Count - 1) && budget >= 0; index++)
         {
             var previous = points[(index - 1 + points.Count) % points.Count];
             Join(polygons, previous, points[index], points[(index + 1) % points.Count], half, join, miterLimit, tolerance);
+            for (; before < polygons.Count; before++)
+            {
+                budget -= polygons[before].Count;
+            }
         }
 
         if (!closed)

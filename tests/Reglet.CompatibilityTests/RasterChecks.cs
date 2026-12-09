@@ -19,6 +19,7 @@ internal static partial class RasterChecks
             ReportsWhatIsNotDrawn();
             RejectsDamagedAndHostileFiles();
             BoundsFontTables();
+            BoundsMemoryByTheWorkLimit();
             MatchesPoppler();
             Text();
             Images();
@@ -323,6 +324,41 @@ internal static partial class RasterChecks
         var mapBytes = GC.GetAllocatedBytesForCurrentThread() - mapBefore;
         Require(mapBytes < 50 * MB, $"A ToUnicode range with a long target allocates {mapBytes / MB} MB.");
         Require(map.TryGet(0x42, out var ligature) && ligature == "fb", "a range of ligatures still maps");
+    }
+
+    /// <summary>Audit: memory and loops sized by values from the file, outside the work limit.</summary>
+    private static void BoundsMemoryByTheWorkLimit()
+    {
+        const string WorkLimit = "more than the work limit allows";
+
+        // One subpath of many round joins; one figure of many curves; a lattice row as long as its data; a tile enlarged
+        // by a form's matrix; sampled functions of four million one-bit samples; an interpolated image far off the page.
+        var joins = Cost(Page("1 j 100000 w 0 0 m " + string.Concat(Enumerable.Range(1, 30_000).Select(index => $"{index} {index % 2} l ")) + "S"));
+        Require(joins.Bytes < 600 * MB && joins.Warnings.Contains("cut short"), $"round joins allocate {joins.Bytes / MB} MB ({joins.Warnings}).");
+        var curves = Cost(Page("0 0 m " + string.Concat(Enumerable.Range(1, 100_000).Select(index => $"0 90000 90000 0 {index % 7} 0 c ")) + "f"));
+        Require(curves.Bytes < 500 * MB && curves.Warnings.Contains("four million points"), $"curves allocate {curves.Bytes / MB} MB ({curves.Warnings}).");
+        var lattice = Cost(Page("/S1 sh", "/Resources << /Shading << /S1 5 0 R >> >>",
+            [Stream(new string('\0', 1_000_000), "/ShadingType 5 /ColorSpace /DeviceGray /BitsPerCoordinate 1 /BitsPerComponent 1 /VerticesPerRow 1000000 /Decode [0 1 0 1 0 1]")]));
+        Require(lattice.Bytes < 20 * MB && lattice.Warnings.Contains("a shading that cannot be read"), $"a lattice row allocates {lattice.Bytes / MB} MB ({lattice.Warnings}).");
+        var tile = Cost(Page("/F1 Do", "/MediaBox [0 0 12288 75] /Resources << /XObject << /F1 5 0 R >> >>",
+            [
+                Stream("/Pattern cs /P1 scn 0 0 1000 1000 re f", "/Type /XObject /Subtype /Form /BBox [0 0 1000 1000] /Matrix [120 0 0 120 0 0] /Resources << /Pattern << /P1 6 0 R >> >>"),
+                Stream("0 0 50 50 re f", "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 /YStep 100 /Matrix [1 0 0 -1 0.05 0.003] /Resources << >>"),
+            ]));
+        Require(tile.Bytes < 300 * MB, $"a tile enlarged by a form allocates {tile.Bytes / MB} MB ({tile.Warnings}).");
+        var functions = Enumerable.Range(0, 12).ToArray();
+        var sampled = Cost(Page(
+            string.Concat(functions.Select(index => $"/S{index} sh ")),
+            "/Resources << /Shading << " + string.Concat(functions.Select(index => $"/S{index} {5 + 2 * index} 0 R ")) + ">> >>",
+            [.. functions.SelectMany(index => new[]
+            {
+                $"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function {6 + 2 * index} 0 R >>",
+                Stream(string.Empty, "/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [4000000] /BitsPerSample 1"),
+            })]));
+        Require(sampled.Warnings.Contains(WorkLimit), $"sampled functions are not paid for ({sampled.Bytes / MB} MB, {sampled.Warnings}).");
+        var zoomed = Cost(Page("0 0 1 1 re W n 1500000 0 0 1500000 -750000 -750000 cm " + string.Concat(Enumerable.Repeat("/I Do ", 2000)), "/Resources << /XObject << /I 5 0 R >> >>",
+            [Stream("\x80", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true")]));
+        Require(zoomed.Warnings.Contains(WorkLimit), $"an interpolated image far off the page is not paid for ({zoomed.Warnings}).");
     }
 
     /// <summary>The same page from poppler at 72 dpi: nearly every pixel within a small difference.</summary>

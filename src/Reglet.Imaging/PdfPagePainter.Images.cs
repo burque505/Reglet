@@ -818,7 +818,8 @@ internal sealed partial class PdfPagePainter
                 var firstRow = flip ? (long)(y1 - bottom) : (long)(top - y0);
                 var columns = AxisMap.Create(source.Width, pixelsWide, (long)(left - x0), right - left, bilinear);
                 var rows = AxisMap.Create(source.Height, pixelsHigh, firstRow, bottom - top, bilinear);
-                Spend((right - left) + (bottom - top));
+                // A bilinear map steps from the image's edge to the first visible pixel (up to 2^20 steps an axis).
+                Spend((right - left) + (bottom - top) + (bilinear ? Math.Min((long)(left - x0), 1 << 20) + Math.Min(firstRow, 1 << 20) : 0));
                 Composite(source, color, left, top, right, bottom, (x, y) =>
                 {
                     var row = flip ? (long)(y1 - 1 - y) : (long)(y - y0);

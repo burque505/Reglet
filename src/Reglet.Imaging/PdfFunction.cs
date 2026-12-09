@@ -250,7 +250,7 @@ internal abstract class PdfFunction
                 : sizes.SelectMany(value => new double[] { 0, value - 1 }).ToArray();
             var decode = Numbers(file, dictionary.Get("Decode")) is { } decoded && decoded.Length == 2 * outputs ? decoded : range;
             var data = Decoded(file, stream, spend);
-            spend(count * bits);
+            spend(count * 64); // a sample is kept as a double for the whole page: the work limit bounds the memory too
             var samples = new double[count];
             var max = bits == 32 ? uint.MaxValue : (1UL << (int)bits) - 1;
             long bit = 0;

@@ -273,8 +273,9 @@ internal sealed partial class PdfPagePainter
                 (kx, ky) = (width * m0, height * m3);
             }
 
+            // The limit again: the size now follows the area filled (a form's matrix included), not the pattern's alone.
             (surfaceWidth, surfaceHeight) = ((int)Math.Ceiling(Math.Abs(kx)), (int)Math.Ceiling(Math.Abs(ky)));
-            if (surfaceWidth == 0 || surfaceHeight == 0)
+            if (surfaceWidth == 0 || surfaceHeight == 0 || (long)surfaceWidth * surfaceHeight > MaxTileSurface)
             {
                 return false;
             }
