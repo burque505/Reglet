@@ -234,9 +234,9 @@ public static class DocxFlatOpc
         return copy;
     }
 
-    /// <summary>A part name as OPC allows it: absolute, no empty or dot segments, no backslash.</summary>
+    /// <summary>A part name as OPC allows it: absolute, no empty or dot segments, no backslash, no drive (a colon).</summary>
     private static bool IsPartName(string name)
-        => name.Length is > 1 and < 1024 && name[0] == '/' && !name.EndsWith('/') && !name.Contains('\\')
+        => name.Length is > 1 and < 1024 && name[0] == '/' && !name.EndsWith('/') && !name.Contains('\\') && !name.Contains(':')
             && name[1..].Split('/').All(segment => segment.Length > 0 && segment != "." && segment != "..")
             && !name.Equals("/" + ContentTypesPart, StringComparison.OrdinalIgnoreCase);
 

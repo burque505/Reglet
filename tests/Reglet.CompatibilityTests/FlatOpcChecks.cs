@@ -246,6 +246,17 @@ internal static class FlatOpcChecks
     /// <summary>What the phase audit found.</summary>
     private static void KeepsAuditCases()
     {
+        // A part name with a drive is refused, as the package path rules refuse it in a ZIP.
+        var drive = Encoding.UTF8.GetBytes("<pkg:package xmlns:pkg=\"http://schemas.microsoft.com/office/2006/xmlPackage\"><pkg:part pkg:name=\"/C:/Users/Public/x.txt\" pkg:contentType=\"text/plain\"><pkg:binaryData>QUJD</pkg:binaryData></pkg:part></pkg:package>");
+        try
+        {
+            ToDocx(drive);
+            Require(false, "A Flat OPC part name with a colon is refused.");
+        }
+        catch (DocumentValidationException)
+        {
+        }
+
         // Namespaces declared on pkg:package or pkg:xmlData (as XSLT writes them) keep their prefixes in the part.
         var flat = FromDocx(Write(Sample(), DocumentFormat.Docx));
         var xml = XDocument.Parse(Encoding.UTF8.GetString(flat), LoadOptions.PreserveWhitespace);
