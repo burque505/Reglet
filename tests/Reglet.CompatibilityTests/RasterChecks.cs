@@ -18,6 +18,7 @@ internal static partial class RasterChecks
             PagesAndOptions();
             ReportsWhatIsNotDrawn();
             RejectsDamagedAndHostileFiles();
+            BoundsFontTables();
             MatchesPoppler();
             Text();
             Images();
@@ -298,6 +299,30 @@ internal static partial class RasterChecks
             {
             }
         }
+    }
+
+    private const long MB = 1024 * 1024;
+
+    /// <summary>What drawing a page allocates, and its warnings.</summary>
+    private static (long Bytes, string Warnings) Cost(byte[] pdf)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var image = PdfRasterizer.RenderPage(new MemoryStream(pdf), 1, new PdfRasterOptions { FontCollection = FontCollection.Empty });
+        return (GC.GetAllocatedBytesForCurrentThread() - before, string.Join(" | ", image.Warnings.Select(warning => warning.Message)));
+    }
+
+    /// <summary>Audit: font tables sized by values from the file.</summary>
+    private static void BoundsFontTables()
+    {
+        // CID widths from a negative first CID; a ToUnicode range of 65,536 codes with a long target.
+        var widths = Cost(Page("BT /F1 12 Tf 10 10 Td <0041> Tj ET", "/Resources << /Font << /F1 5 0 R >> >>",
+            ["<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [ << /Type /Font /Subtype /CIDFontType2 /BaseFont /X /W [ -2000000 0 500 -5 [600 700 800 900 1000 1100] ] >> ] >>"]));
+        Require(widths.Bytes < 20 * MB, $"CID widths from a negative CID allocate {widths.Bytes / MB} MB.");
+        var mapBefore = GC.GetAllocatedBytesForCurrentThread();
+        var map = PdfToUnicodeMap.Parse($"2 beginbfrange\n<0041> <0043> <00660061>\n<0100> <FFFF> <{string.Concat(Enumerable.Repeat("0041", 2000))}>\nendbfrange");
+        var mapBytes = GC.GetAllocatedBytesForCurrentThread() - mapBefore;
+        Require(mapBytes < 50 * MB, $"A ToUnicode range with a long target allocates {mapBytes / MB} MB.");
+        Require(map.TryGet(0x42, out var ligature) && ligature == "fb", "a range of ligatures still maps");
     }
 
     /// <summary>The same page from poppler at 72 dpi: nearly every pixel within a small difference.</summary>

@@ -211,7 +211,7 @@ internal sealed class PdfFontDecoder
                 {
                     for (var offset = 0; offset < list.Items.Count && firstCid + offset <= 0xFFFF; offset++)
                     {
-                        if (file.Number(list.Items[offset]) is { } value)
+                        if (firstCid + offset >= 0 && file.Number(list.Items[offset]) is { } value)
                         {
                             map[(int)(firstCid + offset)] = value;
                         }
@@ -223,7 +223,8 @@ internal sealed class PdfFontDecoder
                     && file.Integer(items[index + 1]) is { } lastCid
                     && file.Number(items[index + 2]) is { } value)
                 {
-                    for (var cid = firstCid; cid <= Math.Min(lastCid, 0xFFFF); cid++)
+                    // From 0: a negative first CID from a file would fill millions of entries no code reaches.
+                    for (var cid = Math.Max(firstCid, 0); cid <= Math.Min(lastCid, 0xFFFF); cid++)
                     {
                         map[(int)cid] = value;
                     }
@@ -247,6 +248,10 @@ internal sealed class PdfToUnicodeMap
     private const int MaxCode = 0xFFFF;
 
     private readonly Dictionary<int, string> _map = [];
+
+    // The characters bfrange entries may still write: a long target times 65,536 codes, range after range, would take
+    // gigabytes; a real map writes a few characters a code.
+    private long _rangeCharacters = 1 << 22;
 
     public static PdfToUnicodeMap Parse(string cmap)
     {
@@ -344,7 +349,7 @@ internal sealed class PdfToUnicodeMap
                 // (ISO 32000-1, 9.10.3). This way surrogate pairs also remain valid as a base.
                 var prefix = baseText[..^1];
                 var lastUnit = baseText[^1];
-                for (var code = start; code <= end && lastUnit + (code - start) <= char.MaxValue; code++)
+                for (var code = start; code <= end && lastUnit + (code - start) <= char.MaxValue && (_rangeCharacters -= baseText.Length) >= 0; code++)
                 {
                     _map[code] = prefix + (char)(lastUnit + (code - start));
                 }
