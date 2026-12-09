@@ -26,6 +26,62 @@ internal static partial class RasterChecks
         ReportsImagesNotDrawn();
         DamagedAndHostileImages();
         ImagesMatchPoppler();
+        CieColoursMatchPoppler();
+    }
+
+    /// <summary>
+    /// With REGLET_PDFTOPPM set: CIE-based colours as poppler converts them without a colour profile (Bradford to D65,
+    /// its sRGB matrix and curve): Lab fills of two white points and a narrow range, CalRGB and CalGray fills, a Lab axial
+    /// shading, and Lab (with its range), CalRGB, CalGray and Indexed-over-Lab images.
+    /// </summary>
+    private static void CieColoursMatchPoppler()
+    {
+        var pdftoppm = Environment.GetEnvironmentVariable("REGLET_PDFTOPPM");
+        if (string.IsNullOrEmpty(pdftoppm))
+        {
+            return;
+        }
+
+        (double L, double A, double B)[] labs = [(50, 0, 0), (75, 40, -30), (30, -60, 50), (90, 10, 80), (20, 70, -90), (60, -100, -100), (100, 0, 0), (5, 20, 20)];
+        var content = new System.Text.StringBuilder();
+        for (var index = 0; index < labs.Length; index++)
+        {
+            var (l, a, b) = labs[index];
+            var (x, y) = (5 + index % 4 * 24, 175 - index / 4 * 24);
+            content.Append(FormattableString.Invariant($"/L1 cs {l} {a} {b} sc {x} {y} 20 20 re f /L2 cs {l} {a} {b} sc {x + 100} {y} 20 20 re f /L3 cs {l} {a} {b} sc {x} {y - 50} 20 20 re f\n"));
+        }
+
+        content.Append("/C1 cs 0.2 0.5 0.8 sc 105 125 20 20 re f 0.9 0.1 0.3 sc 129 125 20 20 re f /G1 cs 0.2 sc 153 125 20 20 re f 0.8 sc 177 125 20 20 re f\n");
+        content.Append("/L1 CS 60 -40 70 SC 4 w 105 110 m 195 110 l S q 100 60 95 40 re W n /Sh sh Q\n");
+        content.Append("q 45 0 0 45 5 5 cm /Im0 Do Q q 45 0 0 45 52 5 cm /Im1 Do Q q 45 0 0 45 100 5 cm /Im2 Do Q q 45 0 0 45 148 5 cm /Im3 Do Q");
+        const string lab1 = "[/Lab << /WhitePoint [0.9505 1 1.089] >>]";
+        const string lab2 = "[/Lab << /WhitePoint [0.9642 1 0.8249] /BlackPoint [0 0 0] >>]";
+        const string lab3 = "[/Lab << /WhitePoint [0.9505 1 1.089] /Range [-50 50 -40 60] >>]";
+        const string cal = "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 1.8 2.4] /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>]";
+        const string calGray = "[/CalGray << /WhitePoint [0.9642 1 0.8249] /Gamma 1.8 >>]";
+        var ramp = Enumerable.Range(0, 16 * 16).SelectMany(index => new[] { (byte)(index % 16 * 17), (byte)(index / 16 * 17), (byte)((index * 7) % 256) }).ToArray();
+        var lookup = string.Concat(Enumerable.Range(0, 8).Select(index => $"{index * 32:X2}{255 - index * 30:X2}{index * 20 + 40:X2}"));
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /ColorSpace << /L1 {lab1} /L2 {lab2} /L3 {lab3} /C1 {cal} /G1 {calGray} >> "
+                + $"/Shading << /Sh << /ShadingType 2 /ColorSpace {lab2} /Coords [100 0 195 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [20 -50 -50] /C1 [90 60 60] /N 1 >> >> >> "
+                + "/XObject << /Im0 5 0 R /Im1 6 0 R /Im2 7 0 R /Im3 8 0 R >> >> >>",
+            Stream(content.ToString()),
+            Binary(ramp, $"/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace {lab3} /BitsPerComponent 8"),
+            Binary(ramp, $"/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace {cal} /BitsPerComponent 8"),
+            Binary([.. ramp.Where((_, index) => index % 3 == 0)], $"/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace {calGray} /BitsPerComponent 8"),
+            Binary([.. ramp.Where((_, index) => index % 3 == 0).Select(value => (byte)(value % 8))], $"/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace [/Indexed {lab1} 7 <{lookup}>] /BitsPerComponent 8"),
+        };
+        var directory = Directory.CreateTempSubdirectory("reglet-cie");
+        var file = Path.Combine(directory.FullName, "cie.pdf");
+        File.WriteAllBytes(file, Pdf([.. objects]));
+        var ours = PdfRasterizer.RenderPage(new MemoryStream(File.ReadAllBytes(file)), 1, new PdfRasterOptions { Resolution = 72 });
+        var mean = AgainstPoppler(pdftoppm, file, 1, ours, 72);
+        Console.WriteLine($"Raster: CIE-based colours against poppler, mean difference {mean:0.000}.");
+        Require(ours.Warnings.Count == 0 && mean < 0.02, $"CIE-based colours as poppler draws them (mean {mean:0.000}, {string.Join(" | ", ours.Warnings.Select(warning => warning.Message))})");
+        directory.Delete(recursive: true);
     }
 
     /// <summary>

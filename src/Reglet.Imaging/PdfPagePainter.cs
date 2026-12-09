@@ -129,14 +129,17 @@ internal sealed partial class PdfPagePainter
     }
 
     /// <summary>A colour space as far as the rasterizer maps it to RGB.</summary>
-    /// <param name="Kind">Gray, RGB, CMYK, Indexed, Lab, Spot (Separation and DeviceN) or Pattern.</param>
+    /// <param name="Kind">Gray, RGB, CMYK, CalGray, CalRGB, Lab, Indexed, Spot (Separation and DeviceN) or Pattern.</param>
     /// <param name="Components">The colour values it takes.</param>
     /// <param name="Base">An indexed space's base, a spot colour's alternate, a pattern space's underlying space.</param>
     /// <param name="High">An indexed space's highest index.</param>
     /// <param name="Lookup">An indexed space's table.</param>
     /// <param name="Function">A spot colour's tint transform.</param>
     /// <param name="NonMarking">Separation /None: paints nothing.</param>
-    private sealed record ColorSpace(string Kind, int Components, ColorSpace? Base = null, int High = 0, byte[]? Lookup = null, PdfFunction? Function = null, bool NonMarking = false)
+    /// <param name="Calibration">CIE-based spaces: the white point, then CalGray's gamma; CalRGB's three gammas and its
+    /// matrix; Lab's ranges of a* and b*.</param>
+    private sealed record ColorSpace(string Kind, int Components, ColorSpace? Base = null, int High = 0, byte[]? Lookup = null, PdfFunction? Function = null, bool NonMarking = false,
+        double[]? Calibration = null)
     {
         public static readonly ColorSpace Gray = new("Gray", 1);
         public static readonly ColorSpace Rgb = new("RGB", 3);
@@ -146,6 +149,7 @@ internal sealed partial class PdfPagePainter
         public double[] Initial => Kind switch
         {
             "CMYK" => [0, 0, 0, 1],
+            "Lab" when Calibration is { } lab => [0, LabDefault(lab[3], lab[4]), LabDefault(lab[5], lab[6])],
             "Spot" => Enumerable.Repeat(1.0, Components).ToArray(),
             _ => new double[Components],
         };
@@ -1217,6 +1221,7 @@ internal sealed partial class PdfPagePainter
     private (double R, double G, double B) ToRgb(ColorSpace space, double[] values, bool warn = true)
     {
         double V(int index) => index < values.Length ? Math.Clamp(values[index], 0, 1) : 0;
+        double Raw(int index) => index < values.Length && double.IsFinite(values[index]) ? values[index] : 0;
         switch (space.Kind)
         {
             case "Gray":
@@ -1227,22 +1232,27 @@ internal sealed partial class PdfPagePainter
                 return CmykToRgb(Math.Clamp(V(0), 0, 1), Math.Clamp(V(1), 0, 1), Math.Clamp(V(2), 0, 1), Math.Clamp(V(3), 0, 1));
             case "Indexed" when space.Base is { } baseSpace && space.Lookup is { } lookup:
                 var entry = (int)Math.Clamp(Math.Round(values.Length > 0 && double.IsFinite(values[0]) ? values[0] : 0), 0, space.High);
+                // The table's bytes over the base's default ranges (Lab's L* 0 to 100, a* and b* their ranges), as poppler maps them.
                 var components = new double[baseSpace.Components];
                 for (var index = 0; index < components.Length; index++)
                 {
                     var at = entry * baseSpace.Components + index;
-                    components[index] = at < lookup.Length ? lookup[at] / 255.0 : 0;
+                    var (low, range) = DefaultRange(baseSpace, index);
+                    components[index] = low + (at < lookup.Length ? lookup[at] / 255.0 : 0) * range;
                 }
 
                 return ToRgb(baseSpace, components, warn);
-            case "Lab":
-                if (warn)
-                {
-                    _warn("PDF raster: Lab colours are drawn grey.");
-                }
-
-                var lightness = values.Length > 0 && double.IsFinite(values[0]) ? Math.Clamp(values[0] / 100, 0, 1) : 0;
-                return (lightness, lightness, lightness);
+            case "Lab" when space.Calibration is { } lab:
+                // L*a*b* to XYZ, by the white point, as poppler's GfxLabColorSpace (the values not clamped).
+                double Cie(double value) => value >= 6.0 / 29.0 ? value * value * value : 108.0 / 841.0 * (value - 4.0 / 29.0);
+                var t1 = (Fixed(Raw(0)) + 16) / 116;
+                return CieToRgb(Cie(t1 + Fixed(Raw(1)) / 500) * lab[0], Cie(t1) * lab[1], Cie(t1 - Fixed(Raw(2)) / 200) * lab[2], lab);
+            case "CalGray" when space.Calibration is { } gray:
+                var level = Math.Pow(Fixed(V(0)), gray[3]);
+                return CieToRgb(gray[0] * level, gray[1] * level, gray[2] * level, gray);
+            case "CalRGB" when space.Calibration is { } cal:
+                var (a, b, c) = (Math.Pow(Fixed(V(0)), cal[3]), Math.Pow(Fixed(V(1)), cal[4]), Math.Pow(Fixed(V(2)), cal[5]));
+                return CieToRgb(cal[6] * a + cal[9] * b + cal[12] * c, cal[7] * a + cal[10] * b + cal[13] * c, cal[8] * a + cal[11] * b + cal[14] * c, cal);
             case "Spot" when space.Function is { } tint && space.Base is { } alternate:
                 // The tint transform gives the colour in the alternate space, as viewers show spot colours.
                 Span<double> output = stackalloc double[Math.Max(tint.Outputs, alternate.Components)];
@@ -1258,6 +1268,49 @@ internal sealed partial class PdfPagePainter
                 var ink = values.Where(double.IsFinite).Select(value => Math.Clamp(value, 0, 1)).DefaultIfEmpty(0).Max();
                 return (1 - ink, 1 - ink, 1 - ink);
         }
+    }
+
+    /// <summary>A component's default range: Lab's L* from 0 to 100 and a* and b* over their ranges, others 0 to 1.</summary>
+    private static (double Low, double Range) DefaultRange(ColorSpace space, int component) => space.Kind == "Lab" && space.Calibration is { } lab
+        ? component switch { 0 => (0, 100), 1 => (lab[3], lab[4] - lab[3]), _ => (lab[5], lab[6] - lab[5]) }
+        : (0, 1);
+
+    /// <summary>A CalRGB matrix, its identity's entries where it gives none.</summary>
+    private static double[] MatrixOrIdentity(double[] matrix) => [.. matrix.Select((value, index) => double.IsNaN(value) ? index % 4 == 0 ? 1 : 0 : value)];
+
+    /// <summary>Lab's ranges of a* and b*, -100 to 100 where they are not given.</summary>
+    private static double[] RangeOrDefault(double[] range) => [.. range.Select((value, index) => double.IsNaN(value) ? index % 2 == 0 ? -100 : 100 : value)];
+
+    /// <summary>Lab's default a* or b*: 0, or the end of the range nearest to it.</summary>
+    private static double LabDefault(double min, double max) => min > 0 ? Fixed(min) : max < 0 ? Fixed(max) : 0;
+
+    /// <summary>A colour value as poppler holds it: 16.16 fixed point, cut towards zero (and kept within its range).</summary>
+    private static double Fixed(double value) => (int)(Math.Clamp(double.IsNaN(value) ? 0 : value, -32767, 32767) * 65536) / 65536.0;
+
+    /// <summary>
+    /// XYZ relative to a white point to sRGB as poppler converts CIE-based colours without a colour management profile:
+    /// Bradford-adapted to D65 (unless the white point is D65), its XYZ-to-sRGB matrix, clipped, then the sRGB curve.
+    /// </summary>
+    private static (double R, double G, double B) CieToRgb(double x, double y, double z, double[] white)
+    {
+        var (wx, wy, wz) = (white[0], white[1], white[2]);
+        if (wx != 0.9505 || wy != 1.0 || wz != 1.0890)
+        {
+            var rho = (0.8951000 * x + 0.2664000 * y - 0.1614000 * z) / (0.8951000 * wx + 0.2664000 * wy - 0.1614000 * wz);
+            var gamma = (-0.7502000 * x + 1.7135000 * y + 0.0367000 * z) / (-0.7502000 * wx + 1.7135000 * wy + 0.0367000 * wz);
+            var beta = (0.0389000 * x - 0.0685000 * y + 1.0296000 * z) / (0.0389000 * wx - 0.0685000 * wy + 1.0296000 * wz);
+            x = 0.92918329 * rho - 0.15299782 * gamma + 0.17428453 * beta;
+            y = 0.40698452 * rho + 0.53931108 * gamma + 0.05370440 * beta;
+            z = -0.00802913 * rho + 0.04166125 * gamma + 1.05519788 * beta;
+        }
+
+        static double Curve(double value)
+        {
+            value = double.IsNaN(value) ? 0 : Math.Clamp(value, 0, 1);
+            return value <= 0.03928 / 12.92321 ? value * 12.92321 : 1.055 * Math.Pow(value, 1.0 / 2.4) - 0.055;
+        }
+
+        return (Curve(3.240449 * x - 1.537136 * y - 0.498531 * z), Curve(-0.969265 * x + 1.876011 * y + 0.041556 * z), Curve(0.055643 * x - 0.204026 * y + 1.057229 * z));
     }
 
     private ColorSpace Space(string name, PdfDictionary? resources, int depth = 0)
@@ -1291,12 +1344,28 @@ internal sealed partial class PdfPagePainter
         {
             case "ICCBased" when array.Items.Count > 1 && _file.GetStream(array.Items[1]) is { } profile:
                 return (_file.Integer(profile.Dictionary.Get("N")) ?? 3) switch { 1 => ColorSpace.Gray, 4 => ColorSpace.Cmyk, _ => ColorSpace.Rgb };
-            case "CalRGB":
-                return ColorSpace.Rgb;
-            case "CalGray":
-                return ColorSpace.Gray;
-            case "Lab":
-                return new ColorSpace("Lab", 3);
+            case "CalRGB" or "CalGray" or "Lab":
+                // CIE-based spaces: the parameters poppler reads, its defaults where they are missing.
+                var parameters = array.Items.Count > 1 ? _file.Dictionary(array.Items[1]) : null;
+                double[] Numbers(string key, int count, double fallback)
+                {
+                    var items = _file.Array(parameters?.Get(key))?.Items;
+                    var result = new double[count];
+                    for (var index = 0; index < count; index++)
+                    {
+                        result[index] = items is { } list && list.Count == count && _file.Number(list[index]) is { } number && double.IsFinite(number) ? number : fallback;
+                    }
+
+                    return result;
+                }
+
+                var white = Numbers("WhitePoint", 3, 1);
+                return family switch
+                {
+                    "CalGray" => new ColorSpace("CalGray", 1, Calibration: [.. white, _file.Number(parameters?.Get("Gamma")) is { } gamma && double.IsFinite(gamma) ? gamma : 1]),
+                    "CalRGB" => new ColorSpace("CalRGB", 3, Calibration: [.. white, .. Numbers("Gamma", 3, 1), .. MatrixOrIdentity(Numbers("Matrix", 9, double.NaN))]),
+                    _ => new ColorSpace("Lab", 3, Calibration: [.. white, .. RangeOrDefault(Numbers("Range", 4, double.NaN))]),
+                };
             case "Pattern":
                 return array.Items.Count > 1 ? ColorSpace.Pattern with { Base = Space(array.Items[1], resources, depth + 1) } : ColorSpace.Pattern;
             case "Indexed" or "I" when array.Items.Count >= 4:

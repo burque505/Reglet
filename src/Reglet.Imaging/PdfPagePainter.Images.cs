@@ -482,7 +482,7 @@ internal sealed partial class PdfPagePainter
             return space.Kind switch
             {
                 "Indexed" => raw,
-                "Lab" => component == 0 ? raw * 100.0 / max : raw * 200.0 / max - 100,
+                "Lab" => DefaultRange(space, component) is var (low, range) ? low + raw * range / max : 0,
                 _ => raw / (double)max,
             };
         }

@@ -740,6 +740,25 @@ model that is already there.
   (the standard; OpenJPEG takes none), precinct exponents above 31 are skipped only above 40, an Indexed space over
   three components gives what the samples give.
 
+## Phase 7d, third step: CIE-based colours (2026-12-09)
+
+- **Scope:** Lab, CalRGB and CalGray, which were drawn grey (Lab, with a warning) or as DeviceRGB and DeviceGray, are
+  converted as poppler converts them: its formulas, not a colour management profile. pdftoppm, built with lcms2, still
+  takes this path for them (no display profile is set), and a page of Lab, CalRGB and CalGray fills matched the
+  formulas to the sample before anything was written.
+- **Decisions:** Lab to XYZ by poppler's cube and linear part, times the white point; CalRGB through its gammas and
+  matrix, CalGray through its gamma and the white point; then Bradford-adapted to D65 unless the white point is D65
+  itself, poppler's XYZ-to-sRGB matrix, clipped to 0..1, and its sRGB curve (the 0.03928 threshold). The values are
+  taken as poppler holds them, 16.16 fixed point cut towards zero; Lab's are not clamped, CalRGB's and CalGray's to
+  0..1 (poppler would compute powers of negative values). The black point is read and ignored, as poppler does. Lab
+  images decode over L* 0 to 100 and a* and b* over the space's `/Range`, and an indexed table over Lab maps its bytes
+  over the same ranges; Lab's initial colour is 0 with a* and b* moved into their range. CalRGB images take the
+  pixel-by-pixel path (as poppler, which has no lookup for them).
+- **Checks:** a page of Lab fills (D65 and D50 white points, a narrow range), CalRGB and CalGray fills, a Lab stroke, a
+  Lab axial shading and Lab, CalRGB, CalGray and indexed-over-Lab images is compared with poppler: mean difference
+  0.012, the fills and the images to the sample but one, the shading within 1 (poppler interpolates its function
+  through a cache) and its unextended end on a pixel edge. The six raster corpora draw as before.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.
