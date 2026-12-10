@@ -2750,7 +2750,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### PdfRasterizer
 
-`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7d): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG, JBIG2 and fax images decoded) with their masks; shadings and tiling patterns; spot colours through their tint transforms; blend modes, soft masks and transparency groups. JPEG 2000 images are not drawn yet and are reported.
+`static class PdfRasterizer` — Draws PDF pages as PNG images with Reglet's own renderer (ADR-0053 phases 7a to 7d): filled and stroked paths with anti-aliasing, the non-zero and even-odd rules, line widths, caps, joins and dashes, clipping, form XObjects, annotation appearances, grey, RGB and CMYK colours and constant opacity; text in embedded TrueType, CFF, Type 1 and Type 3 fonts, and in installed fonts for those that are not embedded; images (JPEG, JPEG 2000, JBIG2 and fax images decoded) with their masks; shadings and tiling patterns; spot colours through their tint transforms; blend modes, soft masks and transparency groups.
 
 - `static int CountPages(Stream pdf, PdfRasterOptions? options = null)` — Counts the pages of a PDF.
 - `static PdfPageImage RenderPage(Stream pdf, int pageNumber, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws one page.
