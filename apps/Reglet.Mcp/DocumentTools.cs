@@ -34,18 +34,22 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>convert_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
+    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text, or writes it as XPS laid out as its PDF; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
     public async Task<string> ConvertDocumentAsync(
         [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf or .txt).")] string input_path,
-        [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md, .txt or .rtf).")] string output_path,
+        [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md, .txt, .rtf or .xps).")] string output_path,
         [Description("Replace the output file if it exists.")] bool overwrite = false,
         CancellationToken cancellationToken = default)
     {
         var input = paths.Existing(input_path);
         var output = paths.Writable(output_path, overwrite);
         var read = Guard(() => DocumentReader.Read(input, cancellationToken));
-        var format = Guard(() => DocumentWriter.FormatFromPath(output));
-        var result = await WriteFile(output, stream => DocumentWriter.WriteAsync(read.Document, stream, format, cancellationToken: cancellationToken));
+        // XPS lies outside the facade's formats: it is written through the PDF layout (Reglet.Imaging).
+        var xps = string.Equals(Path.GetExtension(output), ".xps", StringComparison.OrdinalIgnoreCase);
+        var format = xps ? default : Guard(() => DocumentWriter.FormatFromPath(output));
+        var result = await WriteFile(output, stream => xps
+            ? new XpsDocumentWriter().WriteAsync(read.Document, stream, cancellationToken: cancellationToken)
+            : DocumentWriter.WriteAsync(read.Document, stream, format, cancellationToken: cancellationToken));
         var notes = read.Warnings.Select(warning => "read: " + warning.Message).Concat(result.Warnings.Select(warning => "write: " + warning.Message)).ToList();
         return $"Wrote {output}." + Notes(notes);
     }

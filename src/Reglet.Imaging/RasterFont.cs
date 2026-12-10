@@ -31,6 +31,7 @@ internal sealed class RasterFont
     private bool _identityCids = true;
     private TrueTypeProgram? _substitute;
     private TrueTypeFont? _substituteFont;
+    private bool _substituteEmbeddable;
     private bool _syntheticItalic;
     private PdfToUnicodeMap? _toUnicode;
 
@@ -200,6 +201,60 @@ internal sealed class RasterFont
         }
 
         return (width ?? 500) / 1000;
+    }
+
+    /// <summary>
+    /// The TrueType program XPS text can embed (ADR-0053 phase 8): the PDF's own, or an installed font standing in that
+    /// allows embedding (then subset when written); null for other fonts, which XPS draws as outlines.
+    /// </summary>
+    public XpsFont? Embeddable => _program is TrueTypeProgram program
+        ? new XpsFont(program.Data, null, false)
+        : _program is null && _substitute is { } substitute && _substituteFont is { } font && _substituteEmbeddable
+            ? new XpsFont(font.Data, font, _syntheticItalic)
+            : null;
+
+    /// <summary>The glyph of <see cref="Embeddable"/> a code shows, or null when there is none to draw.</summary>
+    public int? GlyphIndex(int code, int cid)
+    {
+        if (_program is TrueTypeProgram program)
+        {
+            return (Composite ? CompositeGlyph(program, cid) : SimpleGlyph(program, code)) is { } index && index >= 0 && index < program.GlyphCount ? index : null;
+        }
+
+        var point = CodePoint(code);
+        var stand = point is { } character && _substituteFont is { } font ? font.GetGlyphId(character) : 0;
+        if (stand == 0)
+        {
+            // As when drawn: a character the stand-in lacks is left out and reported.
+            Missing |= point is not { } blank || !char.IsWhiteSpace((char)Math.Min(blank, 0xFFFF));
+            return null;
+        }
+
+        return stand;
+    }
+
+    /// <summary>How much a glyph of <see cref="Embeddable"/> is stretched across: a stand-in to the width the PDF gives, as drawn.</summary>
+    public double Stretch(int code, int cid, int glyph)
+    {
+        if (_program is not null || _substitute is not { } substitute || _substituteFont is not { } font)
+        {
+            return 1;
+        }
+
+        var advance = font.GetAdvanceWidth((ushort)glyph) * substitute.Matrix.A;
+        var width = Width(code, cid);
+        return advance > 0 && width > 0 ? Math.Clamp(width / advance, 0.25, 4) : 1;
+    }
+
+    /// <summary>The text a code stands for (ToUnicode, else its glyph name), empty when unknown.</summary>
+    public string Text(int code)
+    {
+        if (_toUnicode is not null && _toUnicode.TryGet(code, out var text))
+        {
+            return text;
+        }
+
+        return CodePoint(code) is { } point && point is >= 0 and <= 0x10FFFF and not (>= 0xD800 and <= 0xDFFF) ? char.ConvertFromUtf32(point) : string.Empty;
     }
 
     /// <summary>The glyph name a code has in a simple font (Type 3 procedures are found by it).</summary>
@@ -573,6 +628,7 @@ internal sealed class RasterFont
             {
                 _substitute = program;
                 _substituteFont = match.Face.Font;
+                _substituteEmbeddable = match.Face.CanEmbed;
                 _syntheticItalic = match.SyntheticItalic;
                 return;
             }
@@ -629,3 +685,9 @@ internal sealed class FontCache(FontCollection fonts, Func<PdfStreamValue, byte[
         return program;
     }
 }
+
+/// <summary>
+/// A TrueType font XPS text embeds: its program's bytes, the installed font it stands in with (subset to the glyphs used when
+/// written), and whether italic is simulated.
+/// </summary>
+internal sealed record XpsFont(byte[] Data, TrueTypeFont? StandIn, bool Italic);

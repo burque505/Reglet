@@ -95,6 +95,11 @@ internal sealed partial class PdfPagePainter
     /// </summary>
     private void PutGeneral(long pixel, int aSrc, int red, int green, int blue, int shape, int x, int y)
     {
+        if (_vector is not null)
+        {
+            Mark(x, y);
+        }
+
         var at = pixel * 3;
         var (dr, dg, db) = ((int)_pixels[at], (int)_pixels[at + 1], (int)_pixels[at + 2]);
         var (kr, kg, kb) = (dr, dg, db);
@@ -363,6 +368,7 @@ internal sealed partial class PdfPagePainter
         // The buffer under the group stays as it is while the group is drawn, so it serves as the knockout backdrop.
         var back = knockout ? new Backdrop(_pixels, _left, _top, _stride) : null;
         (_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows) = (pixels, alpha, alpha0, back, area.X, area.Y, area.Width, area.Height);
+        _surfaces++;
         return outer;
     }
 
@@ -371,6 +377,7 @@ internal sealed partial class PdfPagePainter
         var group = new Surface(_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows);
         (_pixels, _alpha, _alpha0, _knockout, _left, _top, _stride, _rows) = (outer.Pixels, outer.Alpha, outer.Alpha0, outer.Knockout, outer.Left, outer.Top, outer.Stride, outer.Rows);
         _root._maskBytes -= (long)area.Width * area.Height * (isolated ? 4 : 5);
+        _surfaces--;
         return group;
     }
 

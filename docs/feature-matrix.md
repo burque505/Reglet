@@ -906,6 +906,19 @@ placed by their offsets; written on the diagram path.
 - [x] Swift port of the transparency (7c, third step)
 - [x] Swift port of documents to image (7c, fourth step; `render_page` in the Swift MCP server too)
 
+## XPS
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 8: XPS (ECMA-388) written from the same page layout as the PDF, `XpsDocumentWriter` in `Reglet.Imaging` (not in the facade).
+
+- [x] The document laid out as PDF and each page translated by the rasterizer's painter in vector mode: paths, strokes (caps, joins, miter limit, dashes, hairlines), clips, images (PNG), constant opacity, annotation appearances, crop box and rotation
+- [x] Text as `Glyphs` in TrueType fonts: the PDF's embedded fonts as they are, installed fonts standing in for the standard fonts subset to the glyphs shown and stretched to the PDF's widths; invisible text as transparent glyphs; text in other fonts as outlines
+- [x] Links (web addresses and bookmarks as named elements), the outline as the document structure, title, author, subject, keywords and language
+- [x] Shadings, patterns, soft masks and transparency groups drawn as images at 192 pixels an inch in their place
+- [x] Checked against MuPDF: the gallery's documents drawn from their PDF and their XPS, at most 0.4 % of pixels apart (the stand-in fonts' shapes); package, hand-made pages and damaged PDFs (`RasterChecks`); `convert_document` writes `.xps`
+- [ ] Not carried over: blend modes (drawn without blending with what lies under them, reported); text in CFF, Type 1 and Type 3 fonts is not searchable (outlines); XPS is not read
+- [ ] Checked in the Windows XPS Viewer
+- [ ] Swift port
+
 ## EMF and WMF
 
 [ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 6: metafiles are read as SVG and drawn in the PDF as vectors.
@@ -950,7 +963,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image, paths: [Rasterizer](#rasterizer)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image: [Rasterizer](#rasterizer); XPS written: [XPS](#xps)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

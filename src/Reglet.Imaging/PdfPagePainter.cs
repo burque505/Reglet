@@ -7,6 +7,15 @@ internal sealed partial class PdfPagePainter
     private const int MaxSavedStates = 1024;
     private const int MaxOperands = 4096;
 
+    /// <summary>The clips one XPS element may sit in, as nested canvases.</summary>
+    private const int MaxVectorClips = 64;
+
+    /// <summary>The characters of XPS markup one page may write.</summary>
+    private const long MaxMarkup = 64_000_000;
+
+    /// <summary>The XPS markup charged to the work so far.</summary>
+    private long _markup;
+
     /// <summary>The points one painting operation may flatten and outline into (dashes and joins included).</summary>
     private const int MaxShapePoints = 4_000_000;
 
@@ -54,8 +63,21 @@ internal sealed partial class PdfPagePainter
     /// <summary>The page's device pixels a point (poppler's resolution over 72), on the root painter.</summary>
     private double _deviceScale = 1;
 
-    public PdfPagePainter(PdfFile file, int width, int height, FontCollection fonts, Action<string> warn, CancellationToken cancellationToken)
+    /// <summary>
+    /// The XPS page in vector mode (ADR-0053 phase 8): what XPS can draw goes there as elements; the rest is drawn as pixels,
+    /// which go there as an image before the next element, so that the order stays. Only the page's root painter has it.
+    /// </summary>
+    private readonly XpsPage? _vector;
+
+    /// <summary>The device pixels drawn since the last element went to the XPS page (empty while X0 &gt; X1).</summary>
+    private (int X0, int Y0, int X1, int Y1) _dirty = (int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
+
+    /// <summary>Transparency groups (and soft masks being drawn) open on their own surfaces: what they hold is drawn as pixels.</summary>
+    private int _surfaces;
+
+    public PdfPagePainter(PdfFile file, int width, int height, FontCollection fonts, Action<string> warn, CancellationToken cancellationToken, XpsPage? vector = null)
     {
+        _vector = vector;
         _file = file;
         _root = this;
         _fonts = fonts;
@@ -120,6 +142,9 @@ internal sealed partial class PdfPagePainter
         /// <summary>The clip as a rectangle in pixels and, for any other shape, a coverage mask.</summary>
         public (double X0, double Y0, double X1, double Y1)? ClipBox;
         public Mask? ClipMask;
+
+        /// <summary>In vector mode, the clip as XPS geometry.</summary>
+        public XpsClip? VectorClip;
 
         public GraphicsState Clone() => (GraphicsState)MemberwiseClone();
     }
@@ -197,6 +222,11 @@ internal sealed partial class PdfPagePainter
         if (x < _left || y < _top || x >= _left + _stride || y >= _top + _rows)
         {
             return;
+        }
+
+        if (_vector is not null)
+        {
+            Mark(x, y);
         }
 
         var pixel = (long)(y - _top) * _stride + (x - _left);
@@ -580,6 +610,18 @@ internal sealed partial class PdfPagePainter
         var size = _state.FontSize;
         var scale = _state.HorizontalScale;
         var shapes = new RasterPath();
+
+        // In vector mode text in a TrueType font becomes XPS glyphs, placed along the baseline from where the call starts;
+        // invisible text (OCR layers) stays as transparent glyphs, so that it can still be found.
+        var embeddable = Native ? font.Embeddable : null;
+        var em = size * scale;
+        List<(int Glyph, double X, double Stretch, string Text)>? run =
+            embeddable is not null && font.CharProcs is null && !font.Vertical && _state.Render is 0 or 3
+            && _state.FillColor is not null && !_state.FillSpace.NonMarking && double.IsFinite(em) && Math.Abs(em) > 1e-9 && double.IsFinite(_state.Rise)
+                ? []
+                : null;
+        var runStart = _textMatrix;
+        var along = 0.0;
         foreach (var part in parts)
         {
             if (part is PdfInteger or PdfReal)
@@ -588,6 +630,7 @@ internal sealed partial class PdfPagePainter
                 if (double.IsFinite(adjust))
                 {
                     _textMatrix = _textMatrix.After(font.Vertical ? new Affine(1, 0, 0, 1, 0, -adjust) : new Affine(1, 0, 0, 1, -adjust * scale, 0));
+                    along -= adjust * scale;
                 }
 
                 continue;
@@ -614,7 +657,14 @@ internal sealed partial class PdfPagePainter
                     textSpace = textSpace.After(new Affine(1, 0, 0, 1, -width / 2, -font.VerticalMetrics.OriginY / 1000));
                 }
 
-                if (font.CharProcs is not null)
+                if (run is not null)
+                {
+                    if (font.GlyphIndex(code, cid) is { } index)
+                    {
+                        run.Add((index, along / em, font.Stretch(code, cid, index), font.Text(code)));
+                    }
+                }
+                else if (font.CharProcs is not null)
                 {
                     if (_state.Render is not (3 or 7))
                     {
@@ -639,12 +689,25 @@ internal sealed partial class PdfPagePainter
                 _textMatrix = _textMatrix.After(font.Vertical
                     ? new Affine(1, 0, 0, 1, 0, font.VerticalMetrics.Advance / 1000 * size + spacing)
                     : new Affine(1, 0, 0, 1, (width * size + spacing) * scale, 0));
+                along += (width * size + spacing) * scale;
             }
         }
 
         if (font.Missing)
         {
             _warn("PDF raster: characters the installed stand-in font lacks are left out.");
+        }
+
+        if (run is not null)
+        {
+            if (run.Count > 0 && Invertible(_state.Ctm))
+            {
+                Flush();
+                var placement = _state.Ctm.After(runStart).After(new Affine(em, 0, 0, size, 0, _state.Rise));
+                _vector!.Glyphs(embeddable!, placement, run, _state.FillColor!.Value, _state.Render == 3 ? 0 : _state.FillAlpha, _state.VectorClip);
+            }
+
+            return;
         }
 
         PaintText(shapes);
@@ -768,6 +831,13 @@ internal sealed partial class PdfPagePainter
 
             color = (0, 0, 0);
         }
+        else if (Native)
+        {
+            Spend(_path.PointCount);
+            Flush();
+            _vector!.Fill(_path, _state.Ctm, evenOdd, color, _state.FillAlpha, _state.VectorClip);
+            return;
+        }
 
         if (Flatten(_state.Ctm, Tolerance) is not { } lines)
         {
@@ -822,6 +892,14 @@ internal sealed partial class PdfPagePainter
             }
 
             color = (0, 0, 0);
+        }
+        else if (Native)
+        {
+            Spend(_path.PointCount);
+            Flush();
+            _vector!.Stroke(_path, ctm, _state.LineWidth, _state.Cap, _state.Join, _state.MiterLimit, _state.Dashes, _state.DashPhase,
+                color, _state.StrokeAlpha, _state.VectorClip);
+            return;
         }
 
         // The stroke is outlined in user space, so that a stretched mapping widens it as it should.
@@ -1037,6 +1115,30 @@ internal sealed partial class PdfPagePainter
 
     private void Clip(bool evenOdd)
     {
+        RasterClip(evenOdd);
+        if (_vector is null)
+        {
+            return;
+        }
+
+        var depth = (_state.VectorClip?.Depth ?? 0) + 1;
+        if (depth <= MaxVectorClips)
+        {
+            var geometry = Invertible(_state.Ctm) ? XpsPage.Geometry(_path, _state.Ctm, evenOdd) : "F 1 M 0,0 Z";
+            _state.VectorClip = new XpsClip(_state.VectorClip, geometry, depth);
+            return;
+        }
+
+        // Nested deeper than an XPS reader may follow, the deepest clip becomes the box of all of them, as the painter keeps it.
+        _warn("PDF raster: clips nested more than 64 deep clip by their bounding box.");
+        var (x0, y0, x1, y1) = ClipBounds((0, 0, _width, _height)) ?? (0, 0, 0, 0);
+        var box = new RasterPath();
+        box.Rectangle(x0, y0, x1 - x0, y1 - y0);
+        _state.VectorClip = new XpsClip(_state.VectorClip!.Parent, XpsPage.Geometry(box, Affine.Identity, evenOdd: false), MaxVectorClips);
+    }
+
+    private void RasterClip(bool evenOdd)
+    {
         if (!Invertible(_state.Ctm) || Flatten(_state.Ctm, Tolerance) is not { } points)
         {
             _state.ClipBox = (0, 0, 0, 0);
@@ -1145,9 +1247,80 @@ internal sealed partial class PdfPagePainter
         return lines;
     }
 
+    /// <summary>Whether the current state draws as an XPS element: no blend mode, soft mask or group surface in the way.</summary>
+    private bool Native => _vector is not null && _surfaces == 0 && _state.Blend == 0 && _state.SoftMask is null;
+
+    private void Mark(int x, int y)
+        => _dirty = (Math.Min(_dirty.X0, x), Math.Min(_dirty.Y0, y), Math.Max(_dirty.X1, x), Math.Max(_dirty.Y1, y));
+
+    /// <summary>Hands the pixels drawn since the last element to the XPS page as an image, and clears them.</summary>
+    private void Flush()
+    {
+        var (x0, y0, x1, y1) = (Math.Max(_dirty.X0, 0), Math.Max(_dirty.Y0, 0), Math.Min(_dirty.X1, _width - 1), Math.Min(_dirty.Y1, _height - 1));
+        _dirty = (int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
+        if (_vector is null || x0 > x1 || y0 > y1)
+        {
+            return;
+        }
+
+        // Only the pixels something covers: a shape's box often reaches past what it drew.
+        var (left, top, right, bottom) = (int.MaxValue, int.MaxValue, -1, -1);
+        for (var y = y0; y <= y1; y++)
+        {
+            for (var x = x0; x <= x1; x++)
+            {
+                if (_alpha[(long)y * _width + x] != 0)
+                {
+                    (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x), Math.Max(bottom, y));
+                }
+            }
+        }
+
+        Spend((long)(x1 - x0 + 1) * (y1 - y0 + 1));
+        if (right >= 0)
+        {
+            var (width, height) = (right - left + 1, bottom - top + 1);
+            var rgba = new byte[(long)width * height * 4];
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var pixel = (long)(top + y) * _width + left + x;
+                    var at = ((long)y * width + x) * 4;
+                    (rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]) = (_pixels[pixel * 3], _pixels[pixel * 3 + 1], _pixels[pixel * 3 + 2], _alpha[pixel]);
+                }
+            }
+
+            _vector.Pixels(left, top, width, height, rgba);
+        }
+
+        for (var y = y0; y <= y1; y++)
+        {
+            var row = (long)y * _width;
+            Array.Fill(_pixels, (byte)255, (int)((row + x0) * 3), (x1 - x0 + 1) * 3);
+            Array.Clear(_alpha, (int)(row + x0), x1 - x0 + 1);
+        }
+    }
+
+    /// <summary>In vector mode, hands what is left drawn as pixels to the XPS page.</summary>
+    public void Finish() => Flush();
+
     private void Spend(long units)
     {
         var root = _root;
+
+        // The XPS markup a page writes counts as work too, a unit a character, and is bounded.
+        if (root._vector is { } vector && vector.Length > root._markup)
+        {
+            units += vector.Length - root._markup;
+            root._markup = vector.Length;
+            if (vector.Length > MaxMarkup && !root._stopped)
+            {
+                root._stopped = true;
+                _warn("PDF raster: the page's XPS markup exceeds 64 million characters; the rest is left out.");
+            }
+        }
+
         root._work += units;
         if (root._work > MaxWork && !root._stopped)
         {
@@ -1284,6 +1457,10 @@ internal sealed partial class PdfPagePainter
         if (BlendMode(state.Get("BM")) is { } blend)
         {
             _state.Blend = blend;
+            if (blend != 0 && _vector is not null)
+            {
+                _warn("PDF raster: what a blend mode paints is drawn as an image that does not blend with what lies under it.");
+            }
         }
 
         if (state.Get("SMask") is { } softMask)

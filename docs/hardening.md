@@ -86,6 +86,12 @@ The readers treat every file as untrusted:
   computing a mask two units a pixel (which bounds the memory of finished masks); a blend mode array is read once a
   page and costs its names; isolated masks are kept 16 times a dictionary and a lookup costs them.
   A document drawn as images is laid out within the PDF writer's limits and its PDF read back within the reader's 512 MB.
+- **XPS:** the pages are translated within the limits of PDF pages drawn as images (the same painter, at 192 pixels an
+  inch, fewer where a page would exceed `MaxImagePixels`); a page's markup costs a unit of work a character and stops at
+  64 million characters with a warning; clips nest 64 deep in the XPS (the deepest clips by the box of all, with a
+  warning); what is drawn as pixels in between costs its box once more when it is handed over; images and fonts are written once by
+  their content, an installed font subset to the glyphs shown; damage that can only come from the PDF is reported as a
+  damaged PDF.
 - **PDF page size:** a `/MediaBox` side above 14,400 units (ISO 32000-1, annex C) or an empty one is replaced by A4
   with a warning; the structure recovery walks a page in steps of one point.
 - **Cycles and depth:** PDF page trees are checked for cycles and a depth of 256; object

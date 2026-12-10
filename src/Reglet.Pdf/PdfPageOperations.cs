@@ -452,7 +452,7 @@ public static class PdfPageOperations
         buffer.CopyTo(destination);
     }
 
-    private sealed record OutlineNode(string Title, int PageObject, double Y, IReadOnlyList<OutlineNode> Children);
+    internal sealed record OutlineNode(string Title, int PageObject, double Y, IReadOnlyList<OutlineNode> Children);
 
     private sealed class OutlineEntry(int number, OutlineNode node, int parent)
     {
@@ -603,7 +603,7 @@ public static class PdfPageOperations
         return result;
     }
 
-    private static IReadOnlyList<OutlineNode> ReadOutlineTree(PdfFile file)
+    internal static IReadOnlyList<OutlineNode> ReadOutlineTree(PdfFile file)
     {
         if (file.Dictionary(file.Trailer.Get("Root")) is not { } catalog
             || catalog.Get("Outlines") is not PdfReference outlineReference
@@ -688,7 +688,7 @@ public static class PdfPageOperations
         return (page.ObjectNumber, y);
     }
 
-    private static List<(string Name, int PageObject, double Y)> CollectNamedDestinations(PdfFile file)
+    internal static List<(string Name, int PageObject, double Y)> CollectNamedDestinations(PdfFile file)
     {
         var items = new List<(string, int, double)>();
         if (file.Dictionary(file.Trailer.Get("Root")) is not { } catalog

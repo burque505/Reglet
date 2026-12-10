@@ -178,6 +178,14 @@ internal sealed partial class PdfPagePainter
             }
         }
 
+        if (pattern is null && Native)
+        {
+            Spend(source.Width + source.Height);
+            Flush();
+            _vector!.Image(source.Width, source.Height, source.Rgb, source.Alpha, color, _state.Ctm, _state.FillAlpha, _state.VectorClip);
+            return;
+        }
+
         var interpolate = _file.Resolve(image.Get("Interpolate")) is PdfBoolean { Value: true };
         _stencilPattern = pattern;
         try

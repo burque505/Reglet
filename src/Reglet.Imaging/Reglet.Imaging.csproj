@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>Rasterizer for Reglet: renders PDF pages to PNG images without dependencies.</Description>
+    <Description>Rasterizer and XPS writer for Reglet: renders PDF pages and documents to PNG images and writes documents as XPS, without dependencies.</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -88,6 +88,22 @@ var pages = await DocumentRasterizer.RenderPagesAsync(document, new PdfRasterOpt
 - A page has a work limit (about two and a half seconds), so a crafted file cannot keep it busy.
 - The MCP server has a tool for it: `render_page`, for a PDF or any document it reads.
 
+### XPS
+
+Documents are written as XPS, laid out as their PDF (`Reglet.Imaging`, ADR-0053 phase 8):
+
+```csharp
+using var output = File.Create("letter.xps");
+var result = await new XpsDocumentWriter().WriteAsync(DocumentReader.Read("letter.docx").Document, output);
+```
+
+- Paths, strokes, clips and images are XPS elements; text is searchable `Glyphs` in TrueType fonts: the PDF's embedded
+  fonts, or for the standard fonts an installed font, subset to the glyphs shown and stretched to the PDF's widths.
+- Links, bookmarks, the outline and the document properties come along.
+- What XPS cannot draw (shadings, patterns, soft masks, transparency groups) is an image at 192 dpi in its place; blend
+  modes are reported.
+- The MCP server's `convert_document` writes `.xps`.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

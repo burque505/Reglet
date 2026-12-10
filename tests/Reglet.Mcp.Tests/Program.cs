@@ -62,6 +62,8 @@ try
 
     // Conversion, template, workbook, PDF pages.
     Check((await tools.ConvertDocumentAsync("report.docx", "converted.odt")).StartsWith("Wrote ", StringComparison.Ordinal), "convert_document DOCX → ODT.");
+    Check((await tools.ConvertDocumentAsync("report.docx", "converted.xps")).StartsWith("Wrote ", StringComparison.Ordinal)
+        && File.ReadAllBytes(Path.Combine(root.FullName, "converted.xps")).AsSpan(0, 2).SequenceEqual("PK"u8), "convert_document DOCX → XPS.");
     await tools.CreateDocumentAsync("template.docx", "Dear {{Name}},\n\nyour order {{Order}} ships today.");
     await tools.FillTemplateAsync("template.docx", "letter.docx", new() { ["Name"] = "Ms Jansen", ["Order"] = "A-1001" });
     Check(tools.ReadDocument("letter.docx").Contains("Dear Ms Jansen,", StringComparison.Ordinal) && tools.ReadDocument("letter.docx").Contains("A-1001", StringComparison.Ordinal), "fill_template fills the placeholders.");

@@ -111,7 +111,6 @@ public static class PdfRasterizer
 
     private static PdfPageImage Render(PdfFile file, (int Page, PdfDictionary Inherited) entry, PdfRasterOptions options, CancellationToken cancellationToken)
     {
-        var resolution = options.Resolution;
         cancellationToken.ThrowIfCancellationRequested();
         var page = file.Dictionary(new PdfReference(entry.Page))
             ?? throw new DocumentValidationException("PDF: a page object is missing.");
@@ -124,10 +123,25 @@ public static class PdfRasterizer
             }
         }
 
+        var (width, height, device, _, _) = Frame(file, page, entry.Inherited, options.Resolution / 72, Warn);
+        var painter = new PdfPagePainter(file, width, height, options.FontCollection ?? SystemFonts.Value, Warn, cancellationToken);
+        var resources = file.Dictionary(page.Get("Resources") ?? entry.Inherited.Get("Resources"));
+        painter.Run(PdfDocumentReader.ReadContents(file, page), resources, device);
+        painter.DrawAnnotations(page, device);
+        return new PdfPageImage(painter.ToPng(), width, height, warnings);
+    }
+
+    /// <summary>
+    /// A page's size in device pixels (and in points) and the mapping from PDF space (y up) to them (y down), turned as /Rotate says;
+    /// <paramref name="scale"/> is the device pixels a point.
+    /// </summary>
+    /// <exception cref="ImageException">The page would exceed <see cref="ResourceLimits.MaxImagePixels"/>.</exception>
+    internal static (int Width, int Height, Affine Device, double Points, double PointsHigh) Frame(PdfFile file, PdfDictionary page, PdfDictionary inherited, double scale, Action<string> warn)
+    {
         // The crop box is what a viewer shows; the media box stands in, A4 when neither is usable.
         // ISO 32000-1, 7.7.3.3: the crop box is cut to the media box.
-        var media = Box(file, page.Get("MediaBox") ?? entry.Inherited.Get("MediaBox"));
-        var box = Box(file, page.Get("CropBox") ?? entry.Inherited.Get("CropBox")) is { } crop
+        var media = Box(file, page.Get("MediaBox") ?? inherited.Get("MediaBox"));
+        var box = Box(file, page.Get("CropBox") ?? inherited.Get("CropBox")) is { } crop
             ? media is { } within
                 ? (Math.Max(crop.X0, within.X0), Math.Max(crop.Y0, within.Y0), Math.Min(crop.X1, within.X1), Math.Min(crop.Y1, within.Y1))
                 : crop
@@ -138,13 +152,12 @@ public static class PdfRasterizer
         }
         if (box is null)
         {
-            Warn("PDF raster: a page without a usable /MediaBox is drawn as A4.");
+            warn("PDF raster: a page without a usable /MediaBox is drawn as A4.");
             box = (0, 0, 595.276, 841.89);
         }
 
         var (x0, y0, x1, y1) = box.Value;
-        var rotate = (int)((file.Integer(page.Get("Rotate") ?? entry.Inherited.Get("Rotate")) ?? 0) % 360 + 360) % 360 / 90 * 90;
-        var scale = resolution / 72;
+        var rotate = (int)((file.Integer(page.Get("Rotate") ?? inherited.Get("Rotate")) ?? 0) % 360 + 360) % 360 / 90 * 90;
         var (boxWidth, boxHeight) = rotate is 90 or 270 ? (y1 - y0, x1 - x0) : (x1 - x0, y1 - y0);
         // A part of a pixel counts as a whole one (as poppler does), past rounding noise.
         var width = Math.Max(1, (int)Math.Ceiling(boxWidth * scale - 1e-6));
@@ -163,11 +176,7 @@ public static class PdfRasterizer
             _ => new Affine(scale, 0, 0, -scale, -x0 * scale, y1 * scale),
         };
 
-        var painter = new PdfPagePainter(file, width, height, options.FontCollection ?? SystemFonts.Value, Warn, cancellationToken);
-        var resources = file.Dictionary(page.Get("Resources") ?? entry.Inherited.Get("Resources"));
-        painter.Run(PdfDocumentReader.ReadContents(file, page), resources, device);
-        painter.DrawAnnotations(page, device);
-        return new PdfPageImage(painter.ToPng(), width, height, warnings);
+        return (width, height, device, boxWidth, boxHeight);
     }
 
     private static (double X0, double Y0, double X1, double Y1)? Box(PdfFile file, PdfValue? value)

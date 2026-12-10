@@ -156,6 +156,9 @@ internal sealed class TrueTypeProgram : FontProgram
 
     public override int GlyphCount => _loca.Length - 1;
 
+    /// <summary>The font file the program was read from.</summary>
+    public byte[] Data => _data;
+
     public static FontProgram? Load(byte[] data)
     {
         var start = 0;

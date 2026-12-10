@@ -2756,6 +2756,13 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `static PdfPageImage RenderPage(Stream pdf, int pageNumber, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws one page.
 - `static IReadOnlyList<PdfPageImage> RenderPages(Stream pdf, PdfRasterOptions? options = null, CancellationToken cancellationToken = default)` — Draws every page.
 
+#### XpsDocumentWriter
+
+`sealed class XpsDocumentWriter : IDocumentWriter` — Writes a document as XPS (ECMA-388), laid out as `PdfDocumentWriter` lays it out (ADR-0053 phase 8): the document is written as PDF into memory and each page translated into an XPS fixed page. Paths, strokes, clips, images, text in TrueType fonts (embedded, or the installed font standing in for a standard one), links and the metadata are carried over as XPS; text in other fonts as its outlines; shadings, patterns, blend modes and soft masks as images.
+
+- `new XpsDocumentWriter()`
+- `Task<WriteResult> WriteAsync(PortableDocument document, Stream output, PdfWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the document as XPS to the stream.
+
 ## Reglet.Fonts
 
 ### Reglet

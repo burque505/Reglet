@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 6, 7a and 7b done.
+phase. Phases 1 to 8 done.
 
 ## Context
 
@@ -803,6 +803,51 @@ model that is already there.
   rectangle is not rounded to the pixels (poppler clips to it, and clips are not adjusted). Not changed: the area takes
   a clip mask's whole pixels, not poppler's fractional box, and a text clip's box is not taken; an uncoloured tile
   drawn as one image ignores colours its content sets.
+
+## Phase 8: XPS written (2026-12-10)
+
+- **From the PDF, as the images are (phase 7c):** `XpsDocumentWriter.WriteAsync(document, stream, pdfWriteOptions)`
+  writes the document with `PdfDocumentWriter` into memory and translates each page into an XPS fixed page (ECMA-388).
+  The page is run by the rasterizer's `PdfPagePainter` in a vector mode: no second layout and no second interpreter,
+  so colours, fonts, forms, annotation appearances and the crop box come out as they are drawn. It implements
+  `IDocumentWriter` but stays in `Reglet.Imaging`, outside the facade, like the images; the package keeps its name.
+- **What becomes XPS:** filled paths (`Path` with their geometry through the CTM), strokes (drawn in user space
+  through the CTM, so that a stretched mapping widens them as in the PDF; dashes in line widths, the miter limit doubled
+  as XPS measures it against half the width; a width of 0 a quarter point), clips (nested `Canvas` elements, shared by the
+  elements that follow under the same clip, 64 deep, the deepest the box of the rest), images (decoded as the rasterizer decodes them, written as PNG on
+  the unit square), constant opacity. Text in a TrueType font becomes `Glyphs`, one element a string, each glyph
+  placed where the PDF puts it: the PDF's embedded font as it is (the PDF writer subset it), or an installed font
+  standing in for a font that is not embedded, subset to the glyphs shown with their numbers kept, stretched to the
+  PDF's widths as the rasterizer stretches it (glyphs stretched alike share an element) and slanted for a missing
+  italic; a font that does not allow embedding is drawn as outlines. Invisible text stays as transparent glyphs.
+  The text comes from ToUnicode or the glyph names, so the XPS can be searched.
+- **What XPS cannot draw** (shadings, patterns, soft masks, transparency groups, and anything inside them) the painter
+  draws as pixels at 192 pixels an inch (fewer on a page too large for that within the pixel limit); before the next XPS element those pixels go into the page as an image in their
+  place, so the order stays. A blend mode is drawn without blending with what lies under it and reported.
+- **Around the pages:** link annotations become transparent areas with `FixedPage.NavigateUri`: a web address as it
+  is, a bookmark as a named element at the start of its line, listed as a link target of its page; the outline becomes
+  the document structure (`DocumentOutline`), its entries named elements too; title, author, subject and keywords as
+  core properties, the language as `xml:lang`. Images and fonts are written once by their content (every page reads
+  them anew).
+- **Not carried over:** XPS has no blend modes; text in CFF, Type 1 and Type 3 fonts is outlines (not searchable); a
+  stand-in's TrueType collection that the subsetter refuses is embedded whole. XPS is not read (as decided above).
+- **Checks:** `RasterChecks.Xps`: a document with a heading, links to the web and to a bookmark, an image and two
+  pages, its standard fonts drawn by a test font: the package's content types, relationships and required resources,
+  the text as glyphs of one subset font, both links, the outline, the title; hand-made pages: a shading as an image
+  between the shapes around it, dashes, a clip, a blend mode reported, clips 64 deep, invisible text; 300 damaged
+  copies of a written PDF give a package or are refused as damaged. The MCP check writes an `.xps`. Compared with
+  MuPDF 1.28: the gallery's 33 documents read back from DOCX, drawn from their PDF and their XPS, differ in at most
+  0.4 % of pixels, where MuPDF's Helvetica and the stand-in font differ.
+- **Found on the way:** MuPDF reports an advance on the last glyph of a `Glyphs` element as a damaged mapping (the
+  last glyph keeps the font's own); a stand-in wider than the PDF's width (the euro sign) overlapped the next glyph
+  until it was stretched as in the images; page sizes are written from the page's box, not its rounded pixels.
+- **Audit** (an independent review): one serious finding and four of weight, fixed: the digests that tell images and
+  fonts apart kept every page's decoded samples to the end (now cleared after each page); a page's markup had no bound
+  (now a unit of work a character, at most 64 million characters); clips past 64 were dropped instead of standing in by
+  their box (now the deepest is the box of all of them, with a test); a page larger than the pixel limit at 192 dpi was
+  refused (now drawn at a lower resolution); and small ones: no font lookup in raster mode, the frame's warning in XPS
+  words, widths above 0 kept as they are, a page-less PDF refused. Added tests: glyph origins with kerning, an image's
+  placement. Not changed: a stand-in from a TrueType collection that the subsetter refuses is embedded whole (marked).
 
 ## Consequences
 
