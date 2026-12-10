@@ -917,7 +917,7 @@ placed by their offsets; written on the diagram path.
 - [x] Checked against MuPDF: the gallery's documents drawn from their PDF and their XPS, at most 0.4 % of pixels apart (the stand-in fonts' shapes); package, hand-made pages and damaged PDFs (`RasterChecks`); `convert_document` writes `.xps`
 - [ ] Not carried over: blend modes (drawn without blending with what lies under them, reported); text in CFF, Type 1 and Type 3 fonts is not searchable (outlines); XPS is not read
 - [ ] Checked in the Windows XPS Viewer
-- [ ] Swift port
+- [x] Swift port
 
 ## EMF and WMF
 
