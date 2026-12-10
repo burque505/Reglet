@@ -98,6 +98,13 @@ internal static partial class RasterChecks
         Require(warnings.Any(warning => warning.Contains("blend mode", StringComparison.Ordinal)) && warnings.All(warning => warning.StartsWith("XPS:", StringComparison.Ordinal)),
             "XPS: a blend mode is reported: " + string.Join(" | ", warnings));
 
+        // The same pixels drawn twice (as a shading in each page's header) are one image part, placed twice.
+        (package, _) = TranslatedPage("q 0 0 50 50 re W n /Sh sh Q 0 0 0 rg 60 60 5 5 re f q 0 0 50 50 re W n /Sh sh Q",
+            "/Resources << /Shading << /Sh 5 0 R >> >>", [shading]);
+        var sources = package.Pages[0].Descendants(XpsNs + "ImageBrush").Select(brush => (string?)brush.Attribute("ImageSource")).ToList();
+        Require(sources.Count == 2 && sources[0] == sources[1] && package.Parts.Keys.Count(name => name.EndsWith(".png", StringComparison.Ordinal)) == 1,
+            "XPS: the same pixels are one image part: " + string.Join(" | ", sources));
+
         // Clips nested past 64 stop nesting, with a warning; the deepest becomes the box of them all (10 to 15 points here,
         // 8/3 device units a point, y from the top).
         (package, warnings) = TranslatedPage(string.Concat(Enumerable.Repeat("0 0 100 100 re W n ", 100)) + "10 10 5 5 re W n 0 0 100 100 re f");

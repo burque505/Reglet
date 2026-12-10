@@ -373,8 +373,18 @@ internal sealed class XpsResources(OpcPackageWriter package)
         return part;
     }
 
-    /// <summary>Pixels the painter drew, as RGBA.</summary>
-    public string Image(int width, int height, byte[] rgba) => Add("Images", "png", PngEncoder.Encode(width, height, rgba, alpha: true));
+    /// <summary>Pixels the painter drew, as RGBA; the same pixels on several pages (a shading in a header) are one part.</summary>
+    public string Image(int width, int height, byte[] rgba)
+    {
+        var key = $"rgba {width} {height} {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rgba))}";
+        if (!_images.TryGetValue(key, out var part))
+        {
+            part = Add("Images", "png", PngEncoder.Encode(width, height, rgba, alpha: true));
+            _images[key] = part;
+        }
+
+        return part;
+    }
 
     /// <summary>The part of a font whose <paramref name="glyphs"/> a page shows; the fonts are written by <see cref="Complete"/>.</summary>
     public string Font(XpsFont font, IEnumerable<int> glyphs)
