@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+# No permissions block: Forgejo ignores a job that has one, and GitHub's default token of this repository may only
+# read anyway.
 
 jobs:
   build-and-test:
