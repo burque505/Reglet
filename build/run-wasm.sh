@@ -37,8 +37,14 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; rm -rf "$profile"' EXIT
 sleep 1
 
-dom="$("$chrome" --headless=new --disable-gpu --no-sandbox --disable-dev-shm-usage --user-data-dir="$profile" \
-  --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$port/" 2>/dev/null)"
+# On a slow runner (Raspberry Pi) the page sometimes stops at "Loading … 96 %" before all assemblies
+# arrive; later attempts share the profile, so they load from the browser cache.
+for attempt in 1 2 3; do
+  dom="$("$chrome" --headless=new --disable-gpu --no-sandbox --disable-dev-shm-usage --user-data-dir="$profile" \
+    --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$port/" 2>/dev/null || true)"
+  grep -q "Smoke.Wasm OK" <<<"$dom" && break
+  echo "Attempt $attempt: app not finished." >&2
+done
 
 if ! grep -q "Smoke.Wasm OK" <<<"$dom"; then
   echo "ERROR: Blazor WebAssembly smoke test failed:" >&2
