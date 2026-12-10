@@ -531,7 +531,9 @@ internal static partial class RasterChecks
     {
         var watch = Stopwatch.StartNew();
         var image = PdfRasterizer.RenderPage(new MemoryStream(pdf), 1);
-        Require(watch.Elapsed < TimeSpan.FromSeconds(10), $"a hostile page in {watch.Elapsed} ({what}).");
+        // Generous for slow CI runners (a Raspberry Pi takes four times a desktop): without the work limit such a page runs
+        // for minutes to hours.
+        Require(watch.Elapsed < TimeSpan.FromSeconds(60), $"a hostile page in {watch.Elapsed} ({what}).");
         Console.WriteLine($"Raster: {what}: {watch.ElapsedMilliseconds} ms ({string.Join(" | ", image.Warnings.Select(warning => warning.Message))})");
     }
 
