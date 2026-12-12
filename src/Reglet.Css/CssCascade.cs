@@ -46,9 +46,11 @@ internal static class CssCascade
         ["dir"] = Block + ";margin:1em 0;padding-left:40px;list-style-type:disc",
         ["ol"] = Block + ";margin:1em 0;padding-left:40px;list-style-type:decimal",
         ["li"] = "display:list-item",
-        ["table"] = "display:table;border-spacing:2px", ["caption"] = "display:table-caption;text-align:center",
-        ["thead"] = "display:table-header-group", ["tbody"] = "display:table-row-group", ["tfoot"] = "display:table-footer-group",
-        ["tr"] = "display:table-row", ["td"] = "display:table-cell;padding:1px", ["th"] = "display:table-cell;padding:1px;font-weight:bold;text-align:center",
+        ["table"] = "display:table;border-collapse:separate;border-spacing:2px;text-indent:0", ["caption"] = "display:table-caption;text-align:center",
+        ["thead"] = "display:table-header-group;vertical-align:middle", ["tbody"] = "display:table-row-group;vertical-align:middle",
+        ["tfoot"] = "display:table-footer-group;vertical-align:middle", ["tr"] = "display:table-row;vertical-align:middle",
+        ["td"] = "display:table-cell;padding:1px;vertical-align:inherit",
+        ["th"] = "display:table-cell;padding:1px;vertical-align:inherit;font-weight:bold;text-align:center",
         ["col"] = "display:table-column", ["colgroup"] = "display:table-column-group",
         ["b"] = "font-weight:bold", ["strong"] = "font-weight:bold",
         ["i"] = "font-style:italic", ["em"] = "font-style:italic", ["cite"] = "font-style:italic", ["var"] = "font-style:italic", ["dfn"] = "font-style:italic",
@@ -135,6 +137,12 @@ internal static class CssCascade
     /// <summary>The rules of the default style sheet that depend on the ancestors: nested lists.</summary>
     private static void Contextual(HtmlNode element, List<KeyValuePair<string, string>> declarations)
     {
+        if (element.Name is "td" or "th")
+        {
+            CellAttributes(element, declarations);
+            return;
+        }
+
         if (element.Name is not ("ul" or "ol" or "menu" or "dir"))
         {
             return;
@@ -165,6 +173,40 @@ internal static class CssCascade
     }
 
     /// <summary>The presentational attributes of HTML 4, below the author's declarations.</summary>
+    /// <summary>The attributes of the table a cell belongs to that style the cell: <c>border</c> and <c>cellpadding</c>.</summary>
+    private static void CellAttributes(HtmlNode cell, List<KeyValuePair<string, string>> declarations)
+    {
+        var table = cell.Parent;
+        while (table is not null && table.Name != "table")
+        {
+            table = table.Parent;
+        }
+
+        if (table is null)
+        {
+            return;
+        }
+
+        if (table.Attribute("border") is { } border && (border.Trim().Length == 0 || TableBorder(border) > 0))
+        {
+            declarations.Add(new("border", "1px inset gray"));
+        }
+
+        if (Pixels(table.Attribute("cellpadding")) is { } padding)
+        {
+            declarations.Add(new("padding", padding));
+        }
+    }
+
+    /// <summary>The width of a table's <c>border</c> attribute in pixels (an empty value is 1).</summary>
+    private static int TableBorder(string value)
+        => int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var width) ? Math.Min(width, 1000) : value.Trim().Length == 0 ? 1 : 0;
+
+    private static string? Pixels(string? value)
+        => value is not null && double.TryParse(value.Trim().TrimEnd('x').TrimEnd('p'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
+            ? number.ToString(CultureInfo.InvariantCulture) + "px"
+            : value?.Trim().EndsWith('%') == true ? value.Trim() : null;
+
     private static void Presentational(HtmlNode element, List<KeyValuePair<string, string>> declarations)
     {
         void Add(string property, string? value)
@@ -175,21 +217,58 @@ internal static class CssCascade
             }
         }
 
-        static string? Pixels(string? value)
-            => value is not null && double.TryParse(value.Trim().TrimEnd('x').TrimEnd('p'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-                ? number.ToString(CultureInfo.InvariantCulture) + "px"
-                : value?.Trim().EndsWith('%') == true ? value.Trim() : null;
-
         if (element.Name is "p" or "div" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" && element.Attribute("align") is { } align)
         {
             Add("text-align", align);
         }
 
         Add("background-color", element.Attribute("bgcolor"));
-        if (element.Name is "img" or "hr")
+        if (element.Name == "table")
         {
-            Add("width", Pixels(element.Attribute("width")));
-            Add("height", Pixels(element.Attribute("height")));
+            if (element.Attribute("border") is { } border && TableBorder(border) is var width && width > 0)
+            {
+                Add("border", width.ToString(CultureInfo.InvariantCulture) + "px outset gray");
+            }
+
+            Add("border-spacing", Pixels(element.Attribute("cellspacing")));
+            switch (element.Attribute("align")?.Trim().ToLowerInvariant())
+            {
+                case "center":
+                    Add("margin-left", "auto");
+                    Add("margin-right", "auto");
+                    break;
+                case "right":
+                    Add("margin-left", "auto");
+                    break;
+            }
+        }
+
+        if (element.Name is "tr" or "td" or "th" or "thead" or "tbody" or "tfoot" or "col" or "colgroup")
+        {
+            if (element.Name is not ("col" or "colgroup"))
+            {
+                Add("text-align", element.Attribute("align"));
+            }
+
+            Add("vertical-align", element.Attribute("valign"));
+        }
+
+        if (element.Name is "td" or "th" && element.Attributes.ContainsKey("nowrap"))
+        {
+            Add("white-space", "nowrap");
+        }
+
+        if (element.Name is "img" or "hr" or "table" or "td" or "th" or "col" or "colgroup" or "tr")
+        {
+            if (element.Name != "tr")
+            {
+                Add("width", Pixels(element.Attribute("width")));
+            }
+
+            if (element.Name is not ("col" or "colgroup"))
+            {
+                Add("height", Pixels(element.Attribute("height")));
+            }
         }
 
         if (element.Name == "font")
@@ -461,6 +540,28 @@ internal static class CssCascade
                 break;
             case "vertical-align":
                 VerticalAlign(style, parent, keyword, rootFontSize);
+                style.VerticalAlign = keyword;
+                break;
+            case "border-collapse":
+                style.BorderCollapse = keyword == "collapse" || (keyword != "separate" && style.BorderCollapse);
+                break;
+            case "border-spacing":
+                var spacings = CssValues.Words(keyword).Select(Length).ToList();
+                if (spacings.Count is 1 or 2 && spacings.All(length => length is { Kind: CssLengthKind.Points, Value: >= 0 }))
+                {
+                    style.BorderSpacingX = spacings[0]!.Value.Value;
+                    style.BorderSpacingY = spacings[^1]!.Value.Value;
+                }
+
+                break;
+            case "empty-cells":
+                style.EmptyCellsHidden = keyword == "hide" || (keyword != "show" && style.EmptyCellsHidden);
+                break;
+            case "caption-side":
+                style.CaptionBottom = keyword == "bottom" || (keyword != "top" && style.CaptionBottom);
+                break;
+            case "table-layout":
+                style.FixedTableLayout = keyword == "fixed" || (keyword != "auto" && style.FixedTableLayout);
                 break;
             case "page-break-before" or "break-before":
                 style.BreakBefore = Break(keyword, style.BreakBefore);
@@ -483,7 +584,8 @@ internal static class CssCascade
     private static bool IsInherited(string property)
         => property.StartsWith("font", StringComparison.Ordinal) || property.StartsWith("list-style", StringComparison.Ordinal)
             || property is "color" or "line-height" or "text-align" or "text-indent" or "text-transform" or "white-space"
-                or "letter-spacing" or "word-spacing" or "visibility" or "orphans" or "widows";
+                or "letter-spacing" or "word-spacing" or "visibility" or "orphans" or "widows" or "border-collapse" or "border-spacing"
+                or "empty-cells" or "caption-side";
 
     /// <summary>The property of <paramref name="source"/> taken over, for <c>inherit</c>, <c>initial</c> and <c>unset</c>.</summary>
     private static void Copy(CssStyle style, CssStyle source, string property)
@@ -511,6 +613,12 @@ internal static class CssCascade
             case "display": style.Display = source.Display; break;
             case "visibility": style.Hidden = source.Hidden; break;
             case "text-transform": style.TextTransform = source.TextTransform; break;
+            case "vertical-align": (style.VerticalAlign, style.BaselineShift) = (source.VerticalAlign, source.BaselineShift); break;
+            case "border-collapse": style.BorderCollapse = source.BorderCollapse; break;
+            case "border-spacing": (style.BorderSpacingX, style.BorderSpacingY) = (source.BorderSpacingX, source.BorderSpacingY); break;
+            case "empty-cells": style.EmptyCellsHidden = source.EmptyCellsHidden; break;
+            case "caption-side": style.CaptionBottom = source.CaptionBottom; break;
+            case "table-layout": style.FixedTableLayout = source.FixedTableLayout; break;
         }
     }
 
@@ -539,14 +647,42 @@ internal static class CssCascade
             case "list-item":
                 style.Display = CssDisplay.ListItem;
                 break;
-            case "inline-block" or "table" or "inline-table" or "table-row-group" or "table-header-group" or "table-footer-group"
-                or "table-row" or "table-cell" or "table-caption" or "flex" or "inline-flex" or "grid" or "inline-grid":
-                // shortcut: laid out as blocks until tables (10b) and inline-block (10c) exist; flex and grid stay out.
-                style.Display = CssDisplay.Block;
+            case "table":
+                style.Display = CssDisplay.Table;
+                break;
+            case "inline-table":
+                // shortcut: a block-level table until inline-block (10c) exists.
+                style.Display = CssDisplay.Table;
                 style.DisplayAsBlock = keyword;
                 break;
-            case "table-column" or "table-column-group":
-                style.Display = CssDisplay.None;
+            case "table-row-group":
+                style.Display = CssDisplay.TableRowGroup;
+                break;
+            case "table-header-group":
+                style.Display = CssDisplay.TableHeaderGroup;
+                break;
+            case "table-footer-group":
+                style.Display = CssDisplay.TableFooterGroup;
+                break;
+            case "table-row":
+                style.Display = CssDisplay.TableRow;
+                break;
+            case "table-cell":
+                style.Display = CssDisplay.TableCell;
+                break;
+            case "table-caption":
+                style.Display = CssDisplay.TableCaption;
+                break;
+            case "table-column":
+                style.Display = CssDisplay.TableColumn;
+                break;
+            case "table-column-group":
+                style.Display = CssDisplay.TableColumnGroup;
+                break;
+            case "inline-block" or "flex" or "inline-flex" or "grid" or "inline-grid":
+                // shortcut: laid out as blocks until inline-block (10c) exists; flex and grid stay out.
+                style.Display = CssDisplay.Block;
+                style.DisplayAsBlock = keyword;
                 break;
             default:
                 warn($"HTML to PDF: display '{keyword}' is not known; the box keeps its display.");
@@ -778,7 +914,8 @@ internal static class CssCascade
 
     private static CssBorderStyle? BorderStyle(string word) => word.ToLowerInvariant() switch
     {
-        "none" or "hidden" => CssBorderStyle.None,
+        "none" => CssBorderStyle.None,
+        "hidden" => CssBorderStyle.Hidden,
         "solid" or "groove" or "ridge" or "inset" or "outset" => CssBorderStyle.Solid,
         "dashed" => CssBorderStyle.Dashed,
         "dotted" => CssBorderStyle.Dotted,

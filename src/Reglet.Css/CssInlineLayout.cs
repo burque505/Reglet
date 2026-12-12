@@ -182,6 +182,60 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
         return lines;
     }
 
+    /// <summary>
+    /// The narrowest width the content fits without overflowing (its widest unbreakable piece) and the width it takes
+    /// without breaking a line (CSS 2.1 §17.5.2.2, min-content and max-content).
+    /// </summary>
+    public (double Min, double Max) Intrinsic(CssBlock block)
+    {
+        var atoms = Atoms(block.Inlines!, 0, null);
+        var indent = block.Style.TextIndent.Kind == CssLengthKind.Points ? block.Style.TextIndent.Value : 0;
+        double min = 0, max = 0, piece = 0, line = indent, hanging = 0;
+        foreach (var atom in atoms)
+        {
+            if (atom is null)
+            {
+                min = Math.Max(min, piece);
+                max = Math.Max(max, line - hanging);
+                (piece, line, hanging) = (0, 0, 0);
+                continue;
+            }
+
+            if (atom.Kind == CssAtomKind.Anchor)
+            {
+                continue;
+            }
+
+            if (atom.Kind == CssAtomKind.Image && atom.Style.Wraps && piece > 0)
+            {
+                min = Math.Max(min, piece);
+                piece = 0;
+            }
+
+            line += atom.Width;
+            if (atom.Kind == CssAtomKind.Space && (atom.Collapsible || atom.Style.Wraps))
+            {
+                hanging += atom.Width;
+            }
+            else
+            {
+                hanging = 0;
+            }
+
+            if (atom.BreakAfter)
+            {
+                min = Math.Max(min, piece);
+                piece = 0;
+            }
+            else
+            {
+                piece += atom.Width;
+            }
+        }
+
+        return (Math.Max(min, piece), Math.Max(max, line - hanging));
+    }
+
     /// <summary>The width of a line without its hanging spaces at the end.</summary>
     private static double ContentWidth(List<CssAtom> atoms)
     {

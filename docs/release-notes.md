@@ -118,7 +118,11 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
   images from `data:` URIs; links.
 - Pages from `@page` (size and margins; A4 with 10 mm margins by default), forced page breaks, `break-inside: avoid`,
   orphans and widows; a box that breaks keeps its background on both pages.
-- Tables, floats and positioned boxes are laid out as blocks in this step and reported; they follow in later steps.
+- Tables: rows and cells (also without `<tr>` or `<tbody>`), `colspan` and `rowspan`, column widths from the content
+  or given (`width`, percentages, `<col>`, `table-layout: fixed`), separated borders with spacing or collapsed borders,
+  captions, cells aligned in the middle or at the bottom, and the attributes of HTML 4 (`border`, `cellpadding`,
+  `cellspacing`, `align`, `valign`, `bgcolor`). Over pages a row moves whole and the header repeats on every page.
+- Floats and positioned boxes are laid out in the flow in this step and reported; they follow in later steps.
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
 
 ### Word 97–2003 (DOC)

@@ -26,6 +26,10 @@ internal static class CssChecks
             ReportsWhatItLeavesOut();
             ResistsHostileInput();
             KeepsAuditCases();
+            LaysOutTables();
+            BreaksTablesOverPages();
+            ResistsHostileTables();
+            KeepsTableAuditCases();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
             return 0;
         }
@@ -272,9 +276,9 @@ internal static class CssChecks
 
     private static void ReportsWhatItLeavesOut()
     {
-        var (_, result) = Write("<table><tr><td>a</td></tr></table><div style='float: left'>f</div><div style='position: absolute'>p</div><input>");
+        var (_, result) = Write("<span style='display: inline-table'>a</span><div style='float: left'>f</div><div style='position: absolute'>p</div><input>");
         var messages = string.Join("; ", result.Warnings.Select(w => w.Message));
-        Require(messages.Contains("tables", StringComparison.Ordinal) && messages.Contains("floats", StringComparison.Ordinal)
+        Require(messages.Contains("inline table", StringComparison.Ordinal) && messages.Contains("floats", StringComparison.Ordinal)
             && messages.Contains("absolute", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
         Require(result.Warnings.Count == result.Warnings.Distinct().Count(), "each warning once");
     }
@@ -402,6 +406,227 @@ internal static class CssChecks
         // Word spacing: the run after a widened space starts where the layout put it.
         var spaced = Texts(Write("<p style='word-spacing: 20px'>a b c</p>").Pdf)[0];
         Require(spaced.Contains('a') && spaced.Contains('c'), "word spacing text");
+    }
+
+    /// <summary>Step 10b: tables in the separated and the collapsing model, widths, spans, alignment and captions.</summary>
+    private static void LaysOutTables()
+    {
+        const string cell = "padding: 0; height: 20pt";
+
+        // Separated: the spacing stands around every cell; widths as given.
+        var separated = Page(Write($"<style>{Square}</style><table style='border-spacing: 10pt'><tr>"
+            + $"<td style='{cell}; width: 50pt; background: red'></td><td style='{cell}; width: 30pt; background: blue'></td></tr></table>").Pdf);
+        Require(separated.Is(5, 20, 255, 255, 255) && separated.Is(12, 20, 255, 0, 0) && separated.Is(58, 20, 255, 0, 0), "first cell from 10 to 60");
+        Require(separated.Is(65, 20, 255, 255, 255) && separated.Is(72, 20, 0, 0, 255) && separated.Is(98, 20, 0, 0, 255) && separated.Is(103, 20, 255, 255, 255), "second cell from 70 to 100");
+        Require(separated.Is(30, 8, 255, 255, 255) && separated.Is(30, 12, 255, 0, 0) && separated.Is(30, 32, 255, 255, 255), "cells from 10 to 30 down");
+
+        // Collapsing: the wider border wins the shared edge, centred on the grid line (1 + 50 + 1 + 3 = 55).
+        var collapsed = Page(Write($"<style>{Square}</style><table style='border-collapse: collapse'><tr>"
+            + $"<td style='{cell}; width: 50pt; border: 2pt solid red'></td><td style='{cell}; width: 50pt; border: 2pt solid red; border-left: 6pt solid black'></td></tr></table>").Pdf);
+        Require(collapsed.Is(53, 10, 0, 0, 0) && collapsed.Is(57, 10, 0, 0, 0) && !collapsed.Is(50, 10, 0, 0, 0, 30), "the wider border wins, centred on the line");
+        Require(collapsed.Is(0, 10, 255, 0, 0) && collapsed.Is(30, 0, 255, 0, 0), "outer borders red");
+
+        // A hidden border hides the edge it meets.
+        var hidden = Page(Write($"<style>{Square}</style><table style='border-collapse: collapse'><tr>"
+            + $"<td style='{cell}; width: 50pt; border: 4pt solid black; border-right-style: hidden'></td><td style='{cell}; width: 50pt; border: 4pt solid black'></td></tr></table>").Pdf);
+        Require(!hidden.Is(52, 12, 0, 0, 0, 30) && hidden.Is(30, 1, 0, 0, 0, 30), "hidden wins the shared edge");
+
+        // Automatic widths: a long text takes the room a short one does not need; a percentage is kept.
+        var auto = Page(Write($"<style>{Square} table {{ width: 100%; border-spacing: 0 }} td {{ padding: 0 }}</style><table><tr>"
+            + "<td style='background: red'>a</td><td>" + string.Join(' ', Enumerable.Repeat("word", 30)) + "</td></tr></table>").Pdf);
+        var red = Enumerable.Range(0, 200).Count(x => auto.Is(x, 5, 255, 0, 0));
+        Require(red is > 0 and < 40, "the short column stays narrow: " + red);
+        var percent = Page(Write($"<style>{Square} table {{ width: 200pt; border-spacing: 0 }} td {{ padding: 0; height: 10pt }}</style><table><tr>"
+            + "<td style='width: 25%; background: red'></td><td>" + string.Join(' ', Enumerable.Repeat("word", 30)) + "</td></tr></table>").Pdf);
+        Require(percent.Is(48, 5, 255, 0, 0) && !percent.Is(53, 5, 255, 0, 0), "25 % of 200 pt");
+
+        // Fixed layout: the first row decides, the other columns share what is left.
+        var fixedLayout = Page(Write($"<style>{Square} table {{ table-layout: fixed; width: 200pt; border-spacing: 0 }} td {{ padding: 0; height: 10pt }}</style><table><tr>"
+            + "<td style='width: 50pt; background: red'></td><td style='background: blue'></td><td style='background: lime'></td></tr>"
+            + "<tr><td></td><td>" + new string('W', 200) + "</td><td></td></tr></table>").Pdf);
+        Require(fixedLayout.Is(48, 5, 255, 0, 0) && fixedLayout.Is(52, 5, 0, 0, 255) && fixedLayout.Is(130, 5, 0, 255, 0), "fixed: 50, 75, 75");
+
+        // Spans: a cell over two rows covers both, one over two columns both columns; cells without a row share one.
+        var spans = Page(Write($"<style>{Square} table {{ border-spacing: 0 }} td {{ padding: 0; height: 20pt; width: 40pt }}</style><table>"
+            + "<tr><td rowspan='2' style='background: red'></td><td></td><td></td></tr><tr><td colspan='2' style='background: blue'></td></tr></table>").Pdf);
+        Require(spans.Is(20, 35, 255, 0, 0) && spans.Is(50, 35, 0, 0, 255) && spans.Is(110, 35, 0, 0, 255) && spans.Is(50, 10, 255, 255, 255), "rowspan and colspan");
+        var anonymous = Page(Write($"<style>{Square}</style><table style='border-spacing: 0'><td style='padding: 0; width: 20pt; height: 10pt; background: red'></td>"
+            + "<td style='padding: 0; width: 20pt; height: 10pt; background: blue'></td></table>").Pdf);
+        Require(anonymous.Is(5, 5, 255, 0, 0) && anonymous.Is(25, 5, 0, 0, 255), "cells without a row share an anonymous one");
+
+        // Vertical alignment: middle by default, bottom on request.
+        var aligned = Page(Write($"<style>{Square} table {{ border-spacing: 0 }} td {{ padding: 0; width: 45pt }} span {{ background: black; color: black; font-size: 10pt }}</style><table><tr>"
+            + "<td style='height: 90pt'></td><td><span>m</span></td><td style='vertical-align: bottom'><span>b</span></td><td style='vertical-align: top'><span>t</span></td></tr></table>").Pdf);
+        int Ink(int x) => Enumerable.Range(0, 100).FirstOrDefault(y => aligned.Is(x + 2, y, 0, 0, 0, 30), -1);
+        int InkIn(int left) => Enumerable.Range(left, 30).Select(Ink).Where(y => y >= 0).DefaultIfEmpty(-1).Min();
+        var (middle, bottom, top) = (InkIn(45), InkIn(90), InkIn(135));
+        Require(top is >= 0 and < 5 && middle is > 35 and < 50 && bottom > 75, $"top {top}, middle {middle}, bottom {bottom}");
+
+        // Captions above and below; empty cells hidden on request; the border attribute draws grey borders.
+        var captions = Texts(Write("<table><caption>Above</caption><tr><td>Cell</td></tr></table><table style='caption-side: bottom'><caption>Below</caption><tr><td>Second</td></tr></table>").Pdf)[0];
+        Require(captions.IndexOf("Above", StringComparison.Ordinal) < captions.IndexOf("Cell", StringComparison.Ordinal)
+            && captions.IndexOf("Second", StringComparison.Ordinal) < captions.IndexOf("Below", StringComparison.Ordinal), captions);
+        var empty = Page(Write($"<style>{Square} td {{ width: 40pt; height: 20pt; background: red }}</style><table style='empty-cells: hide'><tr><td></td><td>x</td></tr></table>").Pdf);
+        Require(!empty.Is(20, 12, 255, 0, 0) && Enumerable.Range(40, 60).Any(x => empty.Is(x, 12, 255, 0, 0)), "empty cell not drawn");
+        var attributes = Page(Write($"<style>{Square}</style><table border='1' cellpadding='10' cellspacing='0'><tr><td>x</td></tr></table>").Pdf);
+        Require(Enumerable.Range(0, 20).Any(x => attributes.Is(x, 15, 128, 128, 128, 40)), "border attribute draws grey");
+
+        // Rows, groups and columns paint under the cells; a nested table is measured with its content.
+        var layers = Page(Write($"<style>{Square} table {{ border-spacing: 0 }} td {{ padding: 0; width: 40pt; height: 20pt }}</style><table><col style='background: lime'><col>"
+            + "<tr style='background: blue'><td></td><td></td></tr><tr><td></td><td style='background: red'></td></tr></table>").Pdf);
+        Require(layers.Is(20, 10, 0, 0, 255) && layers.Is(20, 30, 0, 255, 0) && layers.Is(60, 30, 255, 0, 0) && layers.Is(60, 10, 0, 0, 255), "column, row and cell backgrounds");
+        var nested = Texts(Write("<table><tr><td><table><tr><td>inner one</td><td>inner two</td></tr></table></td><td>outer</td></tr></table>").Pdf)[0];
+        Require(nested.Contains("inner one inner two outer", StringComparison.Ordinal), "nested table on one line: " + nested);
+    }
+
+    /// <summary>Step 10b over pages: rows move whole, the header repeats, the first row takes the header with it.</summary>
+    private static void BreaksTablesOverPages()
+    {
+        var rows = string.Concat(Enumerable.Range(1, 60).Select(i => $"<tr><td>Row {i}</td><td>{(i % 7 == 0 ? "two<br>lines" : "one")}</td></tr>"));
+        var html = "<style>@page { size: 200pt 200pt; margin: 0 } body { margin: 0; font-size: 10pt }</style>"
+            + "<table><thead><tr><th>Head</th><th>Note</th></tr></thead><tbody>" + rows + "</tbody></table>";
+        var pages = Texts(Write(html).Pdf);
+        Require(pages.Count > 3, "several pages");
+        Require(pages.All(page => page.Contains("Head", StringComparison.Ordinal)), "the header on every page");
+        var seen = string.Join("\n", pages);
+        Require(Enumerable.Range(1, 60).All(i => System.Text.RegularExpressions.Regex.Matches(seen, $"Row {i}(?![0-9])").Count == 1), "every row once");
+        Require(pages.All(page => CountOf(page, "two") == CountOf(page, "lines")), "a row of two lines stays on one page");
+
+        // A row that fits moves whole.
+        var moved = Write("<style>@page { size: 200pt 200pt; margin: 0 } body { margin: 0 }</style><div style='height: 170pt'></div>"
+            + "<table style='border-spacing: 0'><tr><td style='height: 50pt; background: red; padding: 0; width: 50pt'></td></tr></table>").Pdf;
+        Require(Page(moved, 1).Is(20, 185, 255, 255, 255) && Page(moved, 2).Is(20, 20, 255, 0, 0), "the row moves to the next page");
+
+        // A header with room for itself only goes along with the first row.
+        var lonely = Texts(Write("<style>@page { size: 200pt 200pt; margin: 0 } body { margin: 0; font-size: 10pt }</style><div style='height: 175pt'></div>"
+            + "<table><thead><tr><th>Head</th></tr></thead><tbody><tr><td>First</td></tr></tbody></table>").Pdf);
+        Require(lonely.Count == 2 && !lonely[0].Contains("Head", StringComparison.Ordinal) && lonely[1].Contains("Head", StringComparison.Ordinal), "header goes with the first row: " + string.Join(" | ", lonely));
+
+        // A row taller than a page breaks inside its cells.
+        var tall = Texts(Write("<style>@page { size: 200pt 200pt; margin: 0 }</style><table><tr><td>" + string.Join("<br>", Enumerable.Range(1, 40).Select(i => "Line " + i)) + "</td></tr></table>").Pdf);
+        Require(tall.Count >= 2 && CountOf(string.Concat(tall), "Line ") == 40, "a tall row breaks");
+    }
+
+    private static void ResistsHostileTables()
+    {
+        foreach (var hostile in new[]
+        {
+            "<table>" + string.Concat(Enumerable.Repeat("<tr><td colspan='5000' rowspan='0'>x</td><td rowspan='99999'>y</td></tr>", 50)) + "</table>",
+            string.Concat(Enumerable.Repeat("<table><tr><td>", 60)) + "deep",
+            "<table style='width: -5px; border-spacing: -3px 1e9px; table-layout: fixed'><col span='0'><col span='99999' style='width: 1e9px'><tr><td style='width: 300%'>a</td></tr></table>",
+            "<table><caption><table><caption>x</caption></table></caption><tfoot><tr><td>f</td></tr></tfoot><thead><tr><td>h</td></tr></thead></table>",
+            "<tr><td>outside</td></tr><td>cell</td><caption>c</caption>",
+            "<table border='999999999' cellpadding='-4' cellspacing='abc'><tr><td nowrap valign='middle' align='right'>x</td></tr></table>",
+        })
+        {
+            try
+            {
+                Write(hostile);
+            }
+            catch (DocumentValidationException)
+            {
+                // A table too large is a valid answer.
+            }
+        }
+
+        var random = new Random(77);
+        var pieces = new[] { "<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "<thead>", "</thead>", "<tbody>", "<tfoot>", "<caption>",
+            "<td rowspan='3'>", "<td colspan='4'>", "<col span='2'>", "<colgroup>", "text", " ", "<p>", "</p>", "<div style='height: 300pt'>", "</div>",
+            "<table style='border-collapse: collapse; border: 3px double red'>", "<td style='vertical-align: middle; height: 50pt'>" };
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 300; i++)
+        {
+            var html = new StringBuilder();
+            for (var j = random.Next(1, 80); j > 0; j--)
+            {
+                html.Append(pieces[random.Next(pieces.Length)]);
+            }
+
+            try
+            {
+                Write(html.ToString());
+            }
+            catch (DocumentValidationException)
+            {
+            }
+        }
+
+        Require(stopwatch.Elapsed < TimeSpan.FromSeconds(60), "table fuzzing stays fast: " + stopwatch.Elapsed);
+
+        // Nested tables whose cells are aligned in the middle: each level is not laid out again for every level around it.
+        stopwatch.Restart();
+        Write(string.Concat(Enumerable.Repeat("<table><tr><td>x<br>y</td><td>", 40)) + "deep");
+        Write(string.Concat(Enumerable.Repeat("<table><tr><td>" + string.Join("<br>", Enumerable.Range(0, 20)) + "</td><td>", 40)) + "deep");
+        Write("<style>@page { size: 200pt 200pt; margin: 0 }</style>" + string.Concat(Enumerable.Repeat("<table><tr><td><div style='height: 150pt'></div></td></tr><tr><td>", 30)) + "deep");
+        Require(stopwatch.Elapsed < TimeSpan.FromSeconds(20), "nested tables stay fast: " + stopwatch.Elapsed);
+
+        // A large table stays fast.
+        stopwatch.Restart();
+        var big = "<table>" + string.Concat(Enumerable.Range(0, 3000).Select(i => $"<tr><td>{i}</td><td>Name {i}</td><td>{i * 3}</td></tr>")) + "</table>";
+        Require(Texts(Write(big).Pdf).Count > 10, "a large table");
+        Require(stopwatch.Elapsed < TimeSpan.FromSeconds(30), "3000 rows: " + stopwatch.Elapsed);
+    }
+
+    /// <summary>The findings of the audit of step 10b, each with the input that showed it.</summary>
+    private static void KeepsTableAuditCases()
+    {
+        const string page = "@page { size: 200pt 200pt; margin: 0 } body { margin: 0; font-size: 10pt }";
+
+        // Many tables with many columns and rows take no memory per slot unless their borders collapse; those share one budget.
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        Write(string.Concat(Enumerable.Repeat("<table><col span='1000'>" + string.Concat(Enumerable.Repeat("<tr></tr>", 4000)) + "</table>", 30)));
+        Require(stopwatch.Elapsed < TimeSpan.FromSeconds(20), "wide empty tables: " + stopwatch.Elapsed);
+        var refused = false;
+        try
+        {
+            Write(string.Concat(Enumerable.Repeat("<table style='border-collapse: collapse'><col span='1000'>" + string.Concat(Enumerable.Repeat("<tr></tr>", 1000)) + "</table>", 5)));
+        }
+        catch (DocumentValidationException)
+        {
+            refused = true;
+        }
+
+        Require(refused, "collapsing tables share one slot budget");
+
+        // A list item's marker drawn by a cell that is aligned again stays.
+        var marker = Texts(Write("<ol><li><table border=1><tr><td>A</td><td>B<br>C<br>D</td></tr></table></li><li>second</li></ol>").Pdf)[0];
+        Require(marker.Contains("1.", StringComparison.Ordinal) && marker.Contains("2.", StringComparison.Ordinal), "both markers: " + marker);
+
+        // break-inside: avoid on a table moves it whole.
+        var rows = string.Concat(Enumerable.Range(0, 6).Select(i => $"<tr><td>R{i}</td></tr>"));
+        var avoided = Texts(Write($"<style>{page}</style><div style='height: 120pt'></div><table style='page-break-inside: avoid'>{rows}</table>").Pdf);
+        Require(avoided.Count == 2 && !avoided[0].Contains('R') && CountOf(avoided[1], "R") == 6, "the table moves whole: " + string.Join(" | ", avoided));
+
+        // When the first row moves, the table's top border and background go along.
+        var moved = Write($"<style>{page}</style><div style='height: 175pt'></div><table border=1 style='background: yellow'><thead><tr><th>Head</th></tr></thead><tbody><tr><td>Body</td></tr></tbody></table>").Pdf;
+        var first = Page(moved, 1);
+        Require(Enumerable.Range(176, 24).All(y => first.Is(20, y, 255, 255, 255)), "nothing of the table left on the first page");
+        Require(Page(moved, 2).Is(20, 3, 255, 255, 0, 40) || Page(moved, 2).Is(20, 1, 128, 128, 128, 60), "the table starts at the top of the second page");
+
+        // Rows joined by a rowspan move as one block, and the header still repeats.
+        var groups = string.Concat(Enumerable.Range(0, 10).Select(i => $"<tr><td rowspan=3>G{i}</td><td>a{i}</td></tr><tr><td>b{i}</td></tr><tr><td>c{i}</td></tr>"));
+        var grouped = Texts(Write($"<style>{page}</style><table border=1><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody>{groups}</tbody></table>").Pdf);
+        Require(grouped.Count > 1 && grouped.All(text => text.Contains("H1", StringComparison.Ordinal)), "header on every page: " + string.Join(" | ", grouped));
+        Require(Enumerable.Range(0, 10).All(i => grouped.Count(text => text.Contains($"G{i}", StringComparison.Ordinal) && text.Contains($"c{i}", StringComparison.Ordinal)) == 1), "each group on one page");
+
+        // A form between table and rows keeps the rows.
+        var form = Texts(Write("<table border=1><form><tr><td>A1</td><td>B1</td></tr><tr><td>A2</td><td>B2</td></tr></form></table>").Pdf)[0];
+        Require(form.Contains("A1 B1", StringComparison.Ordinal), "rows inside a form: " + form);
+
+        // A header taller than a quarter of the page does not repeat.
+        var header = string.Concat(Enumerable.Range(0, 8).Select(i => $"<tr><th>H{i}</th></tr>"));
+        var body = string.Concat(Enumerable.Range(0, 60).Select(i => $"<tr><td>B{i}</td></tr>"));
+        var tallHeader = Texts(Write($"<style>{page}</style><table><thead>{header}</thead><tbody>{body}</tbody></table>").Pdf);
+        Require(tallHeader.Count > 1 && !tallHeader[^1].Contains("H0", StringComparison.Ordinal), "a tall header stands once");
+
+        // No page holds a header alone: a row that does not fit after the repeated header breaks there.
+        var lines = string.Join("<br>", Enumerable.Range(1, 15).Select(i => "L" + i));
+        var lone = Texts(Write($"<style>{page}</style><table><thead><tr><th>Head</th></tr></thead><tbody><tr><td>First</td></tr><tr><td>{lines}</td></tr></tbody></table>").Pdf);
+        Require(lone.All(text => !text.Contains("Head", StringComparison.Ordinal) || text.Contains('L') || text.Contains("First", StringComparison.Ordinal)), "no lone header: " + string.Join(" | ", lone));
+
+        // break-before on a row starts a page.
+        var forced = Texts(Write("<table><tr><td>One</td></tr><tr style='break-before: page'><td>Two</td></tr></table>").Pdf);
+        Require(forced.Count == 2 && forced[1].Contains("Two", StringComparison.Ordinal), "a row breaks before");
     }
 
     private sealed class Picture(PdfPageImage image)

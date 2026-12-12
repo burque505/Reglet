@@ -6,6 +6,15 @@ internal enum CssDisplay
     Block,
     Inline,
     ListItem,
+    Table,
+    TableRowGroup,
+    TableHeaderGroup,
+    TableFooterGroup,
+    TableRow,
+    TableCell,
+    TableCaption,
+    TableColumn,
+    TableColumnGroup,
 }
 
 internal enum CssWhiteSpace
@@ -20,6 +29,9 @@ internal enum CssWhiteSpace
 internal enum CssBorderStyle
 {
     None,
+
+    /// <summary>No border, and in the collapsing model none of the borders it meets either.</summary>
+    Hidden,
     Solid,
     Dashed,
     Dotted,
@@ -53,7 +65,7 @@ internal enum CssDecoration
 /// <summary>One side of a border; a side whose style is none has no width.</summary>
 internal readonly record struct CssBorder(double Width, CssBorderStyle Style, Color? Color, bool Transparent = false)
 {
-    public double Used => Style == CssBorderStyle.None ? 0 : Width;
+    public double Used => Style is CssBorderStyle.None or CssBorderStyle.Hidden ? 0 : Width;
 
     /// <summary>Takes room and is drawn (a transparent border takes room only).</summary>
     public bool Visible => Used > 0 && !Transparent;
@@ -107,6 +119,17 @@ internal sealed class CssStyle
     /// <summary>Text decorations of this box and its ancestors (propagated, not inherited, but drawn alike).</summary>
     public CssDecoration Decorations { get; set; }
 
+    public bool BorderCollapse { get; set; }
+
+    /// <summary>The horizontal and vertical <c>border-spacing</c> of a table in points.</summary>
+    public double BorderSpacingX { get; set; }
+
+    public double BorderSpacingY { get; set; }
+
+    public bool EmptyCellsHidden { get; set; }
+
+    public bool CaptionBottom { get; set; }
+
     // Not inherited.
     public CssDisplay Display { get; set; } = CssDisplay.Inline;
 
@@ -150,6 +173,11 @@ internal sealed class CssStyle
 
     public string Position { get; set; } = "static";
 
+    /// <summary>The keyword of <c>vertical-align</c>, for table cells (top, middle, bottom; the others stand at the top).</summary>
+    public string VerticalAlign { get; set; } = "baseline";
+
+    public bool FixedTableLayout { get; set; }
+
     /// <summary>The original display when it is one 10a lays out as a block (a table part, inline-block, flex).</summary>
     public string? DisplayAsBlock { get; set; }
 
@@ -177,6 +205,11 @@ internal sealed class CssStyle
         Orphans = Orphans,
         Widows = Widows,
         Decorations = Decorations,
+        BorderCollapse = BorderCollapse,
+        BorderSpacingX = BorderSpacingX,
+        BorderSpacingY = BorderSpacingY,
+        EmptyCellsHidden = EmptyCellsHidden,
+        CaptionBottom = CaptionBottom,
     };
 
     /// <summary>The line height in points for this box's font, given the font's own line height factor for <c>normal</c>.</summary>

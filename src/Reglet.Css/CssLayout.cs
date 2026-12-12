@@ -10,7 +10,7 @@ internal readonly record struct CssOperation(int Page, Action<PdfPageRenderer, P
 /// orphans and widows move content to the next page. Backgrounds and borders are drawn on every page a box covers,
 /// its top border on the first and its bottom border on the last.
 /// </summary>
-internal sealed class CssLayout
+internal sealed partial class CssLayout
 {
     private const double Epsilon = 1e-6;
 
@@ -35,6 +35,10 @@ internal sealed class CssLayout
     private readonly List<(CssMarker Marker, double X)> _markers = [];
     private CssMarker? _insideMarker;
     private int _lastPage;
+    private readonly CssTableSizing _sizing;
+
+    // Inside a table cell: forced page breaks do not apply (CSS 2.1 §13.3.1 allows breaks between rows only).
+    private int _cellDepth;
 
     /// <param name="fonts">The fonts.</param>
     /// <param name="pageHeight">The height of the page area (the paper less its top and bottom margins).</param>
@@ -46,6 +50,7 @@ internal sealed class CssLayout
     {
         _fonts = fonts;
         _inline = new CssInlineLayout(fonts, pageHeight);
+        _sizing = new CssTableSizing(_inline);
         _pageHeight = pageHeight;
         _top = top;
         _paperHeight = paperHeight;
@@ -64,6 +69,23 @@ internal sealed class CssLayout
     private sealed class Frame
     {
         public double? Top { get; set; }
+    }
+
+    /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
+    private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside);
+
+    private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker);
+
+    private void Restore(Snapshot snapshot)
+    {
+        _backgrounds.RemoveRange(snapshot.Backgrounds, _backgrounds.Count - snapshot.Backgrounds);
+        _content.RemoveRange(snapshot.Content, _content.Count - snapshot.Content);
+        _bookmarks.RemoveRange(snapshot.Bookmarks, _bookmarks.Count - snapshot.Bookmarks);
+        _lastPage = snapshot.Page;
+        _markers.Clear();
+        _markers.AddRange(snapshot.Markers);
+        _insideMarker = snapshot.Inside;
+        _positive = _negative = 0;
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
@@ -177,9 +199,15 @@ internal sealed class CssLayout
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var style = box.Style;
-        if (_breakPending || style.BreakBefore == CssBreak.Page)
+        if (_cellDepth == 0 && (_breakPending || style.BreakBefore == CssBreak.Page))
         {
             ForcedBreak();
+        }
+
+        if (box.Table is not null)
+        {
+            Table(box, containingLeft, containingWidth);
+            return;
         }
 
         // Horizontal: CSS 2.1 §10.3.3, and §10.3.4 for a replaced element.
@@ -222,8 +250,7 @@ internal sealed class CssLayout
             _waiting.Add(frame);
         }
 
-        var start = (Backgrounds: _backgrounds.Count, Content: _content.Count, Bookmarks: _bookmarks.Count, Page: _lastPage,
-            Markers: _markers.ToList(), Inside: _insideMarker);
+        var start = Save();
         var slot = Slot();
         Mark(box.Marker, contentLeft);
 
@@ -233,15 +260,8 @@ internal sealed class CssLayout
         if (style.AvoidBreakInside && frame.Top is { } top && Page(top) != EndPage(bottom) && bottom - top <= _pageHeight && !AtPageStart(top))
         {
             // Laid out again from the top of the next page.
-            _backgrounds.RemoveRange(start.Backgrounds, _backgrounds.Count - start.Backgrounds);
-            _content.RemoveRange(start.Content, _content.Count - start.Content);
-            _bookmarks.RemoveRange(start.Bookmarks, _bookmarks.Count - start.Bookmarks);
-            _lastPage = start.Page;
-            _markers.Clear();
-            _markers.AddRange(start.Markers);
-            _insideMarker = start.Inside;
+            Restore(start);
             _y = NextPageStart(top);
-            _positive = _negative = 0;
             frame.Top = _y;
             slot = Slot();
             Mark(box.Marker, contentLeft);
@@ -264,7 +284,7 @@ internal sealed class CssLayout
         }
 
         Paint(slot, style, borderBoxLeft, frame.Top!.Value, borderBoxWidth, bottom);
-        if (style.BreakAfter == CssBreak.Page)
+        if (style.BreakAfter == CssBreak.Page && _cellDepth == 0)
         {
             _breakPending = true;
         }

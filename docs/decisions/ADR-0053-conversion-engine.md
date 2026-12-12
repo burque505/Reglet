@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps.
+phase. Phases 1 to 9 done; phase 10 in steps (10a and 10b done).
 
 ## Context
 
@@ -987,6 +987,55 @@ model that is already there.
   applied; Roman and alphabetic markers now come from the list numbers of Core; the first element with an id is the
   target of its links, as in a browser. Left as is: a decoration takes the colour of the text it underlines, not of
   the box that set it.
+
+### Step 10b (2026-12-12)
+
+- **Boxes:** `display: table` and its parts make a table box (`CssTable`: captions, columns with their groups, row
+  groups, rows, cells); content outside its parent gets anonymous rows and cells (CSS 2.1 §17.2.1: cells without a
+  row share one, consecutive other content shares one cell). A table part outside a table is laid out as a block and
+  reported (shortcut: CSS would wrap it in an anonymous table). `inline-table` is a block-level table until 10c.
+- **Grid:** the first header group comes first, the first footer group last; cells take the first free slots from the
+  left, `rowspan` 0 reaches the end of its group and no span leaves it; at most 1,000 columns and 4,000,000 slots, cells
+  counted against `MaxTableCells`.
+- **Widths (§17.5.2):** each box has a min-content width (its widest unbreakable piece) and a max-content width (its
+  lines unbroken), kept per box so nested tables are measured once. The automatic layout takes the columns' min and
+  max widths from the cells (spanning cells spread what their columns lack, by max width), percentages and fixed
+  widths from the cells and `col`; the table is as wide as given (at least its min), else as wide as its max up to the
+  room. Percentages and fixed widths are met first, auto columns sit between min and max; room left goes to the auto
+  columns by their max widths. `table-layout: fixed` with a width takes the columns from `col` and the first row and
+  shares the rest. Decided: a table's `width` is its border box, as browsers treat it.
+- **Borders:** separated with `border-spacing` (each cell its own borders, `empty-cells: hide`), or collapsed (§17.6.2.1:
+  hidden wins, then the wider, then double > solid > dashed > dotted, then cell, row, row group, column, column group,
+  table; the cell above or left wins a tie); collapsed edges are centred on the grid lines, the table taking half of its
+  outer borders. Backgrounds lie in layers under each cell: column group, column, row group, row, cell.
+- **Rows over pages (decided):** a row that fits on a page moves to the next one whole, as the moved row of most PDF
+  converters; rows joined by cells spanning rows move as one block; a taller row or block breaks inside its cells, line
+  by line. When the first row moves, the whole table starts again on the next page (captions, top border and
+  background go along), as does a table with `break-inside: avoid` that fits on a page. The header group repeats at
+  the top of every page the table continues on when it takes at most a quarter of the page (as Firefox); a row that
+  does not fit after a repeated header breaks there instead of leaving the header alone. `break-before` and
+  `break-after: page` on rows start a page. Shortcuts: the footer group stands once at the end; a row broken inside
+  does not repeat the header on its continuation page.
+- **Cells:** each is a block formatting context (margins stay inside, forced page breaks do not apply). `vertical-align`
+  middle (the default from the style sheet of HTML) and bottom lower a cell shorter than its row: only those cells are
+  laid out again, their drawings taken out first (laying out the whole row again doubled the work with every nesting
+  level: 22 nested tables took 23 s, now 0.5 s). Shortcuts: `baseline` stands at the top; a cell spanning rows stands at
+  the top; a cell holding a table is lowered in the two outer table levels only, which keeps nested tables bounded.
+- **Attributes of HTML 4:** `border` (outset table border, inset cell borders in grey), `cellpadding`, `cellspacing`,
+  `width`, `height`, `align` on tables (centre and right by auto margins) and on rows and cells, `valign`, `nowrap`,
+  `bgcolor`, `span`, `colspan`, `rowspan`.
+- Shortcut: a table's `height` beyond its rows leaves the room at its bottom (a browser gives it to the rows).
+- **Audit** (an independent review, seven findings shown with a probe, all fixed with a check each): the grid of
+  slots (used to find a cell's neighbours) was taken for every table and kept, so a hundred tables of 1,000 columns and
+  4,000 empty rows took 2.5 GB (now only for collapsing borders, all tables sharing one budget of 4,000,000 slots); a
+  cell aligned again lost the list marker its first line had drawn (each cell now starts from the markers as they stood
+  before it); `break-inside: avoid` on a table did nothing; a moved first row left the table's top border and
+  background on the old page; rows under a `rowspan` never moved and stopped the header from repeating; a `<form>`
+  between table and rows broke the table up (now its children stand in its place, as a browser's parser moves the
+  form out); a header taller than the page repeated on every page (4,002 pages); a moved row could leave a page with
+  only the header. Also: `rem` in `<col>` took a fixed root size. Left as they are: the footer is not repeated; column
+  backgrounds under a cell spanning columns take the first column's; for collapsing borders a cell spanning columns or
+  rows meets the neighbours of its first column or row only.
 
 ## Consequences
 

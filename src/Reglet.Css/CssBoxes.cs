@@ -22,7 +22,43 @@ internal sealed class CssBlock(CssStyle style)
 
     /// <summary>The element of the box, or null for an anonymous box.</summary>
     public string? Element { get; init; }
+
+    /// <summary>The table when the box is a table wrapper (<c>display: table</c>).</summary>
+    public CssTable? Table { get; init; }
 }
+
+/// <summary>A table: its captions, columns and row groups, in the order of the source (CSS 2.1 §17.2).</summary>
+internal sealed class CssTable
+{
+    public List<CssBlock> Captions { get; } = [];
+
+    public List<CssColumn> Columns { get; } = [];
+
+    public List<CssRowGroup> Groups { get; } = [];
+}
+
+/// <summary>A column element (or its column group when it has none) standing for <see cref="Span"/> columns.</summary>
+internal sealed record CssColumn(CssStyle Style, CssStyle? Group, int Span);
+
+internal sealed class CssRowGroup(CssStyle style, CssDisplay kind)
+{
+    public CssStyle Style { get; } = style;
+
+    /// <summary>Header, footer or body group.</summary>
+    public CssDisplay Kind { get; } = kind;
+
+    public List<CssRow> Rows { get; } = [];
+}
+
+internal sealed class CssRow(CssStyle style)
+{
+    public CssStyle Style { get; } = style;
+
+    public List<CssCell> Cells { get; } = [];
+}
+
+/// <summary>A cell: its content as a block box, and how many columns and rows it spans (0 rows: to the end of its group).</summary>
+internal sealed record CssCell(CssBlock Block, int ColumnSpan, int RowSpan);
 
 /// <summary>The marker of a list item.</summary>
 internal sealed record CssMarker(string Type, int Ordinal, bool Inside, CssStyle Style);
@@ -58,6 +94,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
 {
     private readonly ReaderGuard.MediaBudget _media = new();
     private int _boxes;
+    private int _cells;
     private double _rootFontSize = 12;
 
     /// <summary>The style of the <c>html</c> element, for the page background.</summary>
@@ -174,6 +211,26 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return ordinal;
         }
 
+        if (style.Display == CssDisplay.Table)
+        {
+            Flush(block, inlines, last: false);
+            block.Children.Add(BuildTable(node, style, depth));
+            return ordinal;
+        }
+
+        if (style.Display is CssDisplay.TableColumn or CssDisplay.TableColumnGroup)
+        {
+            return ordinal;
+        }
+
+        if (style.Display is CssDisplay.TableRowGroup or CssDisplay.TableHeaderGroup or CssDisplay.TableFooterGroup or CssDisplay.TableRow
+            or CssDisplay.TableCell or CssDisplay.TableCaption)
+        {
+            // shortcut: a table part outside a table is laid out as a block (CSS wraps it in an anonymous table).
+            warn("HTML to PDF: a table part outside a table is laid out as a block.");
+            style.Display = CssDisplay.Block;
+        }
+
         if (style.Display is CssDisplay.Block or CssDisplay.ListItem)
         {
             Flush(block, inlines, last: false);
@@ -212,6 +269,283 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
 
         return ordinal;
+    }
+
+    /// <summary>A table and its parts; rows, cells and other content outside their parent get anonymous ones (CSS 2.1 §17.2.1).</summary>
+    private CssBlock BuildTable(HtmlNode element, CssStyle style, int depth)
+    {
+        Count();
+        var table = new CssTable();
+        var box = new CssBlock(style) { Table = table, Id = element.Attribute("id"), Element = element.Name };
+        CssRowGroup? implicitGroup = null;
+        CssRow? openRow = null;
+        var cells = new CellRun(this, depth);
+        foreach (var child in Parts(element))
+        {
+            if (child.IsText)
+            {
+                if (!string.IsNullOrWhiteSpace(child.Text))
+                {
+                    implicitGroup ??= Group(table, style);
+                    cells.Add(child, Row(implicitGroup, style, ref openRow), style);
+                }
+
+                continue;
+            }
+
+            var childStyle = CssCascade.Compute(child, style, _rootFontSize, warn);
+            if (childStyle.Display == CssDisplay.None)
+            {
+                continue;
+            }
+
+            Report(childStyle);
+            if (childStyle.Display is not (CssDisplay.TableCell or CssDisplay.Inline or CssDisplay.Block or CssDisplay.ListItem or CssDisplay.Table))
+            {
+                openRow = null;
+            }
+
+            switch (childStyle.Display)
+            {
+                case CssDisplay.TableCaption:
+                    cells.Close();
+                    table.Captions.Add(BuildBlock(child, childStyle, depth + 1, null));
+                    break;
+                case CssDisplay.TableColumnGroup:
+                    cells.Close();
+                    Columns(table, child, childStyle, _rootFontSize);
+                    break;
+                case CssDisplay.TableColumn:
+                    cells.Close();
+                    table.Columns.Add(new CssColumn(childStyle, null, Span(child.Attribute("span"))));
+                    break;
+                case CssDisplay.TableRowGroup or CssDisplay.TableHeaderGroup or CssDisplay.TableFooterGroup:
+                    cells.Close();
+                    implicitGroup = null;
+                    table.Groups.Add(BuildGroup(child, childStyle, depth + 1));
+                    break;
+                case CssDisplay.TableRow:
+                    cells.Close();
+                    implicitGroup ??= Group(table, style);
+                    implicitGroup.Rows.Add(BuildRow(child, childStyle, depth + 1));
+                    break;
+                case CssDisplay.TableCell:
+                    cells.Close();
+                    implicitGroup ??= Group(table, style);
+                    Row(implicitGroup, style, ref openRow).Cells.Add(BuildCell(child, childStyle, depth + 1));
+                    break;
+                default:
+                    implicitGroup ??= Group(table, style);
+                    cells.Add(child, Row(implicitGroup, style, ref openRow), style);
+                    break;
+            }
+        }
+
+        cells.Close();
+        return box;
+
+        static CssRowGroup Group(CssTable table, CssStyle parent)
+        {
+            var group = new CssRowGroup(Anonymous(parent, CssDisplay.TableRowGroup), CssDisplay.TableRowGroup);
+            table.Groups.Add(group);
+            return group;
+        }
+    }
+
+    /// <summary>The anonymous row that takes cells and content directly in a group or table, while no row or group came between.</summary>
+    private static CssRow Row(CssRowGroup group, CssStyle parent, ref CssRow? open)
+    {
+        if (open is not null && group.Rows.Count > 0 && ReferenceEquals(group.Rows[^1], open))
+        {
+            return open;
+        }
+
+        open = new CssRow(Anonymous(parent, CssDisplay.TableRow));
+        group.Rows.Add(open);
+        return open;
+    }
+
+    private static CssStyle Anonymous(CssStyle parent, CssDisplay display)
+    {
+        var style = parent.Inherit();
+        style.Display = display;
+        return style;
+    }
+
+    private static int Span(string? value)
+        => int.TryParse(value?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var span) && span >= 1 ? Math.Min(span, 1000) : 1;
+
+    /// <summary>
+    /// The children of a table, group or row, with those of a <c>form</c> in their place: old pages put forms between
+    /// rows, and the HTML parser of a browser moves them out of the table.
+    /// </summary>
+    private static IEnumerable<HtmlNode> Parts(HtmlNode element)
+    {
+        foreach (var child in element.Children)
+        {
+            if (!child.IsText && child.Name == "form")
+            {
+                foreach (var part in Parts(child))
+                {
+                    yield return part;
+                }
+            }
+            else
+            {
+                yield return child;
+            }
+        }
+    }
+
+    private static void Columns(CssTable table, HtmlNode group, CssStyle groupStyle, double rootFontSize)
+    {
+        var any = false;
+        foreach (var child in group.Children)
+        {
+            if (!child.IsText && child.Name == "col")
+            {
+                any = true;
+                table.Columns.Add(new CssColumn(CssCascade.Compute(child, groupStyle, rootFontSize, _ => { }), groupStyle, Span(child.Attribute("span"))));
+            }
+        }
+
+        if (!any)
+        {
+            table.Columns.Add(new CssColumn(groupStyle, groupStyle, Span(group.Attribute("span"))));
+        }
+    }
+
+    private CssRowGroup BuildGroup(HtmlNode element, CssStyle style, int depth)
+    {
+        Count();
+        var group = new CssRowGroup(style, style.Display);
+        CssRow? openRow = null;
+        var cells = new CellRun(this, depth);
+        foreach (var child in Parts(element))
+        {
+            if (child.IsText)
+            {
+                if (!string.IsNullOrWhiteSpace(child.Text))
+                {
+                    cells.Add(child, Row(group, style, ref openRow), style);
+                }
+
+                continue;
+            }
+
+            var childStyle = CssCascade.Compute(child, style, _rootFontSize, warn);
+            if (childStyle.Display == CssDisplay.None)
+            {
+                continue;
+            }
+
+            Report(childStyle);
+            if (childStyle.Display == CssDisplay.TableRow)
+            {
+                cells.Close();
+                openRow = null;
+                group.Rows.Add(BuildRow(child, childStyle, depth + 1));
+            }
+            else if (childStyle.Display == CssDisplay.TableCell)
+            {
+                cells.Close();
+                Row(group, style, ref openRow).Cells.Add(BuildCell(child, childStyle, depth + 1));
+            }
+            else
+            {
+                cells.Add(child, Row(group, style, ref openRow), style);
+            }
+        }
+
+        cells.Close();
+        return group;
+    }
+
+    private CssRow BuildRow(HtmlNode element, CssStyle style, int depth)
+    {
+        Count();
+        var row = new CssRow(style);
+        var cells = new CellRun(this, depth);
+        foreach (var child in Parts(element))
+        {
+            if (child.IsText)
+            {
+                if (!string.IsNullOrWhiteSpace(child.Text))
+                {
+                    cells.Add(child, row, style);
+                }
+
+                continue;
+            }
+
+            var childStyle = CssCascade.Compute(child, style, _rootFontSize, warn);
+            if (childStyle.Display == CssDisplay.None)
+            {
+                continue;
+            }
+
+            if (childStyle.Display == CssDisplay.TableCell)
+            {
+                cells.Close();
+                Report(childStyle);
+                row.Cells.Add(BuildCell(child, childStyle, depth + 1));
+            }
+            else
+            {
+                cells.Add(child, row, style);
+            }
+        }
+
+        cells.Close();
+        return row;
+    }
+
+    private CssCell BuildCell(HtmlNode element, CssStyle style, int depth)
+    {
+        if (++_cells > ResourceLimits.Default.MaxTableCells)
+        {
+            throw new DocumentValidationException("The HTML document has too many table cells.", "html");
+        }
+
+        var isCell = element.Name is "td" or "th";
+        var rowSpan = isCell && int.TryParse(element.Attribute("rowspan")?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Min(rows, 65_534) : 1;
+        return new CssCell(BuildBlock(element, style, depth, null), isCell ? Span(element.Attribute("colspan")) : 1, rowSpan);
+    }
+
+    /// <summary>
+    /// Content of a table, group or row that is no cell: consecutive pieces share one anonymous cell, which a proper cell,
+    /// row or group closes.
+    /// </summary>
+    private sealed class CellRun(CssBoxBuilder builder, int depth)
+    {
+        private CssBlock? _cell;
+        private readonly List<CssInline> _inlines = [];
+
+        public void Add(HtmlNode node, CssRow row, CssStyle parent)
+        {
+            if (_cell is null)
+            {
+                if (++builder._cells > ResourceLimits.Default.MaxTableCells)
+                {
+                    throw new DocumentValidationException("The HTML document has too many table cells.", "html");
+                }
+
+                builder.Count();
+                _cell = new CssBlock(Anonymous(parent, CssDisplay.TableCell));
+                row.Cells.Add(new CssCell(_cell, 1, 1));
+            }
+
+            builder.Walk(node, _cell.Style, null, _cell, _inlines, depth + 1);
+        }
+
+        public void Close()
+        {
+            if (_cell is not null)
+            {
+                builder.Flush(_cell, _inlines, last: true);
+                _cell = null;
+            }
+        }
     }
 
     /// <summary>The inline run so far: the block's own content, or an anonymous block once the block has block children.</summary>
@@ -301,8 +635,8 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
     {
         if (style.DisplayAsBlock is { } display)
         {
-            warn(display.StartsWith("table", StringComparison.Ordinal) || display == "inline-table"
-                ? "HTML to PDF: tables are laid out as blocks in this step."
+            warn(display == "inline-table"
+                ? "HTML to PDF: an inline table is laid out as a block-level table in this step."
                 : $"HTML to PDF: display '{display}' is laid out as a block in this step.");
         }
 
