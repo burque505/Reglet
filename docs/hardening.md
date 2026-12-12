@@ -100,6 +100,11 @@ The readers treat every file as untrusted:
 - **RTF:** a file must start with `{\rtf`; groups nest at most 1024 deep and tables 64 deep; text, blocks and
   table cells are bounded as `ResourceLimits` gives them, pictures (hex or `\bin`) by the media budget above. The
   reader keeps no tree of the file, so a damaged file costs one pass: an unclosed group closes at the end of the file.
+- **DOC:** the file must be a compound file with 512-byte sectors and a Word 97 or later FIB; encrypted files are
+  refused. Every offset of the FIB, piece table, FKP pages, style sheet and property lists is checked against its
+  stream; text is bounded by `MaxTextLength`, the translated RTF by `MaxDecodedBytes`, style chains by 32, list
+  definitions by 4096, table rows by 63 cells, OfficeArt records by 100,000 and a nesting of 16, compressed pictures by
+  the decoded-size limit. The RTF it becomes passes through the RTF reader's limits.
 - **Style chains:** DOCX `w:basedOn` and ODT `style:parent-style-name` chains are resolved once
   per style, iteratively and memoized, so a file with tens of thousands of chained styles reads in
   linear time without a deep recursion; a missing or cyclic parent ends the chain.

@@ -1,7 +1,7 @@
 namespace Reglet;
 
 /// <summary>
-/// entry point of the library: reads a DOCX, ODT, PDF, HTML, Markdown, RTF or text file into a
+/// entry point of the library: reads a DOCX, DOC, ODT, PDF, HTML, Markdown, RTF or text file into a
 /// immutable <see cref="PortableDocument"/> content model. The format is recognized for a
 /// path recognized from the extension, or specified explicitly for a stream. Layout is not
 /// preserved (reader subset, see feature matrix).
@@ -88,6 +88,7 @@ public static class DocumentReader
             DocumentFormat.Markdown => new MarkdownDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Text => new TextDocumentReader().Read(input, cancellationToken),
             DocumentFormat.Rtf => new RtfDocumentReader().Read(input, cancellationToken),
+            DocumentFormat.Doc => new DocDocumentReader().Read(input, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown input format."),
         };
 }

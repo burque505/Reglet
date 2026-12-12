@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>Reglet: create, read and convert DOCX, ODT, PDF, HTML, Markdown and plain text documents. The facade with the builder, DocumentWriter and DocumentReader.</Description>
+    <Description>Reglet: create, read and convert DOCX, ODT, PDF, HTML, Markdown, plain text and RTF documents and read Word 97–2003 (.doc) files. The facade with the builder, DocumentWriter and DocumentReader.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Reglet.Html\Reglet.Html.csproj" />
     <ProjectReference Include="..\Reglet.Markdown\Reglet.Markdown.csproj" />
     <ProjectReference Include="..\Reglet.Rtf\Reglet.Rtf.csproj" />
+    <ProjectReference Include="..\Reglet.Doc\Reglet.Doc.csproj" />
     <ProjectReference Include="..\Reglet.Pdf\Reglet.Pdf.csproj" />
   </ItemGroup>
 

@@ -26,10 +26,11 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Text = 5` — Plain text, a line per paragraph (`.txt`, ADR-0053).
 - `FlatOpc = 6` — Flat OPC: a DOCX package as one XML file, Word's "Word XML Document" (`.xml`, ADR-0053).
 - `Rtf = 7` — Rich Text Format 1.9 (`.rtf`, ADR-0053), read and written.
+- `Doc = 8` — Word 97–2003 binary documents (`.doc`, ADR-0053 phase 9), read only.
 
 #### DocumentReader
 
-`static class DocumentReader` — entry point of the library: reads a DOCX, ODT, PDF, HTML, Markdown, RTF or text file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
+`static class DocumentReader` — entry point of the library: reads a DOCX, DOC, ODT, PDF, HTML, Markdown, RTF or text file into a immutable `PortableDocument` content model. The format is recognized for a path recognized from the extension, or specified explicitly for a stream. Layout is not preserved (reader subset, see feature matrix).
 
 - `static DocumentFormat FormatFromPath(string path)` — Determines the source format from a file extension (normalized).
 - `static ReadResult Read(string path, CancellationToken cancellationToken = default)` — Reads a file into the content model based on the file extension.
@@ -2708,6 +2709,17 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new RtfWriteOptions()`
 - `static RtfWriteOptions Default { get; }` — The default options.
+
+## Reglet.Doc
+
+### Reglet
+
+#### DocDocumentReader
+
+`sealed class DocDocumentReader : IDocumentReader` — Reads Word 97–2003 binary documents (`.doc`, MS-DOC) into a `PortableDocument` (ADR-0053 phase 9): text with its character and paragraph formatting, styles and headings, lists, tables with merged and nested cells, pictures, links and other fields with their result, bookmarks, footnotes and endnotes, comments, tracked changes, headers, footers and sections, and the document properties. The file is translated into the RTF Word would write for it and read as RTF. Encrypted documents and Word 6.0/95 files are refused; what the model cannot hold is reported.
+
+- `new DocDocumentReader()`
+- `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
 
 ## Reglet.Imaging
 

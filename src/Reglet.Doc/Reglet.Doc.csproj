@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsShippedLibrary>true</IsShippedLibrary>
+    <Description>Word 97–2003 (.doc) reader for Reglet: text, character and paragraph formatting, styles, lists, tables, pictures, notes, comments, headers and sections.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reglet.Core\Reglet.Core.csproj" />
+    <ProjectReference Include="..\Reglet.Rtf\Reglet.Rtf.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -34,9 +34,9 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>convert_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text, or writes it as XPS laid out as its PDF; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
+    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text (and reads Word 97–2003 .doc), or writes it as XPS laid out as its PDF; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
     public async Task<string> ConvertDocumentAsync(
-        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf or .txt).")] string input_path,
+        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md, .txt, .rtf or .xps).")] string output_path,
         [Description("Replace the output file if it exists.")] bool overwrite = false,
         CancellationToken cancellationToken = default)
@@ -55,9 +55,9 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>read_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "read_document", ReadOnly = true, OpenWorld = false), Description("Reads a DOCX, ODT, PDF, HTML, Markdown, RTF or text file and returns its content as Markdown-like text: headings, paragraphs, lists and tables.")]
+    [McpServerTool(Name = "read_document", ReadOnly = true, OpenWorld = false), Description("Reads a DOCX, DOC, ODT, PDF, HTML, Markdown, RTF or text file and returns its content as Markdown-like text: headings, paragraphs, lists and tables.")]
     public string ReadDocument(
-        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf or .txt).")] string path,
+        [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf, .doc or .txt).")] string path,
         [Description("The most characters to return (default 20000).")] int max_characters = DefaultMaxCharacters,
         CancellationToken cancellationToken = default)
     {
@@ -316,9 +316,9 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>render_page</c> tool; see its description.</summary>
-    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, ODT, HTML, Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
+    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, DOC, ODT, HTML, Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
     public string RenderPage(
-        [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf or .txt).")] string input_path,
+        [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The PNG to write (.png).")] string output_path,
         [Description("The page, counted from 1.")] int page = 1,
         [Description("Pixels an inch, 1 to 600 (96 shows the page as a screen does at 100 %).")] double resolution = 96,

@@ -147,6 +147,11 @@ public static class DocumentWriter
 
     private static void ValidateOptions(DocumentFormat format, WriteOptions? options)
     {
+        if (format == DocumentFormat.Doc)
+        {
+            throw new UnsupportedFeatureException("DOC is read only (ADR-0053); write DOCX instead.");
+        }
+
         if (format is not (DocumentFormat.Docx or DocumentFormat.Odt or DocumentFormat.Pdf or DocumentFormat.Html or DocumentFormat.Markdown or DocumentFormat.Text or DocumentFormat.FlatOpc or DocumentFormat.Rtf))
         {
             throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown output format.");

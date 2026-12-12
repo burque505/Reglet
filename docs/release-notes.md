@@ -104,6 +104,22 @@ var result = await new XpsDocumentWriter().WriteAsync(DocumentReader.Read("lette
   modes are reported.
 - The MCP server's `convert_document` writes `.xps`.
 
+### Word 97–2003 (DOC)
+
+Word's binary `.doc` files are read, as a new package `Reglet.Doc` that the facade includes (ADR-0053 phase 9):
+
+```csharp
+var read = DocumentReader.Read("old-letter.doc");
+await DocumentWriter.WriteAsync(read.Document, "old-letter.docx");
+```
+
+- Text with character and paragraph formatting, styles and headings, lists, tables with merged and nested cells and
+  cell shading, pictures (inline and floating; PNG, JPEG, EMF, WMF, DIB, TIFF), links and other fields with their
+  result, bookmarks, footnotes and endnotes, comments, tracked changes, headers, footers, sections and the document
+  properties.
+- Encrypted files and Word 6.0/95 files are refused with a clear message. DOC is not written; write DOCX instead.
+- The MCP server's `convert_document` and `read_document` take `.doc`.
+
 ### HTML
 
 - A heading read from HTML stays a heading when written as DOCX or ODT (it lost its style name before).

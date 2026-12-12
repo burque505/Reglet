@@ -919,6 +919,20 @@ placed by their offsets; written on the diagram path.
 - [x] Checked in the Windows XPS Viewer
 - [x] Swift port
 
+## DOC
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 9: Word 97–2003 binary documents read (`DocumentFormat.Doc`, `.doc`) by a new package `Reglet.Doc` (depends on `Core` and `Rtf`, in the facade), translated into RTF and read by the RTF reader.
+
+- [x] Text from the piece table (compressed and Unicode pieces), character and paragraph formatting resolved from the style sheet, character styles and direct formatting; headings by style or outline level; tabs, borders, shading
+- [x] Lists (list table and overrides), tables with merged and nested cells, cell shading and borders, header rows
+- [x] Pictures: inline (PICF) and floating (OfficeArt), PNG, JPEG, EMF, WMF (compressed), DIB and TIFF
+- [x] Fields with their result, links, bookmarks, footnotes, endnotes, comments with their range, tracked changes, headers and footers (first, even), sections, document properties
+- [x] Refused: encrypted files, Word 6.0/95, compound files with 4096-byte sectors; DOC is not written
+- [x] Checked: the RTF phase's sample saved as DOC by LibreOffice read back with all its features; refused files; 1500 damaged copies (`DocChecks`); `convert_document` and `read_document` take `.doc`
+- [ ] Not read: list level overrides of the LFO, comment dates, text boxes and shapes other than pictures
+- [ ] Checked with a DOC saved by Word
+- [ ] Swift port
+
 ## EMF and WMF
 
 [ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 6: metafiles are read as SVG and drawn in the PDF as vectors.
@@ -963,7 +977,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image: [Rasterizer](#rasterizer); XPS written: [XPS](#xps)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image: [Rasterizer](#rasterizer); XPS written: [XPS](#xps); DOC read: [DOC](#doc)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

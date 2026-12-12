@@ -2,9 +2,9 @@ namespace Reglet;
 
 /// <summary>
 /// a minimal reader and writer for the Compound File Binary format (MS-CFB), as far as DOCX
-/// agile encryption needs it (OF-E01): the two streams <c>EncryptionInfo</c> and
-/// <c>EncryptedPackage</c>. Version 3 (512-byte sectors), the FAT, the mini stream for small
-/// streams and DIFAT sectors for large files.
+/// agile encryption needs it (OF-E01: the two streams <c>EncryptionInfo</c> and <c>EncryptedPackage</c>) and the DOC
+/// reader its streams. Version 3 (512-byte sectors), the FAT, the mini stream for small streams and DIFAT sectors for
+/// large files.
 /// </summary>
 internal static class CompoundFile
 {
@@ -245,6 +245,11 @@ internal static class CompoundFile
         if (!IsCompoundFile(data) || data.Length < SectorSize)
         {
             throw new DocumentValidationException("The compound file is too short.");
+        }
+
+        if (ReadUInt16(data, 30) != 9)
+        {
+            throw new DocumentValidationException("Compound files with sectors other than 512 bytes (version 4) are not read.");
         }
 
         var fatSectors = (int)ReadUInt32(data, 44);

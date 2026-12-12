@@ -16,7 +16,7 @@ model that is already there.
 ## Decision
 
 1. **The engine stays in this repository and under the MIT license.** New formats are new packages beside the
-   existing ones (`Reglet.Markdown`, `Reglet.Rtf`, `Reglet.Imaging`, later `Reglet.Doc`), with access to the internals
+   existing ones (`Reglet.Markdown`, `Reglet.Rtf`, `Reglet.Imaging`, `Reglet.Doc`), with access to the internals
    of `Reglet.Core` (`ReaderGuard`, limits, fonts) as the other format packages have. They plug into `DocumentFormat`,
    `DocumentReader`, `DocumentWriter`, the MCP tool `convert_document` and the cross-parity tests with the Swift port.
    Small packages join the facade `Reglet`; large ones (DOC, the rasterizer, a CSS layout) stay optional, so an
@@ -848,6 +848,41 @@ model that is already there.
   refused (now drawn at a lower resolution); and small ones: no font lookup in raster mode, the frame's warning in XPS
   words, widths above 0 kept as they are, a page-less PDF refused. Added tests: glyph origins with kerning, an image's
   placement. Not changed: a stand-in from a TrueType collection that the subsetter refuses is embedded whole (marked).
+
+## Phase 9: DOC read (2026-12-12)
+
+- **Through RTF:** `DocDocumentReader` in a new package `Reglet.Doc` parses the MS-DOC file (compound file, FIB, piece
+  table, CHPX and PAPX pages, style sheet, sprms, the PLCs of notes, comments, bookmarks, sections and headers) and
+  writes the RTF Word would write for it, every paragraph and run fully resolved (style chain, character style, direct
+  formatting and the piece's own sprms). The RTF reader of phase 5 maps that RTF to the model, so the mapping of
+  formatting, lists, tables, fields, notes, comments, revisions and bands exists once; the DOC code only reads the
+  binary structures. Its warnings are reported as `DOC:`.
+- **In the facade, unlike decided above:** reusing the RTF reader keeps the package small (about 2,700 lines, no
+  layout), so it joins the facade as RTF did; `DocumentReader.Read("x.doc")` works without another package.
+  `CompoundFile` moved from `Reglet.Docx` (encrypted DOCX) to `Reglet.Core` to serve both.
+- **What is read:** text from compressed (cp1252) and Unicode pieces; character formatting (fonts from the font
+  table, size, bold, italic, underline kinds, strike, caps, hidden, colours from `ico` and `cv`, highlight, shading,
+  super- and subscript, position, spacing, emboss, imprint) with Word's toggle rules against the style; paragraph
+  formatting (alignment, indents, spacing, line spacing, keep, widow control, page break before, outline level, tabs
+  with `sprmPChgTabs`, borders, shading, the huge PAPX); lists from `PlfLst` and `PlfLfo`; tables from the TAP
+  (`sprmTDefTable` with merges, vertical alignment and cell borders, row height, header rows, indent, shading in all
+  its sprms, table borders) including nested tables; pictures inline (PICF and its BLIP) and floating (`PlcSpaMom`
+  through the drawing group), EMF and WMF inflated, DIB and TIFF as PNG; fields with their result, links, bookmarks,
+  footnotes and endnotes, comments with their range and author, tracked changes with author and date, headers and
+  footers (first page, even pages with facing pages), sections (page size, orientation, margins, columns, start,
+  header distance), title, subject, author and keywords from the summary information.
+- **Refused** with a message: encrypted files (`fEncrypted`), Word 6.0/95 (`nFib` below 0xC0, another format), and
+  compound files with 4096-byte sectors (version 4, which Word does not write for DOC). DOC is not written: writing
+  `DocumentFormat.Doc` throws `UnsupportedFeatureException` (as decided above).
+- **Shortcuts, marked:** list level overrides in the LFO are not read (the RTF reader ignores `\lfolevel`), comment
+  dates are not read (`ATRDPost10` is not parsed); text boxes and shapes other than pictures are left out.
+- **Checks:** `DocChecks`: the RTF phase's sample, written as DOCX and saved as DOC by LibreOffice 26.8, read back with
+  all the features `RtfChecks` asks of it (sections, heading, formatting, link, footnote, bookmark, lists, table with
+  merges, shading and a nested table, picture, comment, tracked changes, header with page number, margins, title) and
+  no warning; refused files (encrypted, Word 95, not a compound file, version 4); 1500 damaged copies read or are
+  refused within two seconds; the facade by extension and the refusal to write.
+- **Found on the way:** each header story ends with an extra guard paragraph mark (a story of only that mark is an
+  empty header, one of length zero inherits); `sprmTDefTable` counts its operand with a two-byte length plus one.
 
 ## Consequences
 

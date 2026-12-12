@@ -26,4 +26,7 @@ public enum DocumentFormat
 
     /// <summary>Rich Text Format 1.9 (<c>.rtf</c>, ADR-0053), read and written.</summary>
     Rtf,
+
+    /// <summary>Word 97–2003 binary documents (<c>.doc</c>, ADR-0053 phase 9), read only.</summary>
+    Doc,
 }
