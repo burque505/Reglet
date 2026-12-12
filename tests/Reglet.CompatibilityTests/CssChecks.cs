@@ -462,6 +462,12 @@ internal static class CssChecks
         var (middle, bottom, top) = (InkIn(45), InkIn(90), InkIn(135));
         Require(top is >= 0 and < 5 && middle is > 35 and < 50 && bottom > 75, $"top {top}, middle {middle}, bottom {bottom}");
 
+        // A cell spanning two rows stands in the middle of both.
+        var spanned = Page(Write($"<style>{Square} table {{ border-spacing: 0 }} td {{ padding: 0; width: 40pt }} span {{ background: black; color: black; font-size: 10pt }}</style><table>"
+            + "<tr><td rowspan='2'><span>m</span></td><td style='height: 40pt'></td></tr><tr><td style='height: 40pt'></td></tr></table>").Pdf);
+        var spannedTop = Enumerable.Range(0, 80).FirstOrDefault(y => Enumerable.Range(0, 40).Any(x => spanned.Is(x, y, 0, 0, 0, 30)), -1);
+        Require(spannedTop is > 30 and < 40, "rowspan cell in the middle: " + spannedTop);
+
         // Captions above and below; empty cells hidden on request; the border attribute draws grey borders.
         var captions = Texts(Write("<table><caption>Above</caption><tr><td>Cell</td></tr></table><table style='caption-side: bottom'><caption>Below</caption><tr><td>Second</td></tr></table>").Pdf)[0];
         Require(captions.IndexOf("Above", StringComparison.Ordinal) < captions.IndexOf("Cell", StringComparison.Ordinal)

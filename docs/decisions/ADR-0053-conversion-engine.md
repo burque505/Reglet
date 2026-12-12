@@ -1019,8 +1019,8 @@ model that is already there.
 - **Cells:** each is a block formatting context (margins stay inside, forced page breaks do not apply). `vertical-align`
   middle (the default from the style sheet of HTML) and bottom lower a cell shorter than its row: only those cells are
   laid out again, their drawings taken out first (laying out the whole row again doubled the work with every nesting
-  level: 22 nested tables took 23 s, now 0.5 s). Shortcuts: `baseline` stands at the top; a cell spanning rows stands at
-  the top; a cell holding a table is lowered in the two outer table levels only, which keeps nested tables bounded.
+  level: 22 nested tables took 23 s, now 0.5 s). A cell spanning rows is aligned in its last row, its box staying on one page.
+  Shortcuts: `baseline` stands at the top; a cell holding a table is lowered in the two outer table levels only, which keeps nested tables bounded.
 - **Attributes of HTML 4:** `border` (outset table border, inset cell borders in grey), `cellpadding`, `cellspacing`,
   `width`, `height`, `align` on tables (centre and right by auto margins) and on rows and cells, `valign`, `nowrap`,
   `bgcolor`, `span`, `colspan`, `rowspan`.
@@ -1036,6 +1036,11 @@ model that is already there.
   only the header. Also: `rem` in `<col>` took a fixed root size. Left as they are: the footer is not repeated; column
   backgrounds under a cell spanning columns take the first column's; for collapsing borders a cell spanning columns or
   rows meets the neighbours of its first column or row only.
+- **Compared with Chrome** (an invoice table with collapsed borders, header, spans and footer, a separated table with
+  attributes, and a 60-row table over three pages, printed by Chrome headless): the same pages, rows, breaks and
+  repeated headers; every word on the same page, across within 0.5 pt, down within 3.7 pt (the line height of the
+  standard fonts, as in 10a). Taken from it: a cell spanning rows stands in their middle, as Chrome puts it. Tried and
+  left: rounding ascent, descent and gap to whole pixels as Chrome does brought one document closer and two further.
 
 ## Consequences
 

@@ -930,7 +930,7 @@ placed by their offsets; written on the diagram path.
 - [x] 10a: pages: `@page` size and margins (A4 and 10 mm by default), forced breaks, `break-inside: avoid`, orphans and widows, backgrounds and borders sliced at page breaks, the root's background on every page
 - [x] 10a: tests drawn by the rasterizer and measured to the point (`CssChecks`), hostile input and fuzzing
 - [x] 10a: checked against Chrome's print
-- [x] 10b: tables: anonymous rows and cells, `colspan` and `rowspan`, automatic and fixed layout, separated borders with `border-spacing` and collapsed borders, captions, `vertical-align` in cells, background layers, rows moved whole over pages, the header repeated on every page, the attributes of HTML 4
+- [x] 10b: tables: anonymous rows and cells, `colspan` and `rowspan`, automatic and fixed layout, separated borders with `border-spacing` and collapsed borders, captions, `vertical-align` in cells, background layers, rows moved whole over pages, the header repeated on every page, the attributes of HTML 4; checked against Chrome's print
 - [ ] 10c: floats, `clear`, `inline-block`
 - [ ] 10d: positioning, `z-index`, `overflow: hidden`
 - [ ] 10e: margin boxes, page counters, named pages, a tagged PDF

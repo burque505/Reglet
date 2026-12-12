@@ -25,7 +25,11 @@ internal sealed partial class CssLayout
     private readonly record struct CellEdges(CssGridCell Cell, double Left, double Width, double Top, double Bottom);
 
     /// <summary>The geometry a table's rows are laid out with.</summary>
-    private sealed record TableFrame(CssTableGrid Grid, double[] X, bool Collapse, double SpacingX, double SpacingY);
+    private sealed record TableFrame(CssTableGrid Grid, double[] X, bool Collapse, double SpacingX, double SpacingY)
+    {
+        /// <summary>The cells spanning rows that have started and not ended yet.</summary>
+        public List<CssGridCell> Pending { get; } = [];
+    }
 
     private void Table(CssBlock box, double containingLeft, double containingWidth)
     {
@@ -200,6 +204,7 @@ internal sealed partial class CssLayout
 
                 Restore(start);
                 cellEdges.RemoveRange(edges, cellEdges.Count - edges);
+                frame.Pending.Clear();
                 _y = NextPageStart(top);
                 if (!header && Repeats())
                 {
@@ -257,53 +262,75 @@ internal sealed partial class CssLayout
     private double Row(TableFrame frame, int r, double top, PlacedCell[] placed, List<CellEdges> cellEdges)
     {
         var grid = frame.Grid;
+        foreach (var cell in grid.Starting[r])
+        {
+            if (cell.RowSpan > 1)
+            {
+                frame.Pending.Add(cell);
+            }
+        }
+
         var bottom = RowPass(frame, r, top, placed);
 
-        // Cells shorter than the row stand in its middle or at its bottom: laid out again lower, when the row stays on one
-        // page. Only those cells are laid out again; their drawings are taken out first, the last one first.
-        if (Page(top) == EndPage(bottom))
+        // Cells shorter than their rows stand in the middle or at the bottom: laid out again lower, when the cell's box stays
+        // on one page. A cell spanning rows is aligned in its last row. Only those cells are laid out again; their drawings
+        // are taken out first, the last one first, and the cells spanning on past this row keep track of where theirs stand.
+        var shifts = new List<(CssGridCell Cell, double Top, double Shift)>();
+        foreach (var cell in grid.Starting[r].Where(cell => cell.RowSpan == 1).Concat(grid.Ending[r].Where(cell => cell.RowSpan > 1)))
         {
-            var shifts = new List<(CssGridCell Cell, double Shift)>();
-            foreach (var cell in grid.Starting[r])
+            var factor = cell.Style.VerticalAlign switch
             {
-                var factor = cell.Style.VerticalAlign switch
+                "middle" => 0.5,
+                "bottom" => 1.0,
+                _ => 0.0,
+            };
+            var cellTop = placed[cell.Index].Top;
+            var room = bottom - cellTop - placed[cell.Index].Natural;
+            if (factor > 0 && room > Epsilon && Page(cellTop) == EndPage(bottom) && (_cellDepth < AlignedTableDepth || !_sizing.ContainsTable(cell.Cell.Block)))
+            {
+                shifts.Add((cell, cellTop, room * factor));
+            }
+        }
+
+        foreach (var (cell, _, _) in shifts.OrderByDescending(item => placed[item.Cell.Index].Drawn.Backgrounds))
+        {
+            var drawn = placed[cell.Index].Drawn;
+            _bookmarks.RemoveRange(drawn.Bookmarks, drawn.BookmarksEnd - drawn.Bookmarks);
+            _content.RemoveRange(drawn.Content, drawn.ContentEnd - drawn.Content);
+            _backgrounds.RemoveRange(drawn.Backgrounds, drawn.BackgroundsEnd - drawn.Backgrounds);
+            foreach (var pending in frame.Pending)
+            {
+                var later = placed[pending.Index].Drawn;
+                if (pending.LastRow > r && later.Backgrounds > drawn.Backgrounds)
                 {
-                    "middle" => 0.5,
-                    "bottom" => 1.0,
-                    _ => 0.0,
-                };
-                var room = bottom - top - placed[cell.Index].Natural;
-                if (cell.RowSpan == 1 && factor > 0 && room > Epsilon && (_cellDepth < AlignedTableDepth || !_sizing.ContainsTable(cell.Cell.Block)))
-                {
-                    shifts.Add((cell, room * factor));
+                    var (backgrounds, content, bookmarks) = (drawn.BackgroundsEnd - drawn.Backgrounds, drawn.ContentEnd - drawn.Content, drawn.BookmarksEnd - drawn.Bookmarks);
+                    placed[pending.Index] = placed[pending.Index] with
+                    {
+                        Drawn = new Range(later.Backgrounds - backgrounds, later.BackgroundsEnd - backgrounds, later.Content - content, later.ContentEnd - content,
+                            later.Bookmarks - bookmarks, later.BookmarksEnd - bookmarks),
+                    };
                 }
             }
+        }
 
-            foreach (var (cell, _) in shifts.OrderByDescending(item => placed[item.Cell.Index].Drawn.Backgrounds))
-            {
-                var drawn = placed[cell.Index].Drawn;
-                _bookmarks.RemoveRange(drawn.Bookmarks, drawn.BookmarksEnd - drawn.Bookmarks);
-                _content.RemoveRange(drawn.Content, drawn.ContentEnd - drawn.Content);
-                _backgrounds.RemoveRange(drawn.Backgrounds, drawn.BackgroundsEnd - drawn.Backgrounds);
-            }
-
-            // Each cell again from the list markers as they stood before it (a marker its first line drew goes along).
+        // Each cell again from the list markers as they stood before it (a marker its first line drew goes along).
+        if (shifts.Count > 0)
+        {
             var (markers, inside) = (_markers.ToList(), _insideMarker);
-            foreach (var (cell, shift) in shifts)
+            foreach (var (cell, cellTop, shift) in shifts)
             {
                 _markers.Clear();
                 _markers.AddRange(placed[cell.Index].Markers);
                 _insideMarker = placed[cell.Index].Inside;
-                placed[cell.Index] = PlaceCell(frame, cell, top, shift);
+                placed[cell.Index] = PlaceCell(frame, cell, cellTop, shift);
             }
 
-            if (shifts.Count > 0)
-            {
-                _markers.Clear();
-                _markers.AddRange(markers);
-                _insideMarker = inside;
-            }
+            _markers.Clear();
+            _markers.AddRange(markers);
+            _insideMarker = inside;
         }
+
+        frame.Pending.RemoveAll(cell => cell.LastRow <= r);
 
         foreach (var cell in grid.Ending[r])
         {
