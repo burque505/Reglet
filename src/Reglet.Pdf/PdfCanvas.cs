@@ -103,6 +103,9 @@ public sealed class PdfCanvas
         return _measureFonts.GetFont(font.Family, font.Bold, font.Italic).Measure(text, size);
     }
 
+    /// <summary>The measuring handle of a font: metrics and widths as the writer will draw them.</summary>
+    internal PdfFontHandle Font(PdfCanvasFont font) => _measureFonts.GetFont(font.Family, font.Bold, font.Italic);
+
     /// <summary>Writes the pages as PDF.</summary>
     /// <exception cref="InvalidOperationException">No page was added.</exception>
     public Task<WriteResult> WriteAsync(Stream output, CancellationToken cancellationToken = default)
@@ -164,6 +167,7 @@ public sealed class PdfCanvasPage
 {
     private readonly PdfCanvas _canvas;
     private readonly List<Action<PdfPageRenderer, PdfImageManager>> _operations = [];
+    private readonly List<(string Name, double Y)> _bookmarks = [];
     private readonly Stack<(double X, double Y)> _states = new();
     private double _offsetX;
     private double _offsetY;
@@ -303,12 +307,42 @@ public sealed class PdfCanvasPage
         });
     }
 
-    /// <summary>Draws the recorded operations onto the current PDF page.</summary>
-    internal void Render(PdfPageRenderer renderer, PdfImageManager images)
+    /// <summary>Records a drawing with the page renderer itself (the CSS layout); coordinates are those of the PDF page.</summary>
+    internal void Draw(Action<PdfPageRenderer, PdfImageManager> operation) => _operations.Add(operation);
+
+    /// <summary>A named destination at a height from the top of the page, for links to <c>#name</c>.</summary>
+    internal void AddBookmark(string name, double y) => _bookmarks.Add((name, y + _offsetY));
+
+    /// <summary>Draws an SVG image into a rectangle (PDF coordinates of its bottom left); its warnings go to <paramref name="warn"/>.</summary>
+    internal static void DrawSvg(PdfPageRenderer renderer, byte[] data, double x, double y, double width, double height, Action<string> warn)
+    {
+        var drawing = SvgConverter.TryConvert(data, renderer.AlphaState, out var warnings, renderer.RenderSvgText, renderer.RegisterSvgGradient, renderer.RegisterSvgPattern,
+            (bytes, type) => renderer.RegisterSvgImage(bytes, type) is { } image ? new PdfImageHandle(image.ResourceName, image.Width, image.Height) : null,
+            renderer.RegisterForm,
+            renderer.RegisterMask,
+            renderer.RegisterAlphaMask);
+        foreach (var warning in warnings)
+        {
+            warn(warning);
+        }
+
+        if (drawing is not null)
+        {
+            renderer.DrawVector(drawing, width, height, x, y);
+        }
+    }
+
+    /// <summary>Draws the recorded operations onto the current PDF page and registers its named destinations.</summary>
+    internal void Render(PdfPageRenderer renderer, PdfImageManager images, Action<string, double>? bookmark = null)
     {
         foreach (var operation in _operations)
         {
             operation(renderer, images);
+        }
+
+        foreach (var (name, y) in _bookmarks)
+        {
+            bookmark?.Invoke(name, Height - y);
         }
     }
 

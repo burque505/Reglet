@@ -2721,6 +2721,28 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `new DocDocumentReader()`
 - `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
 
+## Reglet.Css
+
+### Reglet
+
+#### HtmlPdfOptions
+
+`sealed record HtmlPdfOptions` — Options of `HtmlPdfWriter`.
+
+- `new HtmlPdfOptions()`
+- `static HtmlPdfOptions Default { get; }` — The options with their defaults: A4, 10 mm margins, the default PDF options.
+- `PageSize PageSize { get; init; }` — The paper when the document has no `@page` rule with a `size`; A4 by default.
+- `PageMargins Margins { get; init; }` — The page margins when the document's `@page` rule sets none; 10 mm on each side by default, as Chrome prints.
+- `PdfWriteOptions Pdf { get; init; }` — The PDF options: fonts (`PdfWriteOptions.FontCollection`), PDF/A, encryption and the others.
+
+#### HtmlPdfWriter
+
+`sealed class HtmlPdfWriter` — Writes HTML as PDF with a CSS layout (ADR-0053, phase 10): the boxes of CSS 2.1 laid out on pages, not mapped to the document model as `HtmlDocumentReader` does. Step 10a lays out blocks and inline text with the box model (margins that collapse, padding, borders, backgrounds), lists, images from `data:` URIs and pages from `@page`; tables, floats and positioning are laid out as blocks in the flow and reported. Nothing is fetched: external style sheets and images are left out.
+
+- `new HtmlPdfWriter()`
+- `Task<WriteResult> WriteAsync(string html, Stream output, HtmlPdfOptions? options = null, CancellationToken cancellationToken = default)` — Writes the HTML as PDF.
+- `Task<WriteResult> WriteAsync(byte[] html, Stream output, HtmlPdfOptions? options = null, CancellationToken cancellationToken = default)` — Writes HTML given as bytes, its encoding taken from a byte order mark or `<meta charset>` (UTF-8 by default).
+
 ## Reglet.Imaging
 
 ### Reglet

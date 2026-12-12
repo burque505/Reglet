@@ -8,3 +8,6 @@ using System.Runtime.CompilerServices;
 
 // The rasterizer reads pages with the PDF reader's parser.
 [assembly: InternalsVisibleTo("Reglet.Imaging")]
+
+// The CSS layout draws its boxes with the page renderer and measures with the canvas fonts.
+[assembly: InternalsVisibleTo("Reglet.Css")]

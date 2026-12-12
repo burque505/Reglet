@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 8 done.
+phase. Phases 1 to 9 done; phase 10 in steps.
 
 ## Context
 
@@ -905,6 +905,88 @@ model that is already there.
   where .NET refused a damaged range (both now keep text, note and comment ranges and FKP entries inside their bounds).
   Character scaling is now written; the run properties the RTF reader does not carry (language,
   right-to-left runs, the East Asian and other fonts, the page-number format) are no longer read.
+
+## Phase 10: HTML to PDF with a CSS layout (from 2026-12-12)
+
+- **Its own layout, not the model:** the HTML reader maps a page to the model, whose blocks follow Word (paragraphs,
+  tables, sections), so a CSS box with padding, a border and a background, a float or a positioned box has no place in
+  it. Phase 10 lays HTML out as CSS 2.1 says, from the box tree straight onto PDF pages, in a new package `Reglet.Css`
+  (optional, not in the facade, as decided above for a CSS layout). It reuses the HTML parser and the style sheet of
+  `Reglet.Html` (ADR-0049) and draws through `PdfCanvas`, so fonts, embedding, PDF/A, encryption and the other
+  `PdfWriteOptions` are those of every PDF. Entry: `HtmlPdfWriter.WriteAsync(html, output, options)`; the reading of
+  HTML into the model (ADR-0032) stays as it is.
+- **Steps**, each with its own checks and Swift port:
+
+  | Step | Content |
+  | --- | --- |
+  | 10a | Cascade and computed values, block and inline layout, the box model (margins with collapsing, padding, borders, backgrounds), text, lists, images, pages (`@page` size and margins, page breaks) |
+  | 10b | Tables (automatic and fixed layout, separated and collapsed borders, header rows repeated on each page) |
+  | 10c | Floats, `clear`, `inline-block` |
+  | 10d | Positioning (`relative`, `absolute`, `fixed` on each page), `z-index` within a stacking context, `overflow: hidden` |
+  | 10e | Paged media beyond 10a: margin boxes (`@top-center` and the others) with `counter(page)` and `counter(pages)`, named pages, a tagged PDF |
+
+- **Decided for all steps:** CSS pixels are 0.75 pt (96 per inch); without `@page` a page is A4 (or
+  `HtmlPdfOptions.PageSize`) with 10 mm margins, as Chrome prints; a default style sheet gives the elements the margins,
+  sizes and displays of a browser (`body` 8 px, `p` 1em, `h1` 2em, lists 40 px). Nothing is fetched: images come from
+  `data:` URIs, fonts from `PdfWriteOptions.FontCollection` (else the standard fonts), external style sheets and
+  `@import` are left out. Media `print` and `all` apply. No flexbox, grid, transforms, columns or right-to-left text.
+
+### Step 10a (2026-12-12)
+
+- **Cascade:** a browser's default style sheet (by element, with nested lists), the presentational attributes of
+  HTML 4 (`align`, `bgcolor`, `width`/`height` of images, `font`, list `type`), then the author's declarations (the
+  `<style>` rules merged into `style` by the reader's style sheet, ADR-0049), over the inherited properties; the font
+  size first, as every em of the element is its own; `inherit`, `initial` and `unset`; links blue and underlined
+  unless styled. `html` and `body` are implied when the document leaves them out, as a browser does.
+- **Block layout** in one flow through the pages: margins collapse between siblings, between a box and its first or
+  last child without border or padding between them, and through empty boxes; a margin reaching over a page break ends
+  there. Width and height with min and max, `box-sizing`, percentages of the containing block, auto margins (centring).
+  Backgrounds and borders (solid; dashed and dotted with the PDF's dash patterns; double; groove, ridge, inset and
+  outset as solid; a uniform `border-radius`) are drawn slice by slice: the top border on the first page, the bottom
+  border on the last. The background of `html`, else `body`, covers each page (a PDF converter prints backgrounds).
+- **Inline layout:** atoms (words, spaces, images, anchors) broken at spaces and around images; `white-space` (normal,
+  pre, nowrap, pre-wrap, pre-line); the strut and each atom's half-leading give the line height; alignment, justification
+  (spaces widened; each justified run draws its space, so extracted text keeps it), `text-indent`, sub and super
+  (a fifth and a third of the parent's size), letter and word spacing, `text-transform`, decorations of the box and
+  its ancestors, backgrounds of inline elements behind their text, links as annotations (web addresses and `#id` as
+  named destinations of the element's id or name).
+- **Lists:** outside markers end one space before the content (bullets as shapes, a third of an em), inside markers
+  open the first line; counters from `start`, `value` and the order of the items; a list item without a line has its
+  marker at its top.
+- **Pages:** `@page` without a selector (`size` by name, two lengths or orientation; `margin`); `break-before`,
+  `break-after` (also `page-break-*`) force a page, a break after the last box adds none; `break-inside: avoid` moves a
+  box that fits on a page to the next one; orphans and widows (2 by default) move lines; a line that would cross a page
+  break starts the next page, and so does a picture.
+- **Shortcuts, marked:** a box that avoids breaks inside resolves its top margin first (its first child's margin no
+  longer collapses through it); `vertical-align` other than baseline, sub, super and lengths stays on the baseline;
+  tables, `inline-block`, flex and grid are laid out as blocks, floats and positioned boxes in the flow, all reported;
+  form controls, inline `<svg>`, background images, `@page` selectors and margin boxes are reported and not drawn.
+- **Found on the way:** drawing must take the font from the page's own catalog: the canvas's measuring handles carry no
+  resource on the page (text vanished in viewers); an end position that falls exactly on a page break belongs to the page
+  before it; a line that starts a page exactly where the previous one ended is a break for orphans and widows too.
+- **Checks:** `CssChecks` draws each page with the rasterizer at 72 dpi, so a pixel is a point: the box model, margin
+  collapsing (siblings, parent and child, empty boxes, a border between), centring and sizes, page breaks (forced, at
+  the end, sliced backgrounds), orphans and widows, `break-inside: avoid`, list markers, alignment and justification,
+  inline backgrounds and links (also to `#id`), images, `@page`, the warnings, hostile values and 300 random documents.
+- **Compared with Chrome** (a delivery note with headings, boxes, a note bar, justified text, inline backgrounds, links
+  and nested lists, printed by Chrome headless): the same lines, breaks, boxes and colours, the words within 4 pt
+  over the page (Chrome's Helvetica has a line height of about 1.12, the standard font here 1.15). Taken from it:
+  `line-height: normal` is 1.15 for a standard font, as browsers give Arial, Helvetica, Times and Courier (an embedded
+  font keeps its own); a bullet list inside any list takes circles, inside two lists squares.
+- **Audit** (an independent review, each finding checked with the input that showed it): an empty element with an id
+  after a forced break named a page that was never made (now counted); a JPEG header claiming 65535 × 65535 pixels
+  escaped as an image error (now left out with a warning); nested percentages grew to NaN and Infinity in the content
+  stream (resolved lengths are cut at the largest length); warnings were de-duplicated and inline spans found by linear
+  scans, quadratic in distinct warnings and spans on a line (now a set and a dictionary); the first line ignored
+  `text-indent` when breaking; a link inside `<sup>` stayed on the baseline (an inline box now adds its parent's shift);
+  `font: 700 14px Arial` took the weight for the size; word spacing was measured but not drawn (a widened space ends a
+  run); one auto margin could go negative; a later sibling's background covered earlier text (all backgrounds and
+  borders now come before the content, as Appendix E paints without positioned boxes); a list item starting with
+  another list lost its marker (pending markers all stand at the first line); a transparent border lost its width; a
+  picture taller than the page ran off it (shortcut: scaled down to the page area); `@page` inside `@media screen`
+  applied; Roman and alphabetic markers now come from the list numbers of Core; the first element with an id is the
+  target of its links, as in a browser. Left as is: a decoration takes the colour of the text it underlines, not of
+  the box that set it.
 
 ## Consequences
 

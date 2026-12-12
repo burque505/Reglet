@@ -54,6 +54,7 @@
       Rtf            -> Core (RTF, ADR-0053)
       Doc            -> Core, Rtf (Word 97-2003 read, ADR-0053 phase 9)
       Imaging        -> Core, Fonts, Pdf (rasterizer, ADR-0053; not in the facade)
+      Css            -> Core, Fonts, Html, Pdf (HTML to PDF with a CSS layout, ADR-0053 phase 10; not in the facade)
       Reglet   -> Core, Fonts, Docx, Odt, Pdf, Html, Markdown, Rtf, Doc (Facade)
   -->
   <Target Name="ValidateProjectDependencyBoundaries"
@@ -74,6 +75,8 @@
         Condition="'$(MSBuildProjectName)' == 'Reglet.Rtf' And '%(ProjectReference.Filename)' != 'Reglet.Core'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"
         Condition="'$(MSBuildProjectName)' == 'Reglet.Imaging' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Fonts' And '%(ProjectReference.Filename)' != 'Reglet.Pdf'" />
+      <_DisallowedProjectReference Include="@(ProjectReference)"
+        Condition="'$(MSBuildProjectName)' == 'Reglet.Css' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Fonts' And '%(ProjectReference.Filename)' != 'Reglet.Html' And '%(ProjectReference.Filename)' != 'Reglet.Pdf'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"
         Condition="'$(MSBuildProjectName)' == 'Reglet.Markdown' And '%(ProjectReference.Filename)' != 'Reglet.Core' And '%(ProjectReference.Filename)' != 'Reglet.Html'" />
       <_DisallowedProjectReference Include="@(ProjectReference)"

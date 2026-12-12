@@ -325,7 +325,7 @@ internal sealed class PdfBlockRenderer
 
                 break;
             case CanvasBlock { Drawing: PdfCanvasPage canvasPage }:
-                canvasPage.Render(_page, _images);
+                canvasPage.Render(_page, _images, (name, y) => _outline.AddBookmark(name, _page.CurrentPageObject, y));
                 break;
             case EmbeddedObject embedded:
                 if (PreviewImage(embedded) is { } previewImage)

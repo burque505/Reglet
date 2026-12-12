@@ -11,6 +11,7 @@
     "src/Reglet.Rtf/Reglet.Rtf.csproj",
     "src/Reglet.Doc/Reglet.Doc.csproj",
     "src/Reglet.Imaging/Reglet.Imaging.csproj",
+    "src/Reglet.Css/Reglet.Css.csproj",
     "src/Reglet.Fonts/Reglet.Fonts.csproj",
     "src/Reglet.Hyphenation/Reglet.Hyphenation.csproj",
     "src/Reglet.Xlsx/Reglet.Xlsx.csproj",

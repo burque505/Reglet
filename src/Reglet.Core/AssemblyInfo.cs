@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Reglet.Doc")]
 [assembly: InternalsVisibleTo("Reglet.Pdf")]
 [assembly: InternalsVisibleTo("Reglet.Imaging")]
+[assembly: InternalsVisibleTo("Reglet.Css")]
 [assembly: InternalsVisibleTo("Reglet.Xlsx")]
 [assembly: InternalsVisibleTo("Reglet.Ods")]
 [assembly: InternalsVisibleTo("Reglet.Validation")]

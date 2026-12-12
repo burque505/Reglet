@@ -107,6 +107,7 @@ The readers treat every file as untrusted:
   records by 100,000 and a nesting of 16. A picture is decoded once however often it is shown, and all pictures
   together are charged against the decoded-size limit; a note or comment holds no other, so a damaged story cannot
   recurse; only the root storage's streams are read. The RTF it becomes passes through the RTF reader's limits.
+- **HTML to PDF (CSS layout):** the HTML parser's limits (elements, nesting 256) and the style sheet's budget apply; boxes are bounded by `MaxBlocks`, pages by `MaxPages`, images by the media budget; lengths are cut at about a kilometre and line-height factors at 100, so a hostile size gives many pages (bounded) rather than an overflow. Nothing is fetched; link targets other than `#id`, http(s), mailto, ftp and tel are dropped.
 - **Style chains:** DOCX `w:basedOn` and ODT `style:parent-style-name` chains are resolved once
   per style, iteratively and memoized, so a file with tens of thousands of chained styles reads in
   linear time without a deep recursion; a missing or cyclic parent ends the chain.

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsShippedLibrary>true</IsShippedLibrary>
+    <Description>HTML to PDF with a CSS layout for Reglet: CSS 2.1 boxes, margins, padding, borders, backgrounds, text, lists, images and pages.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reglet.Core\Reglet.Core.csproj" />
+    <ProjectReference Include="..\Reglet.Fonts\Reglet.Fonts.csproj" />
+    <ProjectReference Include="..\Reglet.Html\Reglet.Html.csproj" />
+    <ProjectReference Include="..\Reglet.Pdf\Reglet.Pdf.csproj" />
+  </ItemGroup>
+
+</Project>

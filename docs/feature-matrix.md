@@ -919,6 +919,24 @@ placed by their offsets; written on the diagram path.
 - [x] Checked in the Windows XPS Viewer
 - [x] Swift port
 
+## HTML to PDF with a CSS layout
+
+[ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 10: HTML laid out as CSS 2.1 says, straight onto PDF pages (`HtmlPdfWriter` in a new package `Reglet.Css`, not in the facade); the HTML reader's mapping to the model stays as it is.
+
+- [x] 10a: cascade (a browser's default style sheet, presentational attributes, `<style>` rules, `style`, inheritance, `inherit`/`initial`/`unset`), `html` and `body` implied when left out
+- [x] 10a: block layout: margins that collapse (siblings, parent and child, empty boxes), padding, borders (solid, dashed, dotted, double; uniform `border-radius`), background colours, width and height with min, max and `box-sizing`, auto margins
+- [x] 10a: inline layout: line breaking at spaces, `white-space`, alignment and justification, `text-indent`, `line-height`, font family (font collection, else a standard font), size, weight, style, colour, decorations, `text-transform`, letter and word spacing, sub and super, inline backgrounds, links (web and `#id` as named destinations)
+- [x] 10a: lists (outside and inside markers; disc, circle, square, decimal, alpha, roman, greek; `start`, `value`, `type`), images from `data:` URIs (inline and block, sized by CSS with their ratio)
+- [x] 10a: pages: `@page` size and margins (A4 and 10 mm by default), forced breaks, `break-inside: avoid`, orphans and widows, backgrounds and borders sliced at page breaks, the root's background on every page
+- [x] 10a: tests drawn by the rasterizer and measured to the point (`CssChecks`), hostile input and fuzzing
+- [ ] 10a: checked against Chrome's print
+- [ ] 10b: tables
+- [ ] 10c: floats, `clear`, `inline-block`
+- [ ] 10d: positioning, `z-index`, `overflow: hidden`
+- [ ] 10e: margin boxes, page counters, named pages, a tagged PDF
+- [ ] MCP: `convert_document` with the CSS layout for HTML to PDF
+- [ ] Swift port
+
 ## DOC
 
 [ADR-0053](decisions/ADR-0053-conversion-engine.md), phase 9: Word 97–2003 binary documents read (`DocumentFormat.Doc`, `.doc`) by a new package `Reglet.Doc` (depends on `Core` and `Rtf`, in the facade), translated into RTF and read by the RTF reader.
@@ -977,7 +995,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image: [Rasterizer](#rasterizer); XPS written: [XPS](#xps); DOC read: [DOC](#doc)). A layout engine that follows Word stays out | a layout engine | XL |
+| Conversion engine: other formats | RTF, XPS, DOC, EMF/WMF, HTML→PDF with CSS layout, DOCX→image: in scope phase by phase ([ADR-0053](decisions/ADR-0053-conversion-engine.md); Markdown and plain text done: [Markdown and plain text](#markdown-and-plain-text); Flat OPC done: [Flat OPC](#flat-opc); BMP, GIF, TIFF done: [BMP, GIF and TIFF](#bmp-gif-and-tiff); RTF written and read: [RTF](#rtf); EMF and WMF done: [EMF and WMF](#emf-and-wmf); PDF to image: [Rasterizer](#rasterizer); XPS written: [XPS](#xps); DOC read: [DOC](#doc); HTML to PDF with a CSS layout in steps: [HTML to PDF with a CSS layout](#html-to-pdf-with-a-css-layout)). A layout engine that follows Word stays out | a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |

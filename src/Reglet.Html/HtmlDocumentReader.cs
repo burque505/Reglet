@@ -1167,7 +1167,10 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             : null;
     }
 
-    private (byte[] Data, ImageMediaType Type)? DataUri(string? source)
+    private (byte[] Data, ImageMediaType Type)? DataUri(string? source) => DecodeDataUri(source, Warn, _media);
+
+    /// <summary>The picture of a <c>data:</c> URI (PNG, JPEG, SVG; GIF, BMP, TIFF and metafiles converted), charged against <paramref name="media"/>.</summary>
+    internal static (byte[] Data, ImageMediaType Type)? DecodeDataUri(string? source, Action<string> warn, ReaderGuard.MediaBudget media)
     {
         if (source is null || !source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1177,7 +1180,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         var comma = source.IndexOf(',', StringComparison.Ordinal);
         if (comma < 0)
         {
-            Warn("HTML: an image data: URI cannot be decoded.");
+            warn("HTML: an image data: URI cannot be decoded.");
             return null;
         }
 
@@ -1194,14 +1197,14 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         };
         if (type is null)
         {
-            Warn("HTML: an image of a type other than PNG, JPEG, SVG, GIF, BMP or TIFF is not read.");
+            warn("HTML: an image of a type other than PNG, JPEG, SVG, GIF, BMP or TIFF is not read.");
             return null;
         }
 
         var payload = source[(comma + 1)..];
         if (payload.Length > ResourceLimits.Default.MaxImageBytes * 4 / 3 + 16)
         {
-            Warn("HTML: an image exceeds the size limit and is not read.");
+            warn("HTML: an image exceeds the size limit and is not read.");
             return null;
         }
 
@@ -1214,11 +1217,11 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
         catch (FormatException)
         {
-            Warn("HTML: an image data: URI cannot be decoded.");
+            warn("HTML: an image data: URI cannot be decoded.");
             return null;
         }
 
         // The bytes decide the type: BMP, GIF and TIFF become PNG, a picture under another MIME type is taken as it is.
-        return ImageConversion.ForReading(bytes, type.Value, "HTML", "data: URI", Warn, _media);
+        return ImageConversion.ForReading(bytes, type.Value, "HTML", "data: URI", warn, media);
     }
 }

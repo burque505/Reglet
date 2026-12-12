@@ -1,0 +1,210 @@
+namespace Reglet;
+
+/// <summary>Options of <see cref="HtmlPdfWriter"/>.</summary>
+public sealed record HtmlPdfOptions
+{
+    /// <summary>The options with their defaults: A4, 10 mm margins, the default PDF options.</summary>
+    public static HtmlPdfOptions Default { get; } = new();
+
+    /// <summary>The paper when the document has no <c>@page</c> rule with a <c>size</c>; A4 by default.</summary>
+    public PageSize PageSize { get; init; } = PageSize.A4;
+
+    /// <summary>The page margins when the document's <c>@page</c> rule sets none; 10 mm on each side by default, as Chrome prints.</summary>
+    public PageMargins Margins { get; init; } = new(Length.FromMillimeters(10));
+
+    /// <summary>The PDF options: fonts (<see cref="PdfWriteOptions.FontCollection"/>), PDF/A, encryption and the others.</summary>
+    public PdfWriteOptions Pdf { get; init; } = PdfWriteOptions.Default;
+}
+
+/// <summary>
+/// Writes HTML as PDF with a CSS layout (ADR-0053, phase 10): the boxes of CSS 2.1 laid out on pages, not mapped to the
+/// document model as <see cref="HtmlDocumentReader"/> does. Step 10a lays out blocks and inline text with the box model
+/// (margins that collapse, padding, borders, backgrounds), lists, images from <c>data:</c> URIs and pages from
+/// <c>@page</c>; tables, floats and positioning are laid out as blocks in the flow and reported. Nothing is fetched:
+/// external style sheets and images are left out.
+/// </summary>
+public sealed class HtmlPdfWriter
+{
+    /// <summary>Writes the HTML as PDF.</summary>
+    /// <param name="html">The HTML document or fragment.</param>
+    /// <param name="output">The stream the PDF is written to.</param>
+    /// <param name="options">Paper, margins and PDF options; <see cref="HtmlPdfOptions.Default"/> when null.</param>
+    /// <param name="cancellationToken">Cancels the layout and the writing.</param>
+    /// <returns>The warnings: what the layout left out or laid out otherwise than CSS says.</returns>
+    /// <exception cref="DocumentValidationException">The document is too large (elements, boxes or pages).</exception>
+    public Task<WriteResult> WriteAsync(string html, Stream output, HtmlPdfOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        ArgumentNullException.ThrowIfNull(output);
+        return WriteCoreAsync(html, output, options ?? HtmlPdfOptions.Default, [], cancellationToken);
+    }
+
+    private static async Task<WriteResult> WriteCoreAsync(string html, Stream output, HtmlPdfOptions options, List<string> warnings, CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<string>(warnings, StringComparer.Ordinal);
+        void Warn(string message)
+        {
+            if (seen.Add(message))
+            {
+                warnings.Add(message);
+            }
+        }
+
+        var canvas = Layout(html, options, Warn, cancellationToken);
+        var result = await canvas.WriteAsync(output, cancellationToken).ConfigureAwait(false);
+        return new WriteResult(warnings.Select(message => new WriteWarning(message)).Concat(result.Warnings));
+    }
+
+    /// <summary>Writes HTML given as bytes, its encoding taken from a byte order mark or <c>&lt;meta charset&gt;</c> (UTF-8 by default).</summary>
+    /// <inheritdoc cref="WriteAsync(string, Stream, HtmlPdfOptions?, CancellationToken)"/>
+    public Task<WriteResult> WriteAsync(byte[] html, Stream output, HtmlPdfOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        ArgumentNullException.ThrowIfNull(output);
+        var warnings = new List<string>();
+        var text = HtmlEncoding.Decode(html, message => warnings.Add(message.Replace("HTML: ", "HTML to PDF: ", StringComparison.Ordinal)));
+        return WriteCoreAsync(text, output, options ?? HtmlPdfOptions.Default, warnings, cancellationToken);
+    }
+
+    /// <summary>The laid out pages as a canvas.</summary>
+    internal static PdfCanvas Layout(string html, HtmlPdfOptions options, Action<string> warn, CancellationToken cancellationToken)
+    {
+        var root = Normalize(HtmlParser.Parse(html));
+        HtmlStylesheet.Apply(root, message => warn(message.Replace("HTML: ", "HTML to PDF: ", StringComparison.Ordinal)), cancellationToken);
+        var (paperWidth, paperHeight, top, right, bottom, left) = CssPage.Read(root, options.PageSize, options.Margins, warn);
+
+        var canvas = new PdfCanvas(options.Pdf);
+        var fonts = new CssFonts(canvas, options.Pdf.FontCollection);
+        var builder = new CssBoxBuilder(warn, cancellationToken);
+        var boxes = builder.Build(root);
+        var layout = new CssLayout(fonts, paperHeight - top - bottom, top, paperHeight, warn, cancellationToken);
+        layout.Layout(boxes, left, paperWidth - left - right);
+        if ((builder.RootStyle?.Background ?? builder.BodyStyle?.Background) is { } background)
+        {
+            layout.PaintCanvas(background, paperWidth);
+        }
+
+        canvas.Metadata = new DocumentMetadata { Title = Title(root) };
+        var size = new PageSize(Length.FromPoints(paperWidth), Length.FromPoints(paperHeight));
+        var pages = new List<PdfCanvasPage>();
+        for (var i = 0; i < layout.PageCount; i++)
+        {
+            pages.Add(canvas.AddPage(size));
+        }
+
+        foreach (var operation in layout.Operations)
+        {
+            pages[operation.Page].Draw(operation.Draw);
+        }
+
+        // As in a browser, a link to an id goes to the first element that has it.
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (page, name, y) in layout.Bookmarks)
+        {
+            if (named.Add(name))
+            {
+                pages[page].AddBookmark(name, y);
+            }
+        }
+
+        return canvas;
+    }
+
+    /// <summary>The tree with the <c>html</c> and <c>body</c> elements a browser implies when the document leaves them out.</summary>
+    internal static HtmlNode Normalize(HtmlNode root)
+    {
+        var htmlElement = root.Children.FirstOrDefault(child => child.Name == "html");
+        if (htmlElement is not null && htmlElement.Children.Any(child => child.Name == "body"))
+        {
+            return root;
+        }
+
+        var result = new HtmlNode { Name = "#root" };
+        var newHtml = new HtmlNode { Name = "html", Parent = result };
+        result.Children.Add(newHtml);
+        if (htmlElement is not null)
+        {
+            foreach (var (name, value) in htmlElement.Attributes)
+            {
+                newHtml.Attributes[name] = value;
+            }
+        }
+
+        var body = new HtmlNode { Name = "body", Parent = newHtml };
+        foreach (var child in htmlElement?.Children ?? root.Children)
+        {
+            if (child.Name == "head")
+            {
+                newHtml.Children.Add(Clone(child, newHtml));
+            }
+            else
+            {
+                body.Children.Add(Clone(child, body));
+            }
+        }
+
+        newHtml.Children.Add(body);
+        return result;
+    }
+
+    /// <summary>A copy of a subtree under a new parent, without recursion.</summary>
+    private static HtmlNode Clone(HtmlNode node, HtmlNode parent)
+    {
+        var copy = Copy(node, parent);
+        var stack = new Stack<(HtmlNode Source, HtmlNode Target)>();
+        stack.Push((node, copy));
+        while (stack.Count > 0)
+        {
+            var (source, target) = stack.Pop();
+            foreach (var child in source.Children)
+            {
+                var childCopy = Copy(child, target);
+                target.Children.Add(childCopy);
+                stack.Push((child, childCopy));
+            }
+        }
+
+        return copy;
+
+        static HtmlNode Copy(HtmlNode node, HtmlNode parent)
+        {
+            var copy = new HtmlNode { Name = node.Name, Text = node.Text, Parent = parent };
+            foreach (var (name, value) in node.Attributes)
+            {
+                copy.Attributes[name] = value;
+            }
+
+            return copy;
+        }
+    }
+
+    private static string? Title(HtmlNode root)
+    {
+        var stack = new Stack<HtmlNode>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node.Name == "title")
+            {
+                var title = string.Join(' ', node.TextContent().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                return title.Length > 0 ? title : null;
+            }
+
+            if (node.Name is "body")
+            {
+                continue;
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (!child.IsText)
+                {
+                    stack.Push(child);
+                }
+            }
+        }
+
+        return null;
+    }
+}

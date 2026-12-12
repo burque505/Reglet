@@ -104,6 +104,23 @@ var result = await new XpsDocumentWriter().WriteAsync(DocumentReader.Read("lette
   modes are reported.
 - The MCP server's `convert_document` writes `.xps`.
 
+### HTML to PDF with a CSS layout
+
+HTML is laid out with CSS as a browser prints it, by a new package `Reglet.Css` (ADR-0053 phase 10, first step), not
+mapped to the document model as `DocumentReader` does:
+
+```csharp
+var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"), File.Create("note.pdf"));
+```
+
+- Blocks and inline text with margins that collapse, padding, borders, backgrounds and rounded corners; text with its
+  font, size, weight, colour, line height, alignment and justification, decorations and inline backgrounds; lists;
+  images from `data:` URIs; links.
+- Pages from `@page` (size and margins; A4 with 10 mm margins by default), forced page breaks, `break-inside: avoid`,
+  orphans and widows; a box that breaks keeps its background on both pages.
+- Tables, floats and positioned boxes are laid out as blocks in this step and reported; they follow in later steps.
+  Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
+
 ### Word 97–2003 (DOC)
 
 Word's binary `.doc` files are read, as a new package `Reglet.Doc` that the facade includes (ADR-0053 phase 9):

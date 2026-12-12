@@ -1,0 +1,855 @@
+namespace Reglet;
+
+/// <summary>A drawing on one page, in PDF coordinates of that page.</summary>
+internal readonly record struct CssOperation(int Page, Action<PdfPageRenderer, PdfImageManager> Draw);
+
+/// <summary>
+/// The block layout of step 10a (CSS 2.1 §8, §9.4.1, §10.3.3, §10.6.3, §13.3): boxes stacked in one flow whose y runs
+/// through the pages, each page holding <see cref="_pageHeight"/> of it. Margins collapse (siblings, parent and first or
+/// last child, empty boxes); a margin that reaches over a page break is cut there; forced breaks, <c>break-inside: avoid</c>,
+/// orphans and widows move content to the next page. Backgrounds and borders are drawn on every page a box covers,
+/// its top border on the first and its bottom border on the last.
+/// </summary>
+internal sealed class CssLayout
+{
+    private const double Epsilon = 1e-6;
+
+    private readonly CssFonts _fonts;
+    private readonly CssInlineLayout _inline;
+    private readonly double _pageHeight;
+    private readonly double _top;
+    private readonly double _paperHeight;
+    private readonly Action<string> _warn;
+    private readonly CancellationToken _cancellationToken;
+    // CSS 2.1 Appendix E without positioned boxes: the page background, then the backgrounds and borders of all blocks
+    // in tree order (each group filled once its box's height is known), then the content (text, images, markers).
+    private readonly List<CssOperation> _canvas = [];
+    private readonly List<List<CssOperation>> _backgrounds = [];
+    private readonly List<CssOperation> _content = [];
+    private readonly List<(int Page, string Name, double Y)> _bookmarks = [];
+    private readonly List<Frame> _waiting = [];
+    private double _y;
+    private double _positive;
+    private double _negative;
+    private bool _breakPending;
+    private readonly List<(CssMarker Marker, double X)> _markers = [];
+    private CssMarker? _insideMarker;
+    private int _lastPage;
+
+    /// <param name="fonts">The fonts.</param>
+    /// <param name="pageHeight">The height of the page area (the paper less its top and bottom margins).</param>
+    /// <param name="top">The top margin of the page.</param>
+    /// <param name="paperHeight">The height of the paper.</param>
+    /// <param name="warn">Collects the warnings.</param>
+    /// <param name="cancellationToken">Cancels the layout.</param>
+    public CssLayout(CssFonts fonts, double pageHeight, double top, double paperHeight, Action<string> warn, CancellationToken cancellationToken)
+    {
+        _fonts = fonts;
+        _inline = new CssInlineLayout(fonts, pageHeight);
+        _pageHeight = pageHeight;
+        _top = top;
+        _paperHeight = paperHeight;
+        _warn = warn;
+        _cancellationToken = cancellationToken;
+    }
+
+    /// <summary>The drawings in painting order.</summary>
+    public IEnumerable<CssOperation> Operations => _canvas.Concat(_backgrounds.SelectMany(group => group)).Concat(_content);
+
+    public IReadOnlyList<(int Page, string Name, double Y)> Bookmarks => _bookmarks;
+
+    public int PageCount => _lastPage + 1;
+
+    /// <summary>A box whose top border edge is placed once the margins above it are resolved.</summary>
+    private sealed class Frame
+    {
+        public double? Top { get; set; }
+    }
+
+    /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
+    public void Layout(CssBlock root, double left, double width)
+    {
+        Block(root, left, width);
+        Resolve();
+    }
+
+    private int Page(double y) => Math.Max(0, (int)Math.Floor((y + Epsilon) / _pageHeight));
+
+    /// <summary>The page an end position belongs to: one that falls on a page break ends the page before it.</summary>
+    private int EndPage(double y) => Math.Max(0, (int)Math.Ceiling((y - Epsilon) / _pageHeight) - 1);
+
+    private bool AtPageStart(double y) => y - Page(y) * _pageHeight < Epsilon;
+
+    private double NextPageStart(double y) => (Page(y) + 1) * _pageHeight;
+
+    /// <summary>The height on the paper (from its top) of a flow position on its page.</summary>
+    private double PaperY(double y, int page) => _top + (y - page * _pageHeight);
+
+    /// <summary>The PDF y (from the bottom of the paper) of a flow position on its page.</summary>
+    private double PdfY(double y, int page) => _paperHeight - PaperY(y, page);
+
+    private void Use(int page)
+    {
+        if (page > _lastPage)
+        {
+            if (page >= ResourceLimits.Default.MaxPages)
+            {
+                throw new DocumentValidationException("The HTML document lays out to too many pages.", "html");
+            }
+
+            _lastPage = page;
+        }
+    }
+
+    private List<CssOperation> Slot()
+    {
+        var slot = new List<CssOperation>();
+        _backgrounds.Add(slot);
+        return slot;
+    }
+
+    private void Draw(int page, Action<PdfPageRenderer, PdfImageManager> draw)
+    {
+        Use(page);
+        _content.Add(new CssOperation(page, draw));
+    }
+
+    private void Margin(double margin)
+    {
+        if (margin >= 0)
+        {
+            _positive = Math.Max(_positive, margin);
+        }
+        else
+        {
+            _negative = Math.Min(_negative, margin);
+        }
+    }
+
+    /// <summary>
+    /// Places the collapsed margins: the boxes waiting for their top get it. A margin that reaches over a page break
+    /// ends there, so the content after it starts at the top of the next page.
+    /// </summary>
+    private List<Frame> Resolve()
+    {
+        var before = _y;
+        var after = before + _positive + _negative;
+        var pageStart = Page(before) * _pageHeight;
+        if (after < pageStart)
+        {
+            after = pageStart;
+        }
+        else if (Page(after) > Page(before) && !AtPageStart(after))
+        {
+            after = NextPageStart(before);
+        }
+
+        _y = after;
+        _positive = _negative = 0;
+        var placed = new List<Frame>(_waiting);
+        foreach (var frame in _waiting)
+        {
+            frame.Top = _y;
+        }
+
+        _waiting.Clear();
+        return placed;
+    }
+
+    /// <summary>Starts a new page, dropping the margins before the break.</summary>
+    private void ForcedBreak()
+    {
+        _breakPending = false;
+        if (_y <= Epsilon)
+        {
+            return;
+        }
+
+        if (!AtPageStart(_y))
+        {
+            _y = NextPageStart(_y);
+        }
+
+        _positive = _negative = 0;
+    }
+
+    private void Block(CssBlock box, double containingLeft, double containingWidth)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        var style = box.Style;
+        if (_breakPending || style.BreakBefore == CssBreak.Page)
+        {
+            ForcedBreak();
+        }
+
+        // Horizontal: CSS 2.1 §10.3.3, and §10.3.4 for a replaced element.
+        var borderLeft = style.Border[3].Used;
+        var borderRight = style.Border[1].Used;
+        var borderTop = style.Border[0].Used;
+        var borderBottom = style.Border[2].Used;
+        var paddingLeft = style.Padding[3].Resolve(containingWidth);
+        var paddingRight = style.Padding[1].Resolve(containingWidth);
+        var paddingTop = style.Padding[0].Resolve(containingWidth);
+        var paddingBottom = style.Padding[2].Resolve(containingWidth);
+        var frame = Horizontal(box, containingWidth, _pageHeight - borderTop - borderBottom - paddingTop - paddingBottom, borderLeft + borderRight + paddingLeft + paddingRight, out var marginLeft, out var contentWidth, out var imageHeight);
+        var borderBoxLeft = containingLeft + marginLeft;
+        var contentLeft = borderBoxLeft + borderLeft + paddingLeft;
+        var borderBoxWidth = contentWidth + borderLeft + borderRight + paddingLeft + paddingRight;
+
+        // Vertical start: the top margin collapses with the margins before it unless a border or padding stands between.
+        Margin(style.Margin[0].Resolve(containingWidth));
+        var hasTopEdge = borderTop > 0 || paddingTop > 0 || box.Image is not null;
+        if (box.Image is not null)
+        {
+            // A replaced box does not break: it moves to the next page whole.
+            Resolve();
+            var total = borderTop + paddingTop + imageHeight + paddingBottom + borderBottom;
+            if (total <= _pageHeight && Page(_y) != EndPage(_y + total) && !AtPageStart(_y))
+            {
+                _y = NextPageStart(_y);
+            }
+
+            frame.Top = _y;
+        }
+        else if (style.AvoidBreakInside || hasTopEdge)
+        {
+            // shortcut: a box that avoids breaks inside resolves its top margin first, so its first child's margin no longer collapses through it.
+            Resolve();
+            frame.Top = _y;
+        }
+        else
+        {
+            _waiting.Add(frame);
+        }
+
+        var start = (Backgrounds: _backgrounds.Count, Content: _content.Count, Bookmarks: _bookmarks.Count, Page: _lastPage,
+            Markers: _markers.ToList(), Inside: _insideMarker);
+        var slot = Slot();
+        Mark(box.Marker, contentLeft);
+
+        Content(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
+        var bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
+
+        if (style.AvoidBreakInside && frame.Top is { } top && Page(top) != EndPage(bottom) && bottom - top <= _pageHeight && !AtPageStart(top))
+        {
+            // Laid out again from the top of the next page.
+            _backgrounds.RemoveRange(start.Backgrounds, _backgrounds.Count - start.Backgrounds);
+            _content.RemoveRange(start.Content, _content.Count - start.Content);
+            _bookmarks.RemoveRange(start.Bookmarks, _bookmarks.Count - start.Bookmarks);
+            _lastPage = start.Page;
+            _markers.Clear();
+            _markers.AddRange(start.Markers);
+            _insideMarker = start.Inside;
+            _y = NextPageStart(top);
+            _positive = _negative = 0;
+            frame.Top = _y;
+            slot = Slot();
+            Mark(box.Marker, contentLeft);
+
+            Content(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
+            bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
+        }
+
+        if (box.Marker is { } own && (_markers.RemoveAll(item => ReferenceEquals(item.Marker, own)) > 0 || ReferenceEquals(_insideMarker, own)))
+        {
+            // A list item without a line: its marker stands at its top.
+            _insideMarker = ReferenceEquals(_insideMarker, own) ? null : _insideMarker;
+            DrawMarker(own, contentLeft, frame.Top!.Value + _inline.Strut(own.Style).Top);
+        }
+
+        if (box.Id is { Length: > 0 } id && frame.Top is { } anchorTop)
+        {
+            Use(Page(anchorTop));
+            _bookmarks.Add((Page(anchorTop), id, PaperY(anchorTop, Page(anchorTop))));
+        }
+
+        Paint(slot, style, borderBoxLeft, frame.Top!.Value, borderBoxWidth, bottom);
+        if (style.BreakAfter == CssBreak.Page)
+        {
+            _breakPending = true;
+        }
+    }
+
+    /// <summary>
+    /// A list item's marker waits for the first line inside the item: an outside marker beside it (the markers of items
+    /// that start with another item all stand at that line), an inside marker opening it.
+    /// </summary>
+    private void Mark(CssMarker? marker, double contentLeft)
+    {
+        if (marker is { Inside: true })
+        {
+            _insideMarker = marker;
+        }
+        else if (marker is not null)
+        {
+            _markers.Add((marker, contentLeft));
+        }
+    }
+
+    /// <summary>The used width, horizontal margins and, for a replaced element, height of a box.</summary>
+    private static Frame Horizontal(CssBlock box, double containingWidth, double pageHeight, double edges, out double marginLeft, out double contentWidth, out double imageHeight)
+    {
+        var style = box.Style;
+        var left = style.Margin[3];
+        var right = style.Margin[1];
+        imageHeight = 0;
+        double? width = null;
+        if (box.Image is { } image)
+        {
+            (var imageWidth, imageHeight) = CssImageSize.Resolve(image, style, containingWidth, pageHeight);
+            width = imageWidth;
+        }
+        else if (!style.Width.IsAuto)
+        {
+            width = style.Width.Resolve(containingWidth) - (style.BorderBox ? edges : 0);
+        }
+
+        if (width is { } fixedWidth)
+        {
+            var max = style.MaxWidth.IsNone ? double.PositiveInfinity : style.MaxWidth.Resolve(containingWidth) - (style.BorderBox ? edges : 0);
+            var min = style.MinWidth.Resolve(containingWidth) - (style.BorderBox ? edges : 0);
+            width = Math.Max(Math.Min(fixedWidth, max), min);
+        }
+
+        if (width is null)
+        {
+            marginLeft = left.Resolve(containingWidth);
+            var auto = containingWidth - marginLeft - right.Resolve(containingWidth) - edges;
+            var max = style.MaxWidth.IsNone ? double.PositiveInfinity : style.MaxWidth.Resolve(containingWidth) - (style.BorderBox ? edges : 0);
+            var min = style.MinWidth.Resolve(containingWidth) - (style.BorderBox ? edges : 0);
+            contentWidth = Math.Max(0, Math.Max(Math.Min(auto, max), min));
+            if (contentWidth < auto && (left.IsAuto || right.IsAuto))
+            {
+                width = contentWidth;
+            }
+            else
+            {
+                return new Frame();
+            }
+        }
+
+        contentWidth = Math.Max(0, width.Value);
+        var free = containingWidth - contentWidth - edges;
+        marginLeft = (left.IsAuto, right.IsAuto) switch
+        {
+            (true, true) => Math.Max(0, free / 2),
+            (true, false) => Math.Max(0, free - right.Resolve(containingWidth)),
+            _ => left.Resolve(containingWidth),
+        };
+        return new Frame();
+    }
+
+    private void Content(CssBlock box, double contentLeft, double contentWidth, double imageHeight, double topEdge)
+    {
+        _y += topEdge;
+        if (box.Image is { } image)
+        {
+            var top = _y;
+            var page = Page(top);
+            var (x, bottom) = (contentLeft, PdfY(top + imageHeight, page));
+            DrawImage(page, image, x, bottom, contentWidth, imageHeight);
+            _y = top + imageHeight;
+        }
+        else if (box.Inlines is { } inlines)
+        {
+            Lines(box, contentLeft, contentWidth);
+        }
+        else
+        {
+            foreach (var child in box.Children)
+            {
+                Block(child, contentLeft, contentWidth);
+            }
+        }
+    }
+
+    /// <summary>Ends a box: its height, padding and border at the bottom, and the margin that follows it. Returns the bottom of its border box.</summary>
+    private double Close(CssBlock box, Frame frame, bool hasTopEdge, double topEdge, double bottomEdge, double containingWidth)
+    {
+        var style = box.Style;
+        // A replaced box is as high as its picture, which already took the CSS height into account.
+        var sized = box.Image is null;
+        double? height = sized && style.Height is { Kind: CssLengthKind.Points } fixedHeight ? fixedHeight.Value - (style.BorderBox ? topEdge + bottomEdge : 0) : null;
+        var minHeight = sized && style.MinHeight.Kind == CssLengthKind.Points ? style.MinHeight.Value - (style.BorderBox ? topEdge + bottomEdge : 0) : 0;
+        var maxHeight = sized && style.MaxHeight.Kind == CssLengthKind.Points ? style.MaxHeight.Value - (style.BorderBox ? topEdge + bottomEdge : 0) : double.PositiveInfinity;
+        var hasBottomEdge = bottomEdge > 0 || height > 0 || minHeight > 0;
+        var empty = false;
+        if (frame.Top is null)
+        {
+            if (hasBottomEdge)
+            {
+                Resolve();
+            }
+            else
+            {
+                // An empty box: its margins collapse through it.
+                _waiting.Remove(frame);
+                frame.Top = _y + _positive + _negative;
+                empty = true;
+            }
+        }
+        else if (hasBottomEdge)
+        {
+            Resolve();
+        }
+
+        var contentTop = frame.Top!.Value + (hasTopEdge ? topEdge : 0);
+        var contentHeight = Math.Max(0, _y - contentTop);
+        if (height is { } fixedContent)
+        {
+            contentHeight = Math.Max(0, fixedContent);
+        }
+
+        contentHeight = Math.Max(Math.Min(contentHeight, maxHeight), minHeight);
+        if (!empty && (hasBottomEdge || height is not null || contentHeight < _y - contentTop))
+        {
+            _y = contentTop + contentHeight + bottomEdge;
+        }
+
+        Use(EndPage(_y));
+        Margin(style.Margin[2].Resolve(containingWidth));
+        return _y;
+    }
+
+    private void Lines(CssBlock box, double contentLeft, double contentWidth)
+    {
+        var inside = _insideMarker;
+        var lines = _inline.Lines(box, contentWidth, inside, _cancellationToken);
+        if (lines.Count > 0)
+        {
+            _insideMarker = null;
+        }
+
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        var placedFrames = Resolve();
+        var start = _y;
+        var positions = Positions(lines, box.Style);
+        if (positions[0] > start + Epsilon)
+        {
+            // The first line moved to the next page; the boxes that start with it move along.
+            foreach (var frame in placedFrames)
+            {
+                frame.Top = positions[0];
+            }
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var top = positions[i];
+            var page = Page(top);
+            var baseline = top + line.Top;
+            foreach (var (outside, markerX) in _markers)
+            {
+                DrawMarker(outside, markerX, baseline);
+            }
+
+            _markers.Clear();
+
+            DrawLine(line, page, contentLeft, baseline);
+        }
+
+        _y = positions[^1] + lines[^1].Height;
+    }
+
+    /// <summary>The tops of the lines in the flow: a line that would cross a page break starts the next page, keeping orphans and widows.</summary>
+    private double[] Positions(List<CssLine> lines, CssStyle style)
+    {
+        var positions = new double[lines.Count];
+        var y = _y;
+        var firstOnPage = 0;
+        var startedAtTop = AtPageStart(y);
+        var i = 0;
+        while (i < lines.Count)
+        {
+            var height = lines[i].Height;
+            var moves = height <= _pageHeight && Page(y) != EndPage(y + height) && !AtPageStart(y);
+
+            // A line that starts a page exactly where the one before ended is a break as well.
+            var falls = !moves && i > firstOnPage && AtPageStart(y) && Page(y) > Page(positions[i - 1]);
+            if (moves || falls)
+            {
+                var breakAt = i;
+                if (firstOnPage == 0 && !startedAtTop && i < style.Orphans)
+                {
+                    breakAt = 0;
+                }
+                else if (lines.Count - i < style.Widows)
+                {
+                    var earlier = lines.Count - style.Widows;
+                    if (earlier > firstOnPage && (firstOnPage > 0 || startedAtTop || earlier >= style.Orphans))
+                    {
+                        breakAt = earlier;
+                    }
+                }
+
+                firstOnPage = breakAt;
+                startedAtTop = true;
+                if (breakAt < i || moves)
+                {
+                    y = NextPageStart(breakAt < i ? positions[breakAt] : y);
+                    i = breakAt;
+                    continue;
+                }
+            }
+
+            positions[i] = y;
+            y += height;
+            i++;
+        }
+
+        return positions;
+    }
+
+    private void DrawLine(CssLine line, int page, double contentLeft, double baseline)
+    {
+        var x = contentLeft + line.Left;
+        foreach (var atom in line.Atoms)
+        {
+            atom.X = x;
+            x += atom.Width + atom.Extra;
+        }
+
+        var pdfBaseline = PdfY(baseline, page);
+        var hidden = line.Atoms.Count > 0 && line.Atoms.All(atom => atom.Style.Hidden);
+
+        // Backgrounds of inline elements behind the text, the outer element first.
+        var spans = new List<(CssSpan Span, double Left, double Right)>();
+        var indexes = new Dictionary<CssSpan, int>(ReferenceEqualityComparer.Instance);
+        foreach (var atom in line.Atoms)
+        {
+            for (var span = atom.Span; span is not null; span = span.Parent)
+            {
+                var right = atom.X + atom.Width + (atom.Kind == CssAtomKind.Space ? atom.Extra : 0);
+                if (!indexes.TryGetValue(span, out var index))
+                {
+                    indexes[span] = spans.Count;
+                    spans.Add((span, atom.X, right));
+                }
+                else
+                {
+                    spans[index] = (span, Math.Min(spans[index].Left, atom.X), Math.Max(spans[index].Right, right));
+                }
+            }
+        }
+
+        // A trailing space does not stretch a background or link.
+        var lastContent = line.Atoms.FindLastIndex(atom => atom.Kind is not (CssAtomKind.Space or CssAtomKind.Anchor));
+        var contentRight = lastContent >= 0 ? line.Atoms[lastContent].X + line.Atoms[lastContent].Width : x;
+        foreach (var (span, left, right) in spans.OrderBy(item => item.Span.Depth))
+        {
+            var spanRight = Math.Min(right, contentRight);
+            if (spanRight <= left)
+            {
+                continue;
+            }
+
+            if (span.Style.Background is { } background && !span.Style.Hidden)
+            {
+                var font = _fonts.Handle(span.Style);
+                var ascent = font.Metrics.AscentEm * span.Style.FontSize;
+                var descent = font.Metrics.DescentEm * span.Style.FontSize;
+                var bottom = pdfBaseline + span.Style.BaselineShift - descent;
+                Draw(page, (renderer, _) => renderer.FillRectangle(left, bottom, spanRight - left, ascent + descent, background));
+            }
+
+            if (span.Link is { } link && (span.Parent is null || span.Parent.Link != link))
+            {
+                var size = span.Style.FontSize;
+                Draw(page, (renderer, _) => renderer.AddLinkAnnotation(link, left, spanRight, pdfBaseline, size));
+            }
+        }
+
+        foreach (var atom in line.Atoms)
+        {
+            if (atom.Kind == CssAtomKind.Anchor)
+            {
+                _bookmarks.Add((page, atom.Text, _paperHeight - pdfBaseline - line.Top));
+            }
+            else if (atom.Kind == CssAtomKind.Image && !atom.Style.Hidden)
+            {
+                DrawImage(page, atom.Image!, atom.X, pdfBaseline + atom.Style.BaselineShift, atom.Width, atom.ImageHeight);
+            }
+            else if (atom.Kind == CssAtomKind.Bullet && !atom.Style.Hidden)
+            {
+                DrawBullet(page, atom.Text, atom.Style, atom.X, pdfBaseline);
+            }
+        }
+
+        if (!hidden)
+        {
+            DrawText(line, page, pdfBaseline);
+        }
+    }
+
+    /// <summary>The words and spaces of a line as runs of one style, with their decorations.</summary>
+    private void DrawText(CssLine line, int page, double pdfBaseline)
+    {
+        var end = line.Atoms.FindLastIndex(atom => atom.Kind != CssAtomKind.Space && atom.Kind != CssAtomKind.Anchor);
+        var i = 0;
+        while (i <= end)
+        {
+            var atom = line.Atoms[i];
+            if (atom.Kind is not (CssAtomKind.Word or CssAtomKind.Space) || atom.Style.Hidden)
+            {
+                i++;
+                continue;
+            }
+
+            // A run: atoms of the same style up to a justified space or one widened by word-spacing, which ends it (drawn, so
+            // extracted text keeps the space; the PDF's word spacing does not reach the two-byte codes of embedded fonts).
+            var text = new System.Text.StringBuilder(atom.Text);
+            var j = i + 1;
+            while (j <= end && line.Atoms[j].Kind is CssAtomKind.Word or CssAtomKind.Space && ReferenceEquals(line.Atoms[j].Style, atom.Style)
+                && line.Atoms[j - 1].Extra == 0 && !(line.Atoms[j - 1].Kind == CssAtomKind.Space && atom.Style.WordSpacing != 0))
+            {
+                text.Append(line.Atoms[j].Text);
+                j++;
+            }
+
+            var last = line.Atoms[j - 1];
+            var (x, right) = (atom.X, last.X + last.Width);
+            var style = atom.Style;
+            var font = atom.Font!;
+            var content = text.ToString();
+            var baseline = pdfBaseline + style.BaselineShift;
+            var color = style.Color;
+            var spacing = style.LetterSpacing;
+            if (content.Trim().Length > 0)
+            {
+                // The measuring handle has no resource on the page: the page's own catalog draws.
+                var canvasFont = _fonts.CanvasFont(style);
+                Draw(page, (renderer, _) => renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), content, style.FontSize, color, x, baseline, spacing));
+            }
+
+            Decorate(page, style, font, x, right + (last.Kind == CssAtomKind.Space ? last.Extra : 0), baseline);
+            i = j;
+        }
+    }
+
+    private void Decorate(int page, CssStyle style, PdfFontHandle font, double left, double right, double baseline)
+    {
+        if (style.Decorations == CssDecoration.None || right <= left)
+        {
+            return;
+        }
+
+        var size = style.FontSize;
+        var thickness = Math.Max(size * 0.05, 0.5);
+        var color = style.Color;
+        if (style.Decorations.HasFlag(CssDecoration.Underline))
+        {
+            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline - size * 0.1, thickness, TextUnderlineStyle.Single));
+        }
+
+        if (style.Decorations.HasFlag(CssDecoration.LineThrough))
+        {
+            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline + size * 0.3, thickness, TextUnderlineStyle.Single));
+        }
+
+        if (style.Decorations.HasFlag(CssDecoration.Overline))
+        {
+            var ascent = font.Metrics.AscentEm * size;
+            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline + ascent, thickness, TextUnderlineStyle.Single));
+        }
+    }
+
+    private void DrawImage(int page, CssImage image, double x, double bottom, double width, double height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var warn = _warn;
+        Draw(page, (renderer, images) =>
+        {
+            renderer.BeginArtifact();
+            if (image.Type == ImageMediaType.Svg)
+            {
+                PdfCanvasPage.DrawSvg(renderer, image.Data, x, bottom, width, height, message => warn("HTML to PDF: " + message));
+            }
+            else
+            {
+                var handle = images.GetImage(new ImageBlock(image.Data, image.Type));
+                renderer.DrawImage(handle.ResourceName, width, height, x, bottom);
+            }
+
+            renderer.EndArtifact();
+        });
+    }
+
+    /// <summary>An outside marker: a bullet left of the first line, or the marker text ending at the content edge.</summary>
+    private void DrawMarker(CssMarker marker, double contentLeft, double baseline)
+    {
+        if (marker.Style.Hidden)
+        {
+            return;
+        }
+
+        var page = EndPage(baseline);
+        var pdfBaseline = PdfY(baseline, page);
+        var style = marker.Style;
+        var font = _fonts.Handle(style);
+        var space = font.Measure(" ", style.FontSize);
+        if (CssMarkers.IsBullet(marker.Type))
+        {
+            DrawBullet(page, marker.Type, style, contentLeft - space - style.FontSize * 0.55, pdfBaseline);
+            return;
+        }
+
+        // The marker ends one space before the content; the space is drawn so extracted text keeps it.
+        var text = CssMarkers.Text(marker.Type, marker.Ordinal);
+        var x = contentLeft - space - font.Measure(text, style.FontSize);
+        var color = style.Color;
+        var canvasFont = _fonts.CanvasFont(style);
+        Draw(page, (renderer, _) => renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), text + " ", style.FontSize, color, x, pdfBaseline));
+    }
+
+    private void DrawBullet(int page, string type, CssStyle style, double left, double pdfBaseline)
+    {
+        var size = style.FontSize * 0.35;
+        var bottom = pdfBaseline + style.FontSize * 0.3 - size / 2;
+        var color = style.Color;
+        Draw(page, (renderer, _) =>
+        {
+            renderer.BeginArtifact();
+            switch (type)
+            {
+                case "square":
+                    renderer.FillRectangle(left, bottom, size, size, color);
+                    break;
+                case "circle":
+                    renderer.StrokeRoundedRectangle(left + size * 0.08, bottom + size * 0.08, size * 0.84, size * 0.84, size, size * 0.16, color);
+                    break;
+                default:
+                    renderer.FillRoundedRectangle(left, bottom, size, size, size / 2, color);
+                    break;
+            }
+
+            renderer.EndArtifact();
+        });
+    }
+
+    /// <summary>The background and borders of a box, slice by slice over the pages it covers.</summary>
+    private void Paint(List<CssOperation> slot, CssStyle style, double left, double top, double width, double bottom)
+    {
+        var hasBorder = style.Border.Any(side => side.Visible);
+        if (style.Hidden || (style.Background is null && !hasBorder) || width <= 0 || bottom - top <= Epsilon && !hasBorder)
+        {
+            return;
+        }
+
+        var first = Page(top);
+        var last = Math.Max(first, EndPage(bottom));
+        for (var page = first; page <= last; page++)
+        {
+            Use(page);
+            var sliceTop = Math.Max(top, page * _pageHeight);
+            var sliceBottom = Math.Min(bottom, (page + 1) * _pageHeight);
+            var (pdfTop, pdfBottom) = (PdfY(sliceTop, page), PdfY(sliceBottom, page));
+            var whole = first == last;
+            var radius = whole ? style.BorderRadius : 0;
+            var drawTop = page == first;
+            var drawBottom = page == last;
+            var x = left;
+            if (style.Background is { } background)
+            {
+                slot.Add(new CssOperation(page, (renderer, _) =>
+                {
+                    renderer.BeginArtifact();
+                    renderer.FillRoundedRectangle(x, pdfBottom, width, pdfTop - pdfBottom, radius, background);
+                    renderer.EndArtifact();
+                }));
+            }
+
+            if (hasBorder)
+            {
+                var borders = style.Border.ToArray();
+                slot.Add(new CssOperation(page, (renderer, _) => Borders(renderer, borders, x, pdfBottom, width, pdfTop - pdfBottom, radius, drawTop, drawBottom)));
+            }
+        }
+    }
+
+    private static void Borders(PdfPageRenderer renderer, CssBorder[] borders, double x, double y, double width, double height, double radius, bool top, bool bottom)
+    {
+        renderer.BeginArtifact();
+        var uniform = borders.All(side => side == borders[0]) && top && bottom;
+        if (uniform && radius > 0 && borders[0].Style == CssBorderStyle.Solid)
+        {
+            var w = borders[0].Used;
+            renderer.StrokeRoundedRectangle(x + w / 2, y + w / 2, width - w, height - w, Math.Max(0, radius - w / 2), w, borders[0].Color ?? Color.Black);
+            renderer.EndArtifact();
+            return;
+        }
+
+        // Top, right, bottom, left as bands inside the border box.
+        Side(renderer, borders[0], top, x, y + height - borders[0].Used, width, borders[0].Used, horizontal: true);
+        Side(renderer, borders[1], true, x + width - borders[1].Used, y, borders[1].Used, height, horizontal: false);
+        Side(renderer, borders[2], bottom, x, y, width, borders[2].Used, horizontal: true);
+        Side(renderer, borders[3], true, x, y, borders[3].Used, height, horizontal: false);
+        renderer.EndArtifact();
+    }
+
+    private static void Side(PdfPageRenderer renderer, CssBorder border, bool draw, double x, double y, double width, double height, bool horizontal)
+    {
+        if (!draw || !border.Visible || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var color = border.Color ?? Color.Black;
+        switch (border.Style)
+        {
+            case CssBorderStyle.Dashed or CssBorderStyle.Dotted:
+                var style = border.Style == CssBorderStyle.Dashed ? TextUnderlineStyle.Dashed : TextUnderlineStyle.Dotted;
+                if (horizontal)
+                {
+                    renderer.DrawLine(x, y + height / 2, x + width, y + height / 2, color, height, style);
+                }
+                else
+                {
+                    renderer.DrawLine(x + width / 2, y, x + width / 2, y + height, color, width, style);
+                }
+
+                break;
+            case CssBorderStyle.Double when border.Used >= 3 * CssValues.Pixel:
+                if (horizontal)
+                {
+                    renderer.FillRectangle(x, y, width, height / 3, color);
+                    renderer.FillRectangle(x, y + height * 2 / 3, width, height / 3, color);
+                }
+                else
+                {
+                    renderer.FillRectangle(x, y, width / 3, height, color);
+                    renderer.FillRectangle(x + width * 2 / 3, y, width / 3, height, color);
+                }
+
+                break;
+            default:
+                renderer.FillRectangle(x, y, width, height, color);
+                break;
+        }
+    }
+
+    /// <summary>The background of the root or body element covers every page (CSS 2.1 §14.2, as a PDF converter prints backgrounds).</summary>
+    public void PaintCanvas(Color background, double paperWidth)
+    {
+        var slot = new List<CssOperation>();
+        for (var page = 0; page <= _lastPage; page++)
+        {
+            slot.Add(new CssOperation(page, (renderer, _) =>
+            {
+                renderer.BeginArtifact();
+                renderer.FillRectangle(0, 0, paperWidth, _paperHeight, background);
+                renderer.EndArtifact();
+            }));
+        }
+
+        _canvas.AddRange(slot);
+    }
+}

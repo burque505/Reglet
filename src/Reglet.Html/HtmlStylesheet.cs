@@ -146,7 +146,7 @@ internal static class HtmlStylesheet
             return words is [] || words[0] is "print" or "all" || words[0].StartsWith('(') || words is ["only", "print" or "all", ..];
         });
 
-    private static string StripComments(string css)
+    internal static string StripComments(string css)
     {
         var builder = new StringBuilder(css.Length);
         for (var i = 0; i < css.Length; i++)
