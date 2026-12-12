@@ -7,7 +7,7 @@
 
   <ItemGroup>
     <!-- Only the smoke app uses packages; the shipped library stays free of them. -->
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
