@@ -13,7 +13,7 @@ internal sealed class DocFile
     /// <summary>The FIB's table entries the reader uses (indices into FibRgFcLcb97).</summary>
     internal const int Stshf = 1, PlcffndRef = 2, PlcffndTxt = 3, PlcfandRef = 4, PlcfandTxt = 5, PlcfSed = 6, PlcfHdd = 11,
         PlcfBteChpx = 12, PlcfBtePapx = 13, SttbfFfn = 15, SttbfBkmk = 21, PlcfBkf = 22, PlcfBkl = 23, Dop = 31, Clx = 33,
-        GrpXstAtnOwners = 36, SttbfAtnBkmk = 37, PlcSpaMom = 40, PlcfAtnBkf = 42, PlcfAtnBkl = 43, PlcfendRef = 46,
+        GrpXstAtnOwners = 36, SttbfAtnBkmk = 37, PlcSpaMom = 40, PlcSpaHdr = 41, PlcfAtnBkf = 42, PlcfAtnBkl = 43, PlcfendRef = 46,
         PlcfendTxt = 47, DggInfo = 50, SttbfRMark = 51, PlfLst = 73, PlfLfo = 74;
 
     /// <summary>The isprm of a Prm0 (a piece's single property) to its sprm; 0 where none (MS-DOC 2.2.5.1).</summary>

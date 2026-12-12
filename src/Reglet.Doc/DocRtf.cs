@@ -117,6 +117,16 @@ internal sealed class DocRtf
                 (_rowIndex, _inRow) = (-1, false);
             }
 
+            // As the DOCX reader does: an empty paragraph that only ends a section is no paragraph, and one that only
+            // holds a page break is the break.
+            if (depth == 0 && mark < end && !_marksBefore.ContainsKey(mark) && !_marksBefore.ContainsKey(cp)
+                && ((mark == cp && _file.Text[mark] == '\x0C') || (mark == cp + 1 && _file.Text[cp] == '\x0C' && _file.Text[mark] == '\r')))
+            {
+                _rtf.Append(mark == cp ? string.Empty : "\\pard\\plain\\page\n");
+                cp = mark + 1;
+                continue;
+            }
+
             _rtf.Append(@"\pard\plain").Append(ParagraphRtf(pap, depth));
             WriteRuns(cp, Math.Min(mark, end), chp);
             CloseGroup();

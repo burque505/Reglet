@@ -876,13 +876,17 @@ model that is already there.
   `DocumentFormat.Doc` throws `UnsupportedFeatureException` (as decided above).
 - **Shortcuts, marked:** list level overrides in the LFO are not read (the RTF reader ignores `\lfolevel`), comment
   dates are not read (`ATRDPost10` is not parsed); text boxes and shapes other than pictures are left out.
-- **Checks:** `DocChecks`: the RTF phase's sample, written as DOCX and saved as DOC by LibreOffice 26.8, read back with
-  all the features `RtfChecks` asks of it (sections, heading, formatting, link, footnote, bookmark, lists, table with
+- **Checks:** `DocChecks`: the RTF phase's sample, written as DOCX and saved as DOC by LibreOffice 26.8, read back with the
+  same number of blocks and all the features `RtfChecks` asks of it (sections, heading, formatting, link, footnote, bookmark, lists, table with
   merges, shading and a nested table, picture, comment, tracked changes, header with page number, margins, title) and
-  no warning; refused files (encrypted, Word 95, not a compound file, version 4); 1500 damaged copies read or are
-  refused within two seconds; the facade by extension and the refusal to write.
+  no warning (the same sample saved by Word for Microsoft 365 was checked alike, its one warning for text boxes Word's
+  settings added to the header; it stays out of the repository as it carries the account's name); refused files (encrypted, Word 95, not a compound file, version 4); 1500 damaged copies read (most of them) or are refused
+  within two seconds; the facade by extension and the refusal to write.
 - **Found on the way:** each header story ends with an extra guard paragraph mark (a story of only that mark is an
-  empty header, one of length zero inherits); `sprmTDefTable` counts its operand with a two-byte length plus one.
+  empty header, one of length zero inherits); `sprmTDefTable` counts its operand with a two-byte length plus one; as
+  the DOCX reader does, an empty paragraph that only ends a section is dropped and a paragraph that only holds a page
+  break becomes the break (Word keeps both from Reglet's DOCX); shapes in headers have their own list (`PlcSpaHdr`,
+  counted from the header story), and a shape that is not a picture is reported wherever it stands.
 
 ## Consequences
 

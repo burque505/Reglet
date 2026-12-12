@@ -3,7 +3,7 @@ using Reglet;
 
 /// <summary>
 /// DOC read (ADR-0053 phase 9): the RTF phase's sample saved as Word 97–2003 by LibreOffice (fixtures/doc, made with
-/// <c>soffice --convert-to doc</c> from the sample DOCX) and by Word, refused files, damaged copies and the facade.
+/// <c>soffice --convert-to doc</c> from the sample DOCX), refused files, damaged copies and the facade.
 /// </summary>
 internal static class DocChecks
 {
@@ -48,6 +48,8 @@ internal static class DocChecks
             Require(!read.Warnings.Any(), Path.GetFileName(file) + ": " + string.Join("; ", read.Warnings.Select(warning => warning.Message)));
             var sections = read.Document.Sections;
             Require(sections.Count == 2 && sections[1].Header is null && sections[0].Header?.Blocks.Count == 1, Path.GetFileName(file) + ": headers");
+            // LibreOffice writes the picture inline and the break as "page break before", so only the count is shared.
+            Require(sections[0].Blocks.Count == RtfChecks.Sample().Sections[0].Blocks.Count, Path.GetFileName(file) + ": " + sections[0].Blocks.Count + " blocks");
         }
     }
 
@@ -98,10 +100,12 @@ internal static class DocChecks
 
     private static void SurvivesDamagedFiles()
     {
-        var source = File.ReadAllBytes(Path.Combine(Fixtures, "sample-libreoffice.doc"));
+        var sources = Directory.GetFiles(Fixtures, "*.doc").Select(File.ReadAllBytes).ToArray();
+        var readable = 0;
         for (var seed = 0; seed < 1500; seed++)
         {
             var random = new Random(seed);
+            var source = sources[seed % sources.Length];
             var bytes = (byte[])source.Clone();
             for (var change = random.Next(1, 8); change > 0; change--)
             {
@@ -124,6 +128,7 @@ internal static class DocChecks
             try
             {
                 Read(random.Next(10) == 0 ? bytes[..random.Next(512, bytes.Length)] : bytes);
+                readable++;
             }
             catch (DocumentValidationException)
             {
@@ -135,6 +140,10 @@ internal static class DocChecks
 
             Require(watch.ElapsedMilliseconds < 2000, $"damaged file, seed {seed}: {watch.ElapsedMilliseconds} ms");
         }
+
+        // Most damage lands in the text, the properties and the pictures, so most copies must still be read.
+        Console.WriteLine($"DOC read: {readable} of 1500 damaged copies read.");
+        Require(readable > 500, $"only {readable} damaged copies read");
     }
 
     private static void WorksThroughTheFacade()

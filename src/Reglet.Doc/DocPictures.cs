@@ -67,11 +67,14 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
     /// <summary>The picture of a floating shape anchored at <paramref name="cp"/> (PlcSpa), read in line.</summary>
     public string Floating(int cp)
     {
-        var spa = file.TableSlice(DocFile.PlcSpaMom);
+        // Shapes of the headers have their own list, counted from the start of the header story.
+        var header = cp >= file.StoryStart(2) && cp < file.StoryStart(3);
+        var spa = file.TableSlice(header ? DocFile.PlcSpaHdr : DocFile.PlcSpaMom);
+        var at = header ? cp - file.StoryStart(2) : cp;
         var count = spa.Length >= 4 ? (spa.Length - 4) / 30 : 0;
         for (var index = 0; index < count; index++)
         {
-            if (DocFile.I32(spa, index * 4) != cp)
+            if (DocFile.I32(spa, index * 4) != at)
             {
                 continue;
             }
@@ -86,10 +89,10 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
                 return Pict(blip, Math.Abs(width), Math.Abs(height));
             }
 
-            Warn("DOC: a drawing, text box or shape other than a picture is left out.");
-            return string.Empty;
+            break;
         }
 
+        Warn("DOC: a drawing, text box or shape other than a picture is left out.");
         return string.Empty;
     }
 
