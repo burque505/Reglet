@@ -295,11 +295,10 @@ internal sealed partial class CssLayout
     /// Lays out a float or inline-block whose margin box stands at (<paramref name="left"/>, <paramref name="top"/>):
     /// its background and borders above the flow's, its content a context of its own. Returns the height of its margin box.
     /// </summary>
-    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges)
+    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges, int layer = 1, double? fixedHeight = null)
     {
         var style = box.Style;
-        var layer = _layer;
-        _layer = 1;
+        (layer, _layer) = (_layer, layer);
 
         // List markers waiting for a line wait for the flow's next line, not for one inside this box.
         var (markers, inside) = (_markers.ToList(), _insideMarker);
@@ -320,14 +319,41 @@ internal sealed partial class CssLayout
         }
         else
         {
+            // An absolute box holds the absolute boxes inside it; overflow other than visible clips its content.
+            var container = style.OutOfFlow ? PushContainer() : null;
+            var outerClip = _clip;
+            var clips = style.Overflow != "visible";
+            _clip = clips ? NewClip() : _clip;
+            if (container is not null)
+            {
+                container.Clip = _clip;
+            }
+
             height = Contained(box, contentLeft, contentWidth, contentTop);
-            if (style.Height.Kind == CssLengthKind.Points)
+            if (fixedHeight is { } given)
+            {
+                height = given;
+            }
+            else if (style.Height.Kind == CssLengthKind.Points)
             {
                 height = Math.Max(0, style.Height.Value - (style.BorderBox ? edges.Vertical : 0));
             }
             else if (style.MinHeight.Kind == CssLengthKind.Points)
             {
                 height = Math.Max(height, style.MinHeight.Value - (style.BorderBox ? edges.Vertical : 0));
+            }
+
+            var padding = (contentLeft - edges.Left + style.Border[3].Used, contentTop - edges.Top + style.Border[0].Used, contentWidth + edges.Horizontal - style.Border[1].Used - style.Border[3].Used,
+                contentTop + height + edges.Bottom - style.Border[2].Used);
+            if (clips)
+            {
+                SetClip(_clip, padding);
+            }
+
+            _clip = outerClip;
+            if (container is not null)
+            {
+                PopContainer(container, padding);
             }
         }
 
@@ -464,17 +490,17 @@ internal sealed partial class CssLayout
             _cancellationToken.ThrowIfCancellationRequested();
             foreach (var floating in later)
             {
-                PlaceFloat(floating.Box!, y, contentLeft, contentWidth);
+                OutOfFlow(floating, y, contentLeft, contentWidth);
             }
 
             later.Clear();
 
             // Floats before the line's first content stand at its top; leading collapsible spaces go anyway.
-            while (index < atoms.Count && atoms[index] is { } leading && (leading.Kind == CssAtomKind.Float || (leading.Kind == CssAtomKind.Space && leading.Collapsible)))
+            while (index < atoms.Count && atoms[index] is { } leading && (leading.Kind is CssAtomKind.Float or CssAtomKind.OutOfFlow || (leading.Kind == CssAtomKind.Space && leading.Collapsible)))
             {
-                if (leading.Kind == CssAtomKind.Float)
+                if (leading.Kind is CssAtomKind.Float or CssAtomKind.OutOfFlow)
                 {
-                    PlaceFloat(leading.Box!, y, contentLeft, contentWidth);
+                    OutOfFlow(leading, y, contentLeft, contentWidth);
                 }
 
                 index++;
@@ -514,7 +540,7 @@ internal sealed partial class CssLayout
                 continue;
             }
 
-            var last = line.Forced || atoms.Skip(index).All(atom => atom is { Kind: CssAtomKind.Float or CssAtomKind.Anchor } || atom is { Kind: CssAtomKind.Space, Collapsible: true });
+            var last = line.Forced || atoms.Skip(index).All(atom => atom is { Kind: CssAtomKind.Float or CssAtomKind.OutOfFlow or CssAtomKind.Anchor } || atom is { Kind: CssAtomKind.Space, Collapsible: true });
             _inline.Place(line, style, to - from, first && line.HasContent, last);
             if (!line.Forced && !line.HasContent)
             {
@@ -558,7 +584,7 @@ internal sealed partial class CssLayout
 
         foreach (var floating in later)
         {
-            PlaceFloat(floating.Box!, y, contentLeft, contentWidth);
+            OutOfFlow(floating, y, contentLeft, contentWidth);
         }
 
         if (placedFrames is not null)

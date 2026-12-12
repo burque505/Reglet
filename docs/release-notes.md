@@ -124,7 +124,8 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
   `cellspacing`, `align`, `valign`, `bgcolor`). Over pages a row moves whole and the header repeats on every page.
 - Floats (`float`, also `align` on pictures and tables) with the text flowing around them, `clear` (also
   `<br clear>`), `inline-block` and `inline-table` on the line, and boxes that hold their floats (`overflow`,
-  `display: flow-root`). Positioned boxes are laid out in the flow and reported; they follow in a later step.
+  `display: flow-root`). Positioned boxes: `relative`, `absolute` (against the nearest positioned ancestor), `fixed`
+  (on every page), `z-index`, and `overflow: hidden` clipping.
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
 
 ### Word 97–2003 (DOC)

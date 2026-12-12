@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a to 10c done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10d done).
 
 ## Context
 
@@ -1080,7 +1080,7 @@ model that is already there.
   stand below the margins waiting above, which then collapse with the next block (they had added up); a line breaks
   after a hyphen that follows a letter (UAX #14), which the inline layout of 10a lacked. Left: Chrome fits a word that
   ends a pixel past the line where Reglet breaks before it.
-- **Audit** (an independent review, five findings shown with a probe, all fixed with a check each; the line breaking
+- **Audit (10c)** (an independent review, five findings shown with a probe, all fixed with a check each; the line breaking
   rendered ten documents the same as before): every float was compared with all others of its context, on every line
   and block, so 100,000 floats took 58 s (now at most 1,000 floats, the others in the flow and reported, and each context
   keeps its lowest float bottom per side, so a block beside no float checks nothing: 0.8 s); an outside list marker was
@@ -1088,6 +1088,42 @@ model that is already there.
   now wait for the flow's next line); anchors alone beside a float took a line's height; a table restarted on the next
   page kept the narrow room it had beside a float. Left as before this step: lengths are not cut for a float either
   (`height: 1e308pt` runs long as on any block), and a line taller than a page is drawn off it.
+
+### Step 10d (2026-12-12)
+
+- **Relative (§9.4.3):** the box is laid out in the flow, then its drawings and those of everything inside it move by
+  `left`/`right` and `top`/`bottom` on their page (links and named destinations along); the flow does not move.
+  `sticky` keeps its place (a printed page does not scroll) but is positioned for its children and stacking. Shortcuts: percentages of `top` and
+  `bottom` count as 0 (the containing block's height is not known yet); a relatively positioned inline element is not
+  offset (reported).
+- **Absolute (§10.3.7, §10.6.4):** taken out of the flow; where it appears in the content gives its static position
+  (shortcut: across, the left content edge of its block). It is laid out when its containing block closes, the padding
+  box of the nearest relatively or absolutely positioned ancestor, else the page area of the first page: `left` and
+  `right`, else the static position; a width if given, else what `left` and `right` leave, else shrink-to-fit; `top`
+  and `bottom` likewise, a height from both when it has none. It is a block formatting context, the containing block
+  of the absolute boxes inside it, and may reach onto later pages (which it adds).
+- **Fixed:** laid out against the page area of the first page and drawn on every page, as Chrome prints a fixed
+  header; what reaches past the first page is left out. Copies are bounded: at most 200,000 drawings repeated
+  (reported), so 2,000 fixed boxes on 383 pages take 9 s instead of hours.
+- **Stacking (Appendix E):** every positioned box is a stacking context (shortcut: also with `z-index: auto`, which
+  CSS paints in its parent's context): in each context the children with a negative `z-index`, the backgrounds of
+  the blocks, those of floats and inline-blocks, the content, then the children with `z-index` 0 or more by value and
+  tree order (the order in which they appear, also for absolute boxes laid out later).
+- **Overflow (§11.1.1):** `overflow` other than visible (also on floats, inline-blocks and absolute boxes) clips what is
+  inside to the padding box, on each page to the part of the box there. An absolute box is clipped by the clips around
+  its containing block, not by those between it and that block, as CSS says.
+- **Painting once:** offsets and clips are kept per stacking context and clip, not applied as the layout goes: when the
+  pages are painted each drawing gets the sum of its contexts' offsets and the intersection of its clips, each moved
+  with its own box, once (200 nested relative clipping boxes with absolute children: 0.4 s).
+- **Compared with Chrome** (a card with an absolute badge above its top border and a box at its bottom left, a
+  relatively moved paragraph, a clipping box, two absolute boxes with `z-index` 2 over 1, a fixed header and a second
+  page, printed by Chrome headless on the same paper): the same two pages, every box and word in the same place, across
+  within 1 pt, down within the drift of the line height of the standard fonts (10a); the fixed header on both pages.
+- **Audit** (an independent review, five findings shown with a probe, all fixed with a check each; documents without
+  positioning paint as before): a fixed box inside a fixed box threw (the list grew while it was walked); percentage
+  heights of absolute boxes were left out; auto margins did not centre an absolute box with both insets and a size
+  (§10.3.7, §10.6.4); `sticky` was moved like relative; an absolute box in a repeated table header stood on the last
+  page (a repeated header no longer notes its boxes again).
 
 ## Consequences
 

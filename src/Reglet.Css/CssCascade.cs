@@ -613,7 +613,29 @@ internal static class CssCascade
 
                 break;
             case "position":
-                style.Position = keyword;
+                if (keyword is "static" or "relative" or "absolute" or "fixed" or "sticky")
+                {
+                    style.Position = keyword;
+                }
+
+                break;
+            case "top" or "right" or "bottom" or "left":
+                if (Length(keyword) is { IsNone: false } inset)
+                {
+                    style.Inset[Side("-" + property)] = inset;
+                }
+
+                break;
+            case "z-index":
+                if (keyword == "auto")
+                {
+                    style.ZIndex = null;
+                }
+                else if (int.TryParse(keyword, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var z))
+                {
+                    style.ZIndex = Math.Clamp(z, -1_000_000, 1_000_000);
+                }
+
                 break;
         }
     }
@@ -649,6 +671,9 @@ internal static class CssCascade
             case "list-style-type": style.ListStyleType = source.ListStyleType; break;
             case "display": (style.Display, style.FlowRoot, style.InlineTable) = (source.Display, source.FlowRoot, source.InlineTable); break;
             case "float": style.Float = source.Float; break;
+            case "position": style.Position = source.Position; break;
+            case "top" or "right" or "bottom" or "left": style.Inset[Side("-" + property)] = source.Inset[Side("-" + property)]; break;
+            case "z-index": style.ZIndex = source.ZIndex; break;
             case "clear": style.Clear = source.Clear; break;
             case "overflow" or "overflow-x" or "overflow-y": style.Overflow = source.Overflow; break;
             case "visibility": style.Hidden = source.Hidden; break;

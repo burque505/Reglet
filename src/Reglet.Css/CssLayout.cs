@@ -1,7 +1,8 @@
 namespace Reglet;
 
 /// <summary>A drawing on one page, in PDF coordinates of that page.</summary>
-internal readonly record struct CssOperation(int Page, Action<PdfPageRenderer, PdfImageManager> Draw);
+/// <summary>A drawing on one page; <paramref name="Stack"/> and <paramref name="Clip"/> are the stacking context and clip it belongs to (0: the root, none).</summary>
+internal readonly record struct CssOperation(int Page, Action<PdfPageRenderer, PdfImageManager> Draw, int Stack = 0, int Clip = 0);
 
 /// <summary>
 /// The block layout of step 10a (CSS 2.1 §8, §9.4.1, §10.3.3, §10.6.3, §13.3): boxes stacked in one flow whose y runs
@@ -25,7 +26,7 @@ internal sealed partial class CssLayout
     // in tree order (each group filled once its box's height is known), then those of floats and inline-blocks and
     // what is inside them (layer 1), then the content (text, images, markers).
     private readonly List<CssOperation> _canvas = [];
-    private readonly List<(int Layer, List<CssOperation> Operations)> _backgrounds = [];
+    private readonly List<(int Layer, int Stack, int Clip, List<CssOperation> Operations)> _backgrounds = [];
     private readonly List<CssOperation> _content = [];
     private readonly List<(int Page, string Name, double Y)> _bookmarks = [];
     private readonly List<Frame> _waiting = [];
@@ -60,10 +61,7 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>The drawings in painting order.</summary>
-    public IEnumerable<CssOperation> Operations => _canvas
-        .Concat(_backgrounds.Where(group => group.Layer == 0).SelectMany(group => group.Operations))
-        .Concat(_backgrounds.Where(group => group.Layer == 1).SelectMany(group => group.Operations))
-        .Concat(_content);
+    public IEnumerable<CssOperation> Operations => _canvas.Concat(Painted());
 
     public IReadOnlyList<(int Page, string Name, double Y)> Bookmarks => _bookmarks;
 
@@ -77,9 +75,10 @@ internal sealed partial class CssLayout
 
     /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
     private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside,
-        int Floats);
+        int Floats, Container? Container, int Pending, int Fixed);
 
-    private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count);
+    private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count,
+        _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count);
 
     private void Restore(Snapshot snapshot)
     {
@@ -92,6 +91,8 @@ internal sealed partial class CssLayout
         _insideMarker = snapshot.Inside;
         _positive = _negative = 0;
         _floats.Truncate(snapshot.Floats);
+        snapshot.Container?.Truncate(snapshot.Pending);
+        _fixed.Truncate(snapshot.Fixed);
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
@@ -99,12 +100,19 @@ internal sealed partial class CssLayout
     {
         _inline.InlineBlockSize = InlineBlockSize;
         _inline.OuterIntrinsic = OuterIntrinsic;
+        _pageLeft = left;
+        _pageWidth = width;
+        var initial = PushContainer();
         Block(root, left, width);
         Resolve();
 
         // The page holds the floats that reach below the content.
         _y = Math.Max(_y, FloatBottom("both"));
         Use(EndPage(_y));
+
+        // Boxes positioned against the first page, then those fixed on every page.
+        PopContainer(initial, (left, 0, width, _pageHeight));
+        LayoutFixed();
     }
 
     private int Page(double y) => Math.Max(0, (int)Math.Floor((y + Epsilon) / _pageHeight));
@@ -138,14 +146,14 @@ internal sealed partial class CssLayout
     private List<CssOperation> Slot()
     {
         var slot = new List<CssOperation>();
-        _backgrounds.Add((_layer, slot));
+        _backgrounds.Add((_layer, _stack, _clip, slot));
         return slot;
     }
 
     private void Draw(int page, Action<PdfPageRenderer, PdfImageManager> draw)
     {
         Use(page);
-        _content.Add(new CssOperation(page, draw));
+        _content.Add(new CssOperation(page, draw, _stack, _clip));
     }
 
     private void Margin(double margin)
@@ -207,7 +215,7 @@ internal sealed partial class CssLayout
         _positive = _negative = 0;
     }
 
-    private void Block(CssBlock box, double containingLeft, double containingWidth)
+    private void FlowBlock(CssBlock box, double containingLeft, double containingWidth)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var style = box.Style;
@@ -282,6 +290,15 @@ internal sealed partial class CssLayout
         var slot = Slot();
         Mark(box.Marker, contentLeft);
 
+        // overflow other than visible clips what is inside to the padding box.
+        var clips = style.Overflow != "visible" && box.Image is null;
+        var outerClip = _clip;
+        _clip = clips ? NewClip() : _clip;
+        if (clips && style.Relative)
+        {
+            _containers[^1].Clip = _clip;
+        }
+
         BoxContent(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
         var bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
 
@@ -291,8 +308,15 @@ internal sealed partial class CssLayout
             Restore(start);
             _y = NextPageStart(top);
             frame.Top = _y;
+            _clip = outerClip;
             slot = Slot();
             Mark(box.Marker, contentLeft);
+
+            _clip = clips ? NewClip() : _clip;
+            if (clips && style.Relative)
+            {
+                _containers[^1].Clip = _clip;
+            }
 
             BoxContent(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
             bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
@@ -309,6 +333,13 @@ internal sealed partial class CssLayout
         {
             Use(Page(anchorTop));
             _bookmarks.Add((Page(anchorTop), id, PaperY(anchorTop, Page(anchorTop))));
+        }
+
+        _paddingBox = (borderBoxLeft + borderLeft, frame.Top!.Value + borderTop, borderBoxWidth - borderLeft - borderRight, bottom - borderBottom);
+        if (clips)
+        {
+            SetClip(_clip, _paddingBox);
+            _clip = outerClip;
         }
 
         Paint(slot, style, borderBoxLeft, frame.Top!.Value, borderBoxWidth, bottom);

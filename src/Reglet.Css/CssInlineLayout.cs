@@ -19,6 +19,9 @@ internal enum CssAtomKind
 
     /// <summary>An inline-block, placed on the line like a picture.</summary>
     InlineBlock,
+
+    /// <summary>A box with <c>position: absolute</c> or <c>fixed</c>: no room on the line; the line gives its static position.</summary>
+    OutOfFlow,
 }
 
 /// <summary>The smallest piece of a line: a word, a space, an image, an anchor, an inside list bullet, a break, a float or an inline-block.</summary>
@@ -72,7 +75,7 @@ internal sealed class CssLine
 {
     public List<CssAtom> Atoms { get; } = [];
 
-    /// <summary>Floats met after the line's first content: placed below the line.</summary>
+    /// <summary>Floats and positioned boxes met after the line's first content: placed below the line.</summary>
     public List<CssAtom> Floats { get; } = [];
 
     public double Top { get; set; }
@@ -105,7 +108,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
     public Func<CssBlock, (double Min, double Max)>? OuterIntrinsic { get; set; }
 
     /// <summary>Whether the content holds a float, which needs the lines broken one by one beside it.</summary>
-    public static bool HasFloats(CssBlock block) => block.Inlines!.Any(inline => inline is CssFloatInline);
+    public static bool HasFloats(CssBlock block) => block.Inlines!.Any(inline => inline is CssFloatInline or CssOutOfFlowInline);
 
     /// <summary>The atoms of a block's inline content, for <see cref="Next"/>; an inside marker opens them.</summary>
     public List<CssAtom?> Prepare(CssBlock block, double width, CssMarker? insideMarker) => Atoms(block.Inlines!, width, insideMarker, intrinsic: false);
@@ -173,7 +176,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 return line;
             }
 
-            if (atom.Kind == CssAtomKind.Float)
+            if (atom.Kind is CssAtomKind.Float or CssAtomKind.OutOfFlow)
             {
                 line.Floats.Add(atom);
                 floatSources.Add(index++);
@@ -254,6 +257,11 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 // A float takes its width beside the line, and needs at least its narrowest width.
                 min = Math.Max(min, atom.MinWidth);
                 line += atom.Width;
+                continue;
+            }
+
+            if (atom?.Kind == CssAtomKind.OutOfFlow)
+            {
                 continue;
             }
 
@@ -391,6 +399,9 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 case CssFloatInline floating:
                     var (floatMin, floatMax) = intrinsic && OuterIntrinsic is { } floatWidths ? floatWidths(floating.Box) : (0, 0);
                     atoms.Add(new CssAtom { Kind = CssAtomKind.Float, Style = floating.Style, Span = floating.Span, Box = floating.Box, Width = floatMax, MinWidth = floatMin });
+                    break;
+                case CssOutOfFlowInline positioned:
+                    atoms.Add(new CssAtom { Kind = CssAtomKind.OutOfFlow, Style = positioned.Style, Span = positioned.Span, Box = positioned.Box });
                     break;
                 case CssInlineBlock block:
                     if (intrinsic)

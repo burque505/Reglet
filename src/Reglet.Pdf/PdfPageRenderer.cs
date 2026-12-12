@@ -185,6 +185,27 @@ internal sealed class PdfPageRenderer
     /// <summary>Ends the clipping started by <see cref="BeginClip"/>.</summary>
     public void EndClip() => _content.RestoreState();
 
+    // The offset of the translations in force, which links follow as well.
+    private double _shiftX;
+    private double _shiftY;
+    private readonly Stack<(double X, double Y)> _shifts = new();
+
+    /// <summary>Moves everything drawn until <see cref="EndTranslation"/>, links included (a relatively positioned box).</summary>
+    public void BeginTranslation(double dx, double dy)
+    {
+        _content.SaveState();
+        _content.ConcatMatrix(1, 0, 0, 1, dx, dy);
+        _shifts.Push((_shiftX, _shiftY));
+        (_shiftX, _shiftY) = (_shiftX + dx, _shiftY + dy);
+    }
+
+    /// <summary>Ends the translation started by <see cref="BeginTranslation"/>.</summary>
+    public void EndTranslation()
+    {
+        _content.RestoreState();
+        (_shiftX, _shiftY) = _shifts.Pop();
+    }
+
     private int _sectionCount;
 
     /// <summary>
@@ -1209,7 +1230,7 @@ internal sealed class PdfPageRenderer
 
         var ascent = fontSize * 0.8;
         var descent = fontSize * 0.25;
-        _annotations.Add((target, x1, baseline - descent, x2, baseline + ascent));
+        _annotations.Add((target, x1 + _shiftX, baseline - descent + _shiftY, x2 + _shiftX, baseline + ascent + _shiftY));
     }
 
     public IReadOnlyList<int> Finish()

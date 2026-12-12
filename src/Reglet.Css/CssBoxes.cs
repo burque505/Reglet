@@ -89,6 +89,9 @@ internal sealed record CssImageInline(CssImage Image, CssStyle Style, CssSpan? S
 /// <summary>A float, standing in the inline content where it appears (CSS 2.1 §9.5.1 places it from that line).</summary>
 internal sealed record CssFloatInline(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
+/// <summary>A box with <c>position: absolute</c> or <c>fixed</c>, standing in the content where it appears (its static position).</summary>
+internal sealed record CssOutOfFlowInline(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
+
 /// <summary>An inline-block: a block box laid out on its own and placed on the line like a picture.</summary>
 internal sealed record CssInlineBlock(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
@@ -197,6 +200,16 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return ordinal;
         }
 
+        if (style.OutOfFlow && node.Name is not ("html" or "body"))
+        {
+            if (OwnBox(node, style, depth) is { } positioned)
+            {
+                inlines.Add(new CssOutOfFlowInline(positioned, style, span));
+            }
+
+            return ordinal;
+        }
+
         if (style.Floats && node.Name is not ("html" or "body") && ++_floatCount > MaxFloats)
         {
             warn("HTML to PDF: more than 1,000 floats; the others are laid out in the flow.");
@@ -205,7 +218,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
 
         if (style.Floats && node.Name is not ("html" or "body"))
         {
-            if (Float(node, style, depth) is { } box)
+            if (OwnBox(node, style, depth) is { } box)
             {
                 inlines.Add(new CssFloatInline(box, style, span));
             }
@@ -293,6 +306,12 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return ordinal;
         }
 
+        if (style.Relative)
+        {
+            // shortcut: only block-level boxes are offset.
+            warn("HTML to PDF: a relatively positioned inline element is not offset in this step.");
+        }
+
         Count();
         var link = node.Name == "a" ? Link(node.Attribute("href")) : null;
         var inner = new CssSpan(style, link, span);
@@ -313,8 +332,8 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         return ordinal;
     }
 
-    /// <summary>The box of a float: a block, a picture, or a block holding a table; null for a picture that cannot be read.</summary>
-    private CssBlock? Float(HtmlNode node, CssStyle style, int depth)
+    /// <summary>The box of a float or positioned box: a block, a picture, or a block holding a table; null for a picture that cannot be read.</summary>
+    private CssBlock? OwnBox(HtmlNode node, CssStyle style, int depth)
     {
         if (node.Name == "img")
         {
@@ -325,11 +344,12 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.Display == CssDisplay.Table)
         {
             var box = TableBox(node, style, depth);
-            box.Style.Float = style.Float;
+            (box.Style.Float, box.Style.Position, box.Style.ZIndex) = (style.Float, style.Position, style.ZIndex);
+            Array.Copy(style.Inset, box.Style.Inset, 4);
             return box;
         }
 
-        // A float is a block box whatever its display (CSS 2.1 §9.7); a list item keeps no marker (shortcut).
+        // A float or positioned box is a block box whatever its display (CSS 2.1 §9.7); a list item keeps no marker (shortcut).
         style.Display = CssDisplay.Block;
         return BuildBlock(node, style, depth, null);
     }
@@ -709,11 +729,6 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.DisplayAsBlock is { } display)
         {
             warn($"HTML to PDF: display '{display}' is laid out as a block in this step.");
-        }
-
-        if (style.Position is "absolute" or "fixed" or "relative" or "sticky")
-        {
-            warn($"HTML to PDF: position '{style.Position}' is laid out as static in this step.");
         }
     }
 }

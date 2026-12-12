@@ -174,6 +174,18 @@ internal sealed class CssStyle
 
     public string Position { get; set; } = "static";
 
+    /// <summary>The insets of a positioned box: top, right, bottom, left (auto unless given).</summary>
+    public CssLength[] Inset { get; } = [CssLength.Auto, CssLength.Auto, CssLength.Auto, CssLength.Auto];
+
+    /// <summary>The <c>z-index</c> of a positioned box; null for auto.</summary>
+    public int? ZIndex { get; set; }
+
+    /// <summary>Taken out of the flow (absolute or fixed).</summary>
+    public bool OutOfFlow => Position is "absolute" or "fixed";
+
+    /// <summary>Offset after the layout (relative, and sticky as relative).</summary>
+    public bool Relative => Position is "relative" or "sticky";
+
     /// <summary>none, left, right or both.</summary>
     public string Clear { get; set; } = "none";
 

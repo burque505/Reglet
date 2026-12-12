@@ -32,6 +32,9 @@ internal static class CssChecks
             KeepsTableAuditCases();
             LaysOutFloats();
             KeepsFloatAuditCases();
+            PositionsBoxes();
+            KeepsPositioningAuditCases();
+            ResistsHostilePositioning();
             ResistsHostileFloats();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
             return 0;
@@ -279,10 +282,10 @@ internal static class CssChecks
 
     private static void ReportsWhatItLeavesOut()
     {
-        var (_, result) = Write("<span style='display: flex'>a</span><div style='float: left'>f</div><div style='position: absolute'>p</div><input>");
+        var (_, result) = Write("<span style='display: flex'>a</span><div style='float: left'>f</div><span style='position: relative'>p</span><input>");
         var messages = string.Join("; ", result.Warnings.Select(w => w.Message));
         Require(messages.Contains("'flex'", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
-            && messages.Contains("absolute", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
+            && messages.Contains("relatively positioned inline", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
         Require(result.Warnings.Count == result.Warnings.Distinct().Count(), "each warning once");
     }
 
@@ -719,6 +722,88 @@ internal static class CssChecks
         var rows = string.Concat(Enumerable.Range(0, 6).Select(_ => $"<tr><td style='padding: 0; height: 20pt; width: 150pt; {Black}'></td></tr>"));
         var restarted = Write($"<style>{Square}</style><div style='height: 140pt'></div><div style='float: left; width: 100pt; height: 50pt'></div><table style='break-inside: avoid; border-spacing: 0'>{rows}</table>").Pdf;
         Require(Page(restarted, 2).Is(10, 10, 0, 0, 0), "a restarted table takes the room of its new page");
+    }
+
+    private static void PositionsBoxes()
+    {
+        const string Black = "background: black; color: black";
+
+        // An absolute box stands against its relatively positioned containing block and takes no room in the flow.
+        var absolute = Page(Write($"<style>{Square}</style><div style='position: relative; height: 100pt; margin: 20pt'><div style='position: absolute; right: 10pt; bottom: 10pt; width: 30pt; height: 30pt; {Black}'></div></div><div style='height: 10pt; background: red'></div>").Pdf);
+        Require(absolute.Is(155, 105, 0, 0, 0) && !absolute.Is(125, 105, 0, 0, 0) && !absolute.Is(155, 75, 0, 0, 0), "absolute against its containing block");
+        Require(absolute.Is(100, 145, 255, 0, 0), "an absolute box takes no room");
+
+        // Without a positioned ancestor it stands against the first page; left and right give its width.
+        var page = Page(Write($"<style>{Square}</style><div style='height: 50pt'></div><div style='position: absolute; top: 100pt; left: 20pt; right: 20pt; height: 10pt; {Black}'></div>").Pdf);
+        Require(page.Is(25, 105, 0, 0, 0) && page.Is(175, 105, 0, 0, 0) && !page.Is(15, 105, 0, 0, 0) && !page.Is(185, 105, 0, 0, 0), "against the page, width from left and right");
+
+        // Without insets it stays at its static position; shrink-to-fit without a width.
+        var stat = Page(Write($"<style>{Square} p {{ margin: 0; height: 40pt }}</style><p></p><div style='position: absolute; {Black}'>xx</div><p style='background: red; height: 10pt'></p>").Pdf);
+        Require(stat.Is(2, 45, 0, 0, 0, 40) && !stat.Is(100, 45, 0, 0, 0, 40), "static position, shrink-to-fit");
+
+        // A relatively positioned box moves after the layout; the flow does not.
+        var relative = Page(Write($"<style>{Square} div {{ height: 20pt }}</style><div style='position: relative; left: 50pt; top: 30pt; width: 20pt; {Black}'></div><div style='background: red; width: 20pt'></div>").Pdf);
+        Require(relative.Is(60, 40, 0, 0, 0) && !relative.Is(10, 10, 0, 0, 0) && relative.Is(10, 30, 255, 0, 0), "relative offset");
+
+        // z-index: higher in front, negative behind the flow; tree order for equal ones.
+        var stack = Page(Write($"<style>{Square} i {{ position: absolute; top: 0; width: 50pt; height: 50pt }}</style><div style='height: 100pt; background: lime'></div>"
+            + "<i style='left: 0; background: red; z-index: 2'></i><i style='left: 25pt; background: blue; z-index: 1'></i><i style='left: 100pt; background: black; z-index: -1'></i>").Pdf);
+        Require(stack.Is(40, 10, 255, 0, 0) && stack.Is(60, 10, 0, 0, 255) && stack.Is(120, 10, 0, 255, 0), "z-index order");
+
+        // overflow hidden clips to the padding box; an absolute box inside a relative clipping box is clipped too.
+        var clip = Page(Write($"<style>{Square}</style><div style='overflow: hidden; height: 20pt'><div style='height: 60pt; {Black}'></div></div>"
+            + $"<div style='position: relative; overflow: hidden; height: 20pt; margin-top: 30pt'><div style='position: absolute; top: 0; width: 20pt; height: 80pt; {Black}'></div></div>").Pdf);
+        Require(clip.Is(100, 10, 0, 0, 0) && !clip.Is(100, 30, 0, 0, 0) && clip.Is(10, 60, 0, 0, 0) && !clip.Is(10, 80, 0, 0, 0), "overflow hidden clips");
+
+        // A fixed box stands on every page.
+        var fixedPdf = Write($"<style>{Square}</style><div style='position: fixed; top: 0; right: 0; width: 20pt; height: 20pt; {Black}'></div><div style='height: 500pt'></div>").Pdf;
+        Require(Texts(fixedPdf).Count == 3 && Enumerable.Range(1, 3).All(n => Page(fixedPdf, n).Is(190, 10, 0, 0, 0)), "fixed on every page");
+
+        // A link in a relatively positioned box moves with it.
+        var link = System.Text.Encoding.Latin1.GetString(Write($"<style>{Square} p {{ margin: 0 }}</style><p style='position: relative; left: 100pt'><a href='https://example.com/'>x</a></p>").Pdf);
+        var rect = System.Text.RegularExpressions.Regex.Match(link, @"/Rect\s*\[\s*([\d.]+)");
+        Require(rect.Success && double.Parse(rect.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= 99, "a link moves with its box: " + rect.Value);
+    }
+
+    private static void KeepsPositioningAuditCases()
+    {
+        const string Black = "background: black; color: black";
+
+        // A fixed box inside a fixed box: both on every page.
+        var nested = Write($"<style>{Square}</style><div style='position: fixed; top: 0; left: 0; width: 20pt; height: 20pt; {Black}'><div style='position: fixed; top: 0; right: 0; width: 20pt; height: 20pt; {Black}'></div></div><div style='height: 300pt'></div>").Pdf;
+        Require(Enumerable.Range(1, 2).All(n => Page(nested, n).Is(10, 10, 0, 0, 0) && Page(nested, n).Is(190, 10, 0, 0, 0)), "a fixed box inside a fixed box");
+
+        // Percentage heights against the containing block.
+        var percent = Page(Write($"<style>{Square}</style><div style='position: relative; height: 100pt'><div style='position: absolute; top: 0; left: 0; width: 50%; height: 50%; {Black}'></div></div>").Pdf);
+        Require(percent.Is(50, 45, 0, 0, 0) && !percent.Is(50, 55, 0, 0, 0) && !percent.Is(110, 20, 0, 0, 0), "percentage height of an absolute box");
+
+        // Auto margins centre an absolute box with left, width and right (and top, height and bottom).
+        var centred = Page(Write($"<style>{Square}</style><div style='position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 40pt; height: 40pt; margin: auto; {Black}'></div>").Pdf);
+        Require(centred.Is(100, 100, 0, 0, 0) && !centred.Is(10, 10, 0, 0, 0) && !centred.Is(100, 70, 0, 0, 0), "auto margins centre an absolute box");
+
+        // A sticky box keeps its place.
+        var sticky = Page(Write($"<style>{Square} p {{ margin: 0; height: 20pt }}</style><p style='position: sticky; top: 100pt; {Black}'></p>").Pdf);
+        Require(sticky.Is(10, 10, 0, 0, 0) && !sticky.Is(10, 110, 0, 0, 0), "sticky keeps its place");
+
+        // An absolute box in a repeated table header stands where the header was first laid out.
+        var rows = string.Concat(Enumerable.Range(0, 30).Select(i => $"<tr><td>Row {i}</td></tr>"));
+        var header = Write($"<style>{Square}</style><table><thead><tr><th>H<span style='position: absolute; left: 150pt; width: 10pt; height: 10pt; {Black}'></span></th></tr></thead><tbody>{rows}</tbody></table>").Pdf;
+        Require(Enumerable.Range(0, 30).Any(y => Page(header, 1).Is(155, y, 0, 0, 0)), "an absolute box of a repeated header on the first page");
+    }
+
+    private static void ResistsHostilePositioning()
+    {
+        // Deeply nested positioned and clipping boxes: offsets and clips are applied once per drawing.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var nested = string.Concat(Enumerable.Repeat("<div style='position: relative; left: 1px; overflow: hidden'><div style='position: absolute; top: 1px'>a</div>", 200)) + "x";
+        var texts = string.Concat(Texts(Write(nested).Pdf));
+        Require(texts.Contains('x') && watch.Elapsed < TimeSpan.FromSeconds(10), $"nested positioned boxes: {watch.Elapsed}");
+
+        // Many fixed boxes on many pages: the copies are bounded.
+        watch.Restart();
+        var many = Write(string.Concat(Enumerable.Repeat("<div style='position: fixed; top: 0'>f</div>", 2000)) + "<div style='height: 200000px'></div>");
+        Require(watch.Elapsed < TimeSpan.FromSeconds(30), $"fixed boxes on many pages: {watch.Elapsed}");
+        _ = many;
     }
 
     private static void ResistsHostileFloats()

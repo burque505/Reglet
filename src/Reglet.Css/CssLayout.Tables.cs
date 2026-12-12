@@ -86,6 +86,7 @@ internal sealed partial class CssLayout
         }
 
         Use(EndPage(_y));
+        _paddingBox = (tableLeft, outerTop, width, _y);
         if (box.Id is { Length: > 0 } id)
         {
             Use(Page(outerTop));
@@ -254,10 +255,15 @@ internal sealed partial class CssLayout
         void RepeatHeader()
         {
             var top = _y;
+
+            // The absolute boxes of the header stand where it was first laid out.
+            _repeating++;
             for (var h = 0; h < grid.HeaderRows; h++)
             {
                 _y = Row(frame, h, _y, placed, cellEdges) + frame.SpacingY;
             }
+
+            _repeating--;
 
             if (AtPageStart(top))
             {
