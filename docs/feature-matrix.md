@@ -931,7 +931,7 @@ placed by their offsets; written on the diagram path.
 - [x] Checked: the RTF phase's sample saved as DOC by LibreOffice read back with all its features; refused files; 1500 damaged copies (`DocChecks`); `convert_document` and `read_document` take `.doc`
 - [ ] Not read: list level overrides of the LFO, comment dates, text boxes and shapes other than pictures
 - [x] Checked with a DOC saved by Word for Microsoft 365 (locally: the file carries account data and is not in the repository)
-- [ ] Swift port
+- [x] Swift port
 
 ## EMF and WMF
 
