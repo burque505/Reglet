@@ -86,6 +86,12 @@ internal sealed record CssAnchor(string Name, CssStyle Style, CssSpan? Span) : C
 
 internal sealed record CssImageInline(CssImage Image, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
+/// <summary>A float, standing in the inline content where it appears (CSS 2.1 §9.5.1 places it from that line).</summary>
+internal sealed record CssFloatInline(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
+
+/// <summary>An inline-block: a block box laid out on its own and placed on the line like a picture.</summary>
+internal sealed record CssInlineBlock(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
+
 /// <summary>A picture with its size in points before CSS sizes it.</summary>
 internal sealed record CssImage(byte[] Data, ImageMediaType Type, double Width, double Height);
 
@@ -94,6 +100,10 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
 {
     private readonly ReaderGuard.MediaBudget _media = new();
     private int _boxes;
+
+    // Floats are placed against the others of their context: more than this many stand in the flow (reported).
+    private const int MaxFloats = 1000;
+    private int _floatCount;
     private int _cells;
     private double _rootFontSize = 12;
 
@@ -187,6 +197,38 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return ordinal;
         }
 
+        if (style.Floats && node.Name is not ("html" or "body") && ++_floatCount > MaxFloats)
+        {
+            warn("HTML to PDF: more than 1,000 floats; the others are laid out in the flow.");
+            style.Float = "none";
+        }
+
+        if (style.Floats && node.Name is not ("html" or "body"))
+        {
+            if (Float(node, style, depth) is { } box)
+            {
+                inlines.Add(new CssFloatInline(box, style, span));
+            }
+            else if (node.Name == "img" && node.Attribute("alt") is { Length: > 0 } floatAlt)
+            {
+                inlines.Add(new CssText(floatAlt, style, span));
+            }
+
+            return ordinal;
+        }
+
+        if (style.Display == CssDisplay.InlineBlock && node.Name != "img")
+        {
+            inlines.Add(new CssInlineBlock(BuildBlock(node, style, depth, null), style, span));
+            return ordinal;
+        }
+
+        if (style.Display == CssDisplay.Table && style.InlineTable)
+        {
+            inlines.Add(new CssInlineBlock(TableBox(node, style, depth), style.Inherit(), span));
+            return ordinal;
+        }
+
         if (node.Name == "img")
         {
             var image = Image(node);
@@ -197,7 +239,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                     inlines.Add(new CssText(alt, style, span));
                 }
             }
-            else if (style.Display == CssDisplay.Inline)
+            else if (style.Display is CssDisplay.Inline or CssDisplay.InlineBlock)
             {
                 inlines.Add(new CssImageInline(image, style, span));
             }
@@ -269,6 +311,37 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
 
         return ordinal;
+    }
+
+    /// <summary>The box of a float: a block, a picture, or a block holding a table; null for a picture that cannot be read.</summary>
+    private CssBlock? Float(HtmlNode node, CssStyle style, int depth)
+    {
+        if (node.Name == "img")
+        {
+            Count();
+            return Image(node) is { } image ? new CssBlock(style) { Image = image, Id = node.Attribute("id"), Element = "img" } : null;
+        }
+
+        if (style.Display == CssDisplay.Table)
+        {
+            var box = TableBox(node, style, depth);
+            box.Style.Float = style.Float;
+            return box;
+        }
+
+        // A float is a block box whatever its display (CSS 2.1 §9.7); a list item keeps no marker (shortcut).
+        style.Display = CssDisplay.Block;
+        return BuildBlock(node, style, depth, null);
+    }
+
+    /// <summary>A block holding a table, for a float or inline table: the table keeps its own margins and width inside a box that shrinks to it.</summary>
+    private CssBlock TableBox(HtmlNode node, CssStyle style, int depth)
+    {
+        var wrapper = style.Inherit();
+        wrapper.Display = CssDisplay.Block;
+        var box = new CssBlock(wrapper);
+        box.Children.Add(BuildTable(node, style, depth));
+        return box;
     }
 
     /// <summary>A table and its parts; rows, cells and other content outside their parent get anonymous ones (CSS 2.1 §17.2.1).</summary>
@@ -635,14 +708,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
     {
         if (style.DisplayAsBlock is { } display)
         {
-            warn(display == "inline-table"
-                ? "HTML to PDF: an inline table is laid out as a block-level table in this step."
-                : $"HTML to PDF: display '{display}' is laid out as a block in this step.");
-        }
-
-        if (style.Float is "left" or "right")
-        {
-            warn("HTML to PDF: floats are laid out in the flow in this step.");
+            warn($"HTML to PDF: display '{display}' is laid out as a block in this step.");
         }
 
         if (style.Position is "absolute" or "fixed" or "relative" or "sticky")

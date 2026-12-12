@@ -30,6 +30,9 @@ internal static class CssChecks
             BreaksTablesOverPages();
             ResistsHostileTables();
             KeepsTableAuditCases();
+            LaysOutFloats();
+            KeepsFloatAuditCases();
+            ResistsHostileFloats();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
             return 0;
         }
@@ -276,9 +279,9 @@ internal static class CssChecks
 
     private static void ReportsWhatItLeavesOut()
     {
-        var (_, result) = Write("<span style='display: inline-table'>a</span><div style='float: left'>f</div><div style='position: absolute'>p</div><input>");
+        var (_, result) = Write("<span style='display: flex'>a</span><div style='float: left'>f</div><div style='position: absolute'>p</div><input>");
         var messages = string.Join("; ", result.Warnings.Select(w => w.Message));
-        Require(messages.Contains("inline table", StringComparison.Ordinal) && messages.Contains("floats", StringComparison.Ordinal)
+        Require(messages.Contains("'flex'", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
             && messages.Contains("absolute", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
         Require(result.Warnings.Count == result.Warnings.Distinct().Count(), "each warning once");
     }
@@ -633,6 +636,109 @@ internal static class CssChecks
         // break-before on a row starts a page.
         var forced = Texts(Write("<table><tr><td>One</td></tr><tr style='break-before: page'><td>Two</td></tr></table>").Pdf);
         Require(forced.Count == 2 && forced[1].Contains("Two", StringComparison.Ordinal), "a row breaks before");
+    }
+
+    private static void LaysOutFloats()
+    {
+        const string Black = "background: black; color: black";
+
+        // A left float: the text stands to its right, then under it once it ends.
+        var left = Page(Write($"<style>{Square} p {{ margin: 0; font-size: 10pt; line-height: 10pt }} span {{ {Black} }}</style>"
+            + $"<p><span style='float: left; display: block; width: 50pt; height: 30pt; {Black}'></span><span>x</span><br><span>x</span><br><span>x</span><br><span>x</span></p>").Pdf);
+        Require(left.Is(25, 15, 0, 0, 0) && !left.Is(25, 35, 0, 0, 0, 30), "the float stands at the top left");
+        Require(Enumerable.Range(50, 12).Any(x => left.Is(x, 5, 0, 0, 0, 60)), "the first line beside the float");
+        Require(Enumerable.Range(0, 10).Any(x => left.Is(x, 35, 0, 0, 0, 60)), "the fourth line under the float");
+
+        // A right float stands at the right edge; clear moves a block below it.
+        var right = Page(Write($"<style>{Square}</style><div style='float: right; width: 40pt; height: 40pt; {Black}'></div><div style='clear: right; height: 10pt; {Black}'></div>").Pdf);
+        Require(right.Is(180, 20, 0, 0, 0) && !right.Is(150, 20, 0, 0, 0), "a right float");
+        Require(right.Is(10, 45, 0, 0, 0) && !right.Is(10, 20, 0, 0, 0), "clear moves below it");
+
+        // A box with its own context stands beside the float; a context holds its floats.
+        var beside = Page(Write($"<style>{Square}</style><div style='float: left; width: 50pt; height: 50pt; background: red'></div><div style='overflow: hidden; height: 20pt; {Black}'></div>").Pdf);
+        Require(beside.Is(100, 10, 0, 0, 0) && beside.Is(25, 10, 255, 0, 0), "a box with overflow hidden stands beside the float");
+        var holds = Page(Write($"<style>{Square}</style><div style='display: flow-root; {Black}'><div style='float: left; width: 30pt; height: 60pt; background: red'></div></div>").Pdf);
+        Require(holds.Is(100, 50, 0, 0, 0), "flow-root holds its float");
+        var spills = Page(Write($"<style>{Square}</style><div style='{Black}'><div style='float: left; width: 30pt; height: 60pt; background: red'></div></div>").Pdf);
+        Require(!spills.Is(100, 50, 0, 0, 0), "a plain block does not hold its float");
+
+        // Floats stack beside each other and paint above the backgrounds of the flow.
+        var two = Page(Write($"<style>{Square}</style><div style='float: left; width: 30pt; height: 30pt; background: red'></div><div style='float: left; width: 30pt; height: 30pt; background: blue'></div><div style='height: 50pt; background: lime'></div>").Pdf);
+        Require(two.Is(15, 15, 255, 0, 0) && two.Is(45, 15, 0, 0, 255) && two.Is(100, 15, 0, 255, 0), "floats side by side, above the flow");
+
+        // An inline-block stands on the line; a shrink-to-fit inline-block is as wide as its content.
+        var inline = Page(Write($"<style>{Square} p {{ margin: 0; font-size: 10pt }}</style><p>ab<span style='display: inline-block; width: 30pt; height: 20pt; {Black}'></span>cd</p>").Pdf);
+        var inlineLeft = Enumerable.Range(0, 200).FirstOrDefault(x => inline.Is(x, 15, 0, 0, 0), -1);
+        Require(inlineLeft is > 5 and < 20 && inline.Is(inlineLeft + 28, 15, 0, 0, 0) && !inline.Is(inlineLeft + 33, 15, 0, 0, 0), "an inline-block on the line: " + inlineLeft);
+        var texts = Texts(Write("<p>one <span style='display: inline-block'>two</span> three</p>").Pdf);
+        Require(texts[0].Contains("one", StringComparison.Ordinal) && texts[0].Contains("two", StringComparison.Ordinal) && texts[0].Contains("three", StringComparison.Ordinal), "inline-block text on the line");
+
+        // An inline table stands on the line between the words.
+        var inlineTable = Texts(Write("<div>before <table style='display: inline-table'><tr><td>cell</td></tr></table> after</div>").Pdf);
+        Require(inlineTable[0].Contains("before", StringComparison.Ordinal) && inlineTable[0].IndexOf("cell", StringComparison.Ordinal) > inlineTable[0].IndexOf("before", StringComparison.Ordinal)
+            && !inlineTable[0].Contains("before\ncell", StringComparison.Ordinal), "inline table: " + inlineTable[0]);
+        var tableLine = Page(Write($"<style>{Square} p {{ margin: 0 }}</style><p><span style='{Black}'>xx</span><span style='display: inline-table; border-spacing: 0'><span style='display: table-cell; width: 20pt; height: 20pt; {Black}'></span></span></p>").Pdf);
+        var tableX = Enumerable.Range(0, 200).FirstOrDefault(x => tableLine.Is(x, 3, 0, 0, 0), -1);
+        Require(tableX is > 5 and < 30, "inline table beside the text: " + tableX);
+
+        // align on img and table floats; br clear moves below the floats.
+        var aligned = Page(Write($"<style>{Square}</style><table align='right' style='border-spacing: 0'><tr><td style='padding: 0; width: 40pt; height: 40pt; {Black}'></td></tr></table><p style='margin: 0'>x<br clear='all'><span style='display: inline-block; width: 10pt; height: 10pt; {Black}'></span></p>").Pdf);
+        Require(aligned.Is(180, 20, 0, 0, 0) && aligned.Is(5, 45, 0, 0, 0) && !aligned.Is(5, 30, 0, 0, 0, 60), "table align right floats; br clear");
+
+        // A float between paragraphs stands at the top of the next one; the margins between them do not add up.
+        var between = Page(Write($"<style>{Square} p {{ margin: 20pt 0; height: 10pt; {Black} }}</style><p></p><div style='float: right; width: 20pt; height: 20pt; background: red'></div><p></p>").Pdf);
+        Require(between.Is(10, 55, 0, 0, 0) && !between.Is(10, 65, 0, 0, 0) && between.Is(190, 55, 255, 0, 0) && !between.Is(190, 45, 255, 0, 0), "a float between paragraphs");
+
+        // A line breaks after a hyphen between letters.
+        var hyphen = Texts(Write("<style>@page { size: 75pt 200pt; margin: 0 } body { margin: 0; font-size: 10pt }</style><p>aaaa bbbbbbb-ccccccc</p>").Pdf);
+        Require(hyphen[0].Contains("bbbbbbb-\nccccccc", StringComparison.Ordinal) || hyphen[0].Contains("bbbbbbb-\r\nccccccc", StringComparison.Ordinal), "break after a hyphen: " + hyphen[0]);
+
+        // A float that does not fit on the page moves to the next one.
+        var paged = Write($"<style>@page {{ size: 200pt 200pt; margin: 0 }} body {{ margin: 0 }}</style><div style='height: 150pt'></div><div style='float: left; width: 50pt; height: 100pt; {Black}'></div>").Pdf;
+        Require(Texts(paged).Count == 2 && Page(paged, 2).Is(25, 50, 0, 0, 0), "a float moves to the next page");
+    }
+
+    private static void KeepsFloatAuditCases()
+    {
+        const string Black = "background: black; color: black";
+
+        // An outside marker waits for the item's first line, not for a line inside a float before it.
+        var marker = Page(Write($"<style>{Square} ul {{ margin: 0; padding-left: 20pt; font-size: 10pt; line-height: 10pt }}</style><ul><li><div style='float: left; padding-top: 60pt; width: 60pt'>Float</div>Text</li></ul>").Pdf);
+        bool Bullet(int top) => Enumerable.Range(0, 20).Any(x => Enumerable.Range(top, 10).Any(y => marker.Is(x, y, 0, 0, 0, 60)));
+        Require(Bullet(0) && !Bullet(60), "the marker beside the text, not in the float");
+
+        // An inside marker does not go into the measurement of an inline-block.
+        var inside = Page(Write($"<style>{Square} ul {{ margin: 0; padding: 0; font-size: 10pt; line-height: 10pt }}</style><ul style='list-style-position: inside'><li><span style='display: inline-block'>abc def</span> text</li></ul><div style='height: 5pt; {Black}'></div>").Pdf);
+        Require(inside.Is(100, 12, 0, 0, 0) && !inside.Is(100, 22, 0, 0, 0), "an inside marker and an inline-block: one line");
+
+        // Anchors alone beside a float take no room.
+        var anchors = Page(Write($"<style>{Square} p {{ margin: 0; font-size: 10pt; line-height: 10pt }}</style><div style='float: left; width: 50pt; height: 100pt'></div><p><a name='x'></a></p><p style='{Black}'>after</p>").Pdf);
+        Require(anchors.Is(100, 3, 0, 0, 0), "anchors alone beside a float");
+
+        // A table restarted on the next page takes the room there, no longer beside the float.
+        var rows = string.Concat(Enumerable.Range(0, 6).Select(_ => $"<tr><td style='padding: 0; height: 20pt; width: 150pt; {Black}'></td></tr>"));
+        var restarted = Write($"<style>{Square}</style><div style='height: 140pt'></div><div style='float: left; width: 100pt; height: 50pt'></div><table style='break-inside: avoid; border-spacing: 0'>{rows}</table>").Pdf;
+        Require(Page(restarted, 2).Is(10, 10, 0, 0, 0), "a restarted table takes the room of its new page");
+    }
+
+    private static void ResistsHostileFloats()
+    {
+        // Nested inline-blocks and floats are measured once per box: linear in the depth.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var nested = string.Concat(Enumerable.Repeat("<div style='display: inline-block; padding: 1px'>", 60)) + "x"
+            + string.Concat(Enumerable.Repeat("<div style='float: left; padding: 1px'>", 60)) + "y";
+        var texts = string.Concat(Texts(Write(nested).Pdf));
+        Require(texts.Contains('x') && texts.Contains('y') && watch.Elapsed < TimeSpan.FromSeconds(10), $"nested inline-blocks and floats: {watch.Elapsed}");
+
+        // Many floats: at most 1,000 float (reported), the others stand in the flow; time stays linear.
+        watch.Restart();
+        var many = Write("<style>i { float: left; width: 10px; height: 10px; background: red }</style>" + string.Concat(Enumerable.Repeat("<i></i>", 30000)));
+        Require(many.Result.Warnings.Any(w => w.Message.Contains("1,000 floats", StringComparison.Ordinal)) && watch.Elapsed < TimeSpan.FromSeconds(10), $"30000 floats: {watch.Elapsed}");
+
+        // Many blocks after a float: each checks its context's lowest float bottom, not every float.
+        watch.Restart();
+        var blocks = string.Concat(Enumerable.Repeat("<i></i>", 1000)) + string.Concat(Enumerable.Repeat("<p style='clear: left'>x</p>", 5000));
+        Require(Texts(Write("<style>i { float: left; width: 1px; height: 1px }</style>" + blocks).Pdf).Count > 1 && watch.Elapsed < TimeSpan.FromSeconds(15), $"blocks after floats: {watch.Elapsed}");
     }
 
     private sealed class Picture(PdfPageImage image)

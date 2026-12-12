@@ -22,9 +22,10 @@ internal sealed partial class CssLayout
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
     // CSS 2.1 Appendix E without positioned boxes: the page background, then the backgrounds and borders of all blocks
-    // in tree order (each group filled once its box's height is known), then the content (text, images, markers).
+    // in tree order (each group filled once its box's height is known), then those of floats and inline-blocks and
+    // what is inside them (layer 1), then the content (text, images, markers).
     private readonly List<CssOperation> _canvas = [];
-    private readonly List<List<CssOperation>> _backgrounds = [];
+    private readonly List<(int Layer, List<CssOperation> Operations)> _backgrounds = [];
     private readonly List<CssOperation> _content = [];
     private readonly List<(int Page, string Name, double Y)> _bookmarks = [];
     private readonly List<Frame> _waiting = [];
@@ -59,7 +60,10 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>The drawings in painting order.</summary>
-    public IEnumerable<CssOperation> Operations => _canvas.Concat(_backgrounds.SelectMany(group => group)).Concat(_content);
+    public IEnumerable<CssOperation> Operations => _canvas
+        .Concat(_backgrounds.Where(group => group.Layer == 0).SelectMany(group => group.Operations))
+        .Concat(_backgrounds.Where(group => group.Layer == 1).SelectMany(group => group.Operations))
+        .Concat(_content);
 
     public IReadOnlyList<(int Page, string Name, double Y)> Bookmarks => _bookmarks;
 
@@ -72,9 +76,10 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
-    private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside);
+    private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside,
+        int Floats);
 
-    private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker);
+    private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count);
 
     private void Restore(Snapshot snapshot)
     {
@@ -86,13 +91,20 @@ internal sealed partial class CssLayout
         _markers.AddRange(snapshot.Markers);
         _insideMarker = snapshot.Inside;
         _positive = _negative = 0;
+        _floats.Truncate(snapshot.Floats);
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
     public void Layout(CssBlock root, double left, double width)
     {
+        _inline.InlineBlockSize = InlineBlockSize;
+        _inline.OuterIntrinsic = OuterIntrinsic;
         Block(root, left, width);
         Resolve();
+
+        // The page holds the floats that reach below the content.
+        _y = Math.Max(_y, FloatBottom("both"));
+        Use(EndPage(_y));
     }
 
     private int Page(double y) => Math.Max(0, (int)Math.Floor((y + Epsilon) / _pageHeight));
@@ -126,7 +138,7 @@ internal sealed partial class CssLayout
     private List<CssOperation> Slot()
     {
         var slot = new List<CssOperation>();
-        _backgrounds.Add(slot);
+        _backgrounds.Add((_layer, slot));
         return slot;
     }
 
@@ -204,9 +216,25 @@ internal sealed partial class CssLayout
             ForcedBreak();
         }
 
+        if (style.Clear != "none" && FloatBottom(style.Clear) > _y + Epsilon)
+        {
+            // Clearance: the box starts below the floats (shortcut: its top margin is taken into the clearance).
+            Resolve();
+            _y = Math.Max(_y, FloatBottom(style.Clear));
+        }
+
+        (double Left, double Width)? room = null;
+        if ((box.Table is not null || box.Image is not null || style.OwnContext) && FloatBottom("both") > _y + Math.Max(0, _positive) + Epsilon)
+        {
+            // A table, picture or box with its own context does not overlap floats: it stands beside them or below.
+            Resolve();
+            room = (containingLeft, containingWidth);
+            (containingLeft, containingWidth) = Beside(Needed(box, containingWidth), containingLeft, containingWidth);
+        }
+
         if (box.Table is not null)
         {
-            Table(box, containingLeft, containingWidth);
+            Table(box, containingLeft, containingWidth, room);
             return;
         }
 
@@ -254,7 +282,7 @@ internal sealed partial class CssLayout
         var slot = Slot();
         Mark(box.Marker, contentLeft);
 
-        Content(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
+        BoxContent(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
         var bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
 
         if (style.AvoidBreakInside && frame.Top is { } top && Page(top) != EndPage(bottom) && bottom - top <= _pageHeight && !AtPageStart(top))
@@ -266,7 +294,7 @@ internal sealed partial class CssLayout
             slot = Slot();
             Mark(box.Marker, contentLeft);
 
-            Content(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
+            BoxContent(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
             bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
         }
 
@@ -359,6 +387,18 @@ internal sealed partial class CssLayout
         return new Frame();
     }
 
+    private void BoxContent(CssBlock box, double contentLeft, double contentWidth, double imageHeight, double topEdge)
+    {
+        if (box.Style.OwnContext)
+        {
+            OwnContext(box, contentLeft, contentWidth, imageHeight, topEdge);
+        }
+        else
+        {
+            Content(box, contentLeft, contentWidth, imageHeight, topEdge);
+        }
+    }
+
     private void Content(CssBlock box, double contentLeft, double contentWidth, double imageHeight, double topEdge)
     {
         _y += topEdge;
@@ -433,6 +473,12 @@ internal sealed partial class CssLayout
 
     private void Lines(CssBlock box, double contentLeft, double contentWidth)
     {
+        if (CssInlineLayout.HasFloats(box) || FloatBottom("both") > _y + Math.Max(0, _positive) + Epsilon)
+        {
+            FloatLines(box, contentLeft, contentWidth);
+            return;
+        }
+
         var inside = _insideMarker;
         var lines = _inline.Lines(box, contentWidth, inside, _cancellationToken);
         if (lines.Count > 0)
@@ -598,12 +644,19 @@ internal sealed partial class CssLayout
             {
                 DrawBullet(page, atom.Text, atom.Style, atom.X, pdfBaseline);
             }
+            else if (atom.Kind == CssAtomKind.InlineBlock && _measuring == 0)
+            {
+                LayoutInlineBlock(atom, baseline);
+            }
         }
 
         if (!hidden)
         {
             DrawText(line, page, pdfBaseline);
         }
+
+        _firstBaseline ??= baseline;
+        _lastBaseline = baseline;
     }
 
     /// <summary>The words and spaces of a line as runs of one style, with their decorations.</summary>

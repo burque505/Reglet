@@ -237,9 +237,6 @@ internal static class CssCascade
                     Add("margin-left", "auto");
                     Add("margin-right", "auto");
                     break;
-                case "right":
-                    Add("margin-left", "auto");
-                    break;
             }
         }
 
@@ -302,6 +299,32 @@ internal static class CssCascade
                 "I" => "upper-roman",
                 _ => type.ToLowerInvariant(),
             });
+        }
+
+        // align left or right makes a picture or table float; br clear moves below the floats.
+        if (element.Name is "img" or "table" && element.Attribute("align")?.Trim().ToLowerInvariant() is "left" or "right")
+        {
+            Add("float", element.Attribute("align")!.Trim().ToLowerInvariant());
+        }
+
+        if (element.Name == "img")
+        {
+            if (Pixels(element.Attribute("hspace")) is { } hspace)
+            {
+                Add("margin-left", hspace);
+                Add("margin-right", hspace);
+            }
+
+            if (Pixels(element.Attribute("vspace")) is { } vspace)
+            {
+                Add("margin-top", vspace);
+                Add("margin-bottom", vspace);
+            }
+        }
+
+        if (element.Name == "br" && element.Attribute("clear")?.Trim().ToLowerInvariant() is { } clear)
+        {
+            Add("clear", clear is "all" ? "both" : clear);
         }
 
         if (element.Name == "body" && element.Attribute("text") is { } text)
@@ -575,6 +598,20 @@ internal static class CssCascade
             case "float":
                 style.Float = keyword;
                 break;
+            case "clear":
+                if (keyword is "none" or "left" or "right" or "both")
+                {
+                    style.Clear = keyword;
+                }
+
+                break;
+            case "overflow" or "overflow-x" or "overflow-y":
+                if (keyword is "visible" or "hidden" or "clip" or "scroll" or "auto")
+                {
+                    style.Overflow = keyword == "visible" && property != "overflow" ? style.Overflow : keyword;
+                }
+
+                break;
             case "position":
                 style.Position = keyword;
                 break;
@@ -610,7 +647,10 @@ internal static class CssCascade
             case "margin-top" or "margin-right" or "margin-bottom" or "margin-left": style.Margin[Side(property)] = source.Margin[Side(property)]; break;
             case "padding-top" or "padding-right" or "padding-bottom" or "padding-left": style.Padding[Side(property)] = source.Padding[Side(property)]; break;
             case "list-style-type": style.ListStyleType = source.ListStyleType; break;
-            case "display": style.Display = source.Display; break;
+            case "display": (style.Display, style.FlowRoot, style.InlineTable) = (source.Display, source.FlowRoot, source.InlineTable); break;
+            case "float": style.Float = source.Float; break;
+            case "clear": style.Clear = source.Clear; break;
+            case "overflow" or "overflow-x" or "overflow-y": style.Overflow = source.Overflow; break;
             case "visibility": style.Hidden = source.Hidden; break;
             case "text-transform": style.TextTransform = source.TextTransform; break;
             case "vertical-align": (style.VerticalAlign, style.BaselineShift) = (source.VerticalAlign, source.BaselineShift); break;
@@ -633,13 +673,19 @@ internal static class CssCascade
     private static void Display(CssStyle style, string keyword, Action<string> warn)
     {
         style.DisplayAsBlock = null;
+        style.FlowRoot = false;
+        style.InlineTable = false;
         switch (keyword)
         {
             case "none":
                 style.Display = CssDisplay.None;
                 break;
-            case "block" or "flow-root":
+            case "block":
                 style.Display = CssDisplay.Block;
+                break;
+            case "flow-root":
+                style.Display = CssDisplay.Block;
+                style.FlowRoot = true;
                 break;
             case "inline" or "contents":
                 style.Display = CssDisplay.Inline;
@@ -651,9 +697,8 @@ internal static class CssCascade
                 style.Display = CssDisplay.Table;
                 break;
             case "inline-table":
-                // shortcut: a block-level table until inline-block (10c) exists.
                 style.Display = CssDisplay.Table;
-                style.DisplayAsBlock = keyword;
+                style.InlineTable = true;
                 break;
             case "table-row-group":
                 style.Display = CssDisplay.TableRowGroup;
@@ -679,8 +724,11 @@ internal static class CssCascade
             case "table-column-group":
                 style.Display = CssDisplay.TableColumnGroup;
                 break;
-            case "inline-block" or "flex" or "inline-flex" or "grid" or "inline-grid":
-                // shortcut: laid out as blocks until inline-block (10c) exists; flex and grid stay out.
+            case "inline-block":
+                style.Display = CssDisplay.InlineBlock;
+                break;
+            case "flex" or "inline-flex" or "grid" or "inline-grid":
+                // shortcut: flex and grid containers are laid out as blocks.
                 style.Display = CssDisplay.Block;
                 style.DisplayAsBlock = keyword;
                 break;

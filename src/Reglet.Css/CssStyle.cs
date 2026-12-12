@@ -15,6 +15,7 @@ internal enum CssDisplay
     TableCaption,
     TableColumn,
     TableColumnGroup,
+    InlineBlock,
 }
 
 internal enum CssWhiteSpace
@@ -172,6 +173,24 @@ internal sealed class CssStyle
     public string Float { get; set; } = "none";
 
     public string Position { get; set; } = "static";
+
+    /// <summary>none, left, right or both.</summary>
+    public string Clear { get; set; } = "none";
+
+    /// <summary>The keyword of <c>overflow</c>: anything but visible makes the box a block formatting context.</summary>
+    public string Overflow { get; set; } = "visible";
+
+    /// <summary><c>display: flow-root</c>: a block that is a block formatting context.</summary>
+    public bool FlowRoot { get; set; }
+
+    /// <summary><c>display: inline-table</c>: a table standing on the line like an inline-block.</summary>
+    public bool InlineTable { get; set; }
+
+    /// <summary>Floats to the left or right (positioned boxes do not float).</summary>
+    public bool Floats => Float is "left" or "right" && Position is not ("absolute" or "fixed");
+
+    /// <summary>Lays out its content in a block formatting context of its own, which holds the floats inside it.</summary>
+    public bool OwnContext => Overflow != "visible" || FlowRoot;
 
     /// <summary>The keyword of <c>vertical-align</c>, for table cells (top, middle, bottom; the others stand at the top).</summary>
     public string VerticalAlign { get; set; } = "baseline";

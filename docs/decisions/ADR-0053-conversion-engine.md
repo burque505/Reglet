@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a and 10b done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10c done).
 
 ## Context
 
@@ -1041,6 +1041,53 @@ model that is already there.
   repeated headers; every word on the same page, across within 0.5 pt, down within 3.7 pt (the line height of the
   standard fonts, as in 10a). Taken from it: a cell spanning rows stands in their middle, as Chrome puts it. Tried and
   left: rounding ascent, descent and gap to whole pixels as Chrome does brought one document closer and two further.
+
+### Step 10c (2026-12-12)
+
+- **Boxes:** `float: left|right` makes a block box whatever its display (CSS 2.1 §9.7), standing in the inline content
+  where it appears; `align="left|right"` on `img` and `table` floats them (HTML 4; a right table no longer takes auto
+  margins), `hspace`/`vspace` become margins, `<br clear>` gives `clear`. `display: inline-block` and `inline-table` stand
+  on the line like a picture; `flow-root` and `overflow` other than visible make a block formatting context. Floats on
+  `html` and `body` and floats of positioned boxes do not float. A floating list item keeps no marker (shortcut).
+- **Contexts:** each block formatting context (the page, a table cell, a float, an inline-block, a box with its own
+  context) keeps the floats placed in it, in flow coordinates; a plain block does not hold its floats (they reach out
+  below it, as in CSS), a context does, and the page grows to hold the last one.
+- **Placing (§9.5.1):** a float stands as high as it fits, not above an earlier float, at the left or right of what the
+  floats before it leave free, else lower at the next float bottom; `clear` on a float moves it below those of its side.
+  A float that fits on a page and would cross a page break moves to the next page whole (as a picture). Decided: a float
+  met before the first content of a line stands at that line's top; one met after it at the next line's top (Chrome puts
+  it on the current line when it still fits beside it: shortcut).
+- **Lines beside floats:** the line breaking became a line-by-line `Next` (atoms up to the last break opportunity before
+  the one that does not fit), used by the block of a fixed width as before and by the lines beside floats, which take
+  the width free at their height (judged with the block's strut). A line whose first piece does not fit beside the
+  floats goes below them; a `clear` on a `br` moves the next line below the floats. Shortcut: orphans and widows do not
+  apply to lines beside floats.
+- **Beside floats:** a table, a picture and a box with its own context do not overlap floats: they stand beside them in
+  the room left (shrinking an auto width) or below them when their narrowest width does not fit. `clear` on a block
+  moves it below the floats of that side (shortcut: its top margin is taken into the clearance).
+- **Widths and heights:** a float or inline-block without a width shrinks to fit (§10.3.5: its max-content width, at
+  most the room, at least its min-content width); its height comes from laying out its content once at that width,
+  kept per box and width, so nested ones are measured once and drawn once (inside a measurement, floats are only placed
+  and inline-blocks not drawn). An inline-block's baseline is its last line's, an inline table's its first row's, the
+  bottom margin edge without a line or with `overflow` other than visible (§10.8.1). In the widths of what holds them,
+  a float or inline-block counts with its margin box.
+- **Painting (Appendix E):** backgrounds and borders of floats and inline-blocks, and of everything inside them, paint
+  above those of the blocks in the flow and below all text.
+- **Compared with Chrome** (a page with a left float in a paragraph, a right float between paragraphs, a box with
+  `overflow: hidden` beside it, `clear`, inline-blocks with and without text, `<br clear>` and a right-aligned table,
+  printed by Chrome headless on the same paper): every float, inline-block and line beside a float within 2 pt across;
+  down the known drift of the line height of the standard fonts (10a). Taken from it: floats in a block of their own
+  stand below the margins waiting above, which then collapse with the next block (they had added up); a line breaks
+  after a hyphen that follows a letter (UAX #14), which the inline layout of 10a lacked. Left: Chrome fits a word that
+  ends a pixel past the line where Reglet breaks before it.
+- **Audit** (an independent review, five findings shown with a probe, all fixed with a check each; the line breaking
+  rendered ten documents the same as before): every float was compared with all others of its context, on every line
+  and block, so 100,000 floats took 58 s (now at most 1,000 floats, the others in the flow and reported, and each context
+  keeps its lowest float bottom per side, so a block beside no float checks nothing: 0.8 s); an outside list marker was
+  drawn in a float at the start of the item, and an inside marker went into the measurement of an inline-block (both
+  now wait for the flow's next line); anchors alone beside a float took a line's height; a table restarted on the next
+  page kept the narrow room it had beside a float. Left as before this step: lengths are not cut for a float either
+  (`height: 1e308pt` runs long as on any block), and a line taller than a page is drawn off it.
 
 ## Consequences
 

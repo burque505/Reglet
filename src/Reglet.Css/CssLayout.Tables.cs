@@ -31,7 +31,12 @@ internal sealed partial class CssLayout
         public List<CssGridCell> Pending { get; } = [];
     }
 
-    private void Table(CssBlock box, double containingLeft, double containingWidth)
+    /// <param name="box">The table's box.</param>
+    /// <param name="containingLeft">The left edge of the room it stands in.</param>
+    /// <param name="containingWidth">The width of that room.</param>
+    /// <param name="room">The containing block before floats narrowed it, to measure the room again on a new page.</param>
+    /// <param name="restarted">Laid out again at the top of a page: the margin above was dropped at the break.</param>
+    private void Table(CssBlock box, double containingLeft, double containingWidth, (double Left, double Width)? room = null, bool restarted = false)
     {
         var style = box.Style;
         var grid = _sizing.Grid(box, out var outer);
@@ -50,8 +55,12 @@ internal sealed partial class CssLayout
         var tableLeft = containingLeft + marginLeft;
 
         // A table's margins collapse with its siblings', never with its content.
-        Margin(style.Margin[0].Resolve(containingWidth));
-        Resolve();
+        if (!restarted)
+        {
+            Margin(style.Margin[0].Resolve(containingWidth));
+            Resolve();
+        }
+
         var outerTop = _y;
         var state = Save();
 
@@ -62,6 +71,17 @@ internal sealed partial class CssLayout
         {
             Restore(state);
             outerTop = _y = NextPageStart(outerTop);
+            if (room is { } before)
+            {
+                // Beside floats the table was narrower: on the new page it takes the room there.
+                var (roomLeft, roomWidth) = Beside(Needed(box, before.Width), before.Left, before.Width);
+                if (Math.Abs(roomLeft - containingLeft) > Epsilon || Math.Abs(roomWidth - containingWidth) > Epsilon)
+                {
+                    Table(box, roomLeft, roomWidth, before, restarted: true);
+                    return;
+                }
+            }
+
             TableBody(box, outer, tableLeft, width, columns, containingWidth, outerTop, mayRestart: false);
         }
 
@@ -392,20 +412,8 @@ internal sealed partial class CssLayout
     /// <summary>The content of a cell, a block formatting context: margins inside it stay inside. Returns its height.</summary>
     private double LayoutCell(CssBlock block, double left, double width, double top)
     {
-        var (positive, negative, breakPending) = (_positive, _negative, _breakPending);
-        var waiting = _waiting.ToList();
-        _waiting.Clear();
-        _positive = _negative = 0;
-        _breakPending = false;
-        _cellDepth++;
-        _y = top;
-        Content(block, left, width, 0, 0);
-        Resolve();
-        _cellDepth--;
-        var height = Math.Max(0, _y - top);
-        _waiting.Clear();
-        _waiting.AddRange(waiting);
-        (_positive, _negative, _breakPending) = (positive, negative, breakPending);
+        var height = Contained(block, left, width, top);
+        _y = top + height;
         if (block.Id is { Length: > 0 } id)
         {
             Use(Page(top));

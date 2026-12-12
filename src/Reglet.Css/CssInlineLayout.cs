@@ -10,9 +10,18 @@ internal enum CssAtomKind
     Image,
     Anchor,
     Bullet,
+
+    /// <summary>A forced line break (<c>br</c>), which may clear floats.</summary>
+    Break,
+
+    /// <summary>A float met in the text: it takes no room on the line and is placed by the block layout.</summary>
+    Float,
+
+    /// <summary>An inline-block, placed on the line like a picture.</summary>
+    InlineBlock,
 }
 
-/// <summary>The smallest piece of a line: a word, a space, an image, an anchor or an inside list bullet.</summary>
+/// <summary>The smallest piece of a line: a word, a space, an image, an anchor, an inside list bullet, a break, a float or an inline-block.</summary>
 internal sealed class CssAtom
 {
     public required CssAtomKind Kind { get; init; }
@@ -26,6 +35,9 @@ internal sealed class CssAtom
     public PdfFontHandle? Font { get; init; }
 
     public double Width { get; set; }
+
+    /// <summary>For measuring only: the narrowest width of a float or inline-block.</summary>
+    public double MinWidth { get; init; }
 
     /// <summary>Height above the baseline the atom takes in the line (with half the leading and its shift).</summary>
     public double Top { get; init; }
@@ -43,6 +55,12 @@ internal sealed class CssAtom
 
     public double ImageHeight { get; init; }
 
+    /// <summary>The width of the line an inline-block was sized on (its percentages resolve against it).</summary>
+    public double Containing { get; init; }
+
+    /// <summary>The box of a float or an inline-block.</summary>
+    public CssBlock? Box { get; init; }
+
     /// <summary>Set when the line is placed: the left edge, and the extra width of a justified space.</summary>
     public double X { get; set; }
 
@@ -54,6 +72,9 @@ internal sealed class CssLine
 {
     public List<CssAtom> Atoms { get; } = [];
 
+    /// <summary>Floats met after the line's first content: placed below the line.</summary>
+    public List<CssAtom> Floats { get; } = [];
+
     public double Top { get; set; }
 
     public double Bottom { get; set; }
@@ -64,6 +85,12 @@ internal sealed class CssLine
     public double Left { get; set; }
 
     public bool Forced { get; set; }
+
+    /// <summary>The <c>clear</c> of the forced break that ends the line.</summary>
+    public string Clear { get; set; } = "none";
+
+    /// <summary>Holds more than anchors.</summary>
+    public bool HasContent { get; set; }
 }
 
 /// <summary>Breaks the inline content of a block into lines (CSS 2.1 §9.4.2, §10.8, §16).</summary>
@@ -71,87 +98,41 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
 {
     private const double BulletSize = 0.35;
 
+    /// <summary>The outer width and height of an inline-block on a line of the given width (set by the block layout).</summary>
+    public Func<CssBlock, double, (double Width, double Height, double Ascent)>? InlineBlockSize { get; set; }
+
+    /// <summary>The narrowest and widest outer width of a float or inline-block (set by the block layout).</summary>
+    public Func<CssBlock, (double Min, double Max)>? OuterIntrinsic { get; set; }
+
+    /// <summary>Whether the content holds a float, which needs the lines broken one by one beside it.</summary>
+    public static bool HasFloats(CssBlock block) => block.Inlines!.Any(inline => inline is CssFloatInline);
+
+    /// <summary>The atoms of a block's inline content, for <see cref="Next"/>; an inside marker opens them.</summary>
+    public List<CssAtom?> Prepare(CssBlock block, double width, CssMarker? insideMarker) => Atoms(block.Inlines!, width, insideMarker, intrinsic: false);
+
     /// <summary>The lines of a block of width <paramref name="width"/>; an inside marker opens the first line.</summary>
     public List<CssLine> Lines(CssBlock block, double width, CssMarker? insideMarker, CancellationToken cancellationToken)
     {
-        var atoms = Atoms(block.Inlines!, width, insideMarker);
+        var atoms = Prepare(block, width, insideMarker);
         var indent = block.Style.TextIndent.Resolve(width);
         var lines = new List<CssLine>();
-        var line = new CssLine();
-        var lastBreak = -1;
+        var index = 0;
 
-        // The width of the line's atoms, and whether it holds more than anchors.
-        var lineWidth = 0.0;
-        var hasContent = false;
-
-        void Finish(bool forced)
+        // The first line is narrower by the indent.
+        while (Next(atoms, ref index, lines.Count == 0 ? width - indent : width) is { } line)
         {
-            line.Forced = forced;
+            if (!line.Forced && !line.HasContent && lines.Count > 0)
+            {
+                // Anchors after the last content stand on the last line.
+                lines[^1].Atoms.AddRange(line.Atoms);
+                continue;
+            }
+
             lines.Add(line);
-            line = new CssLine();
-            lastBreak = -1;
-            lineWidth = 0;
-            hasContent = false;
             if ((lines.Count & 255) == 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
-        }
-
-        void Add(CssAtom atom)
-        {
-            line.Atoms.Add(atom);
-            lineWidth += atom.Width;
-            hasContent |= atom.Kind != CssAtomKind.Anchor;
-        }
-
-        foreach (var atom in atoms)
-        {
-            if (atom is null)
-            {
-                Finish(forced: true);
-                continue;
-            }
-
-            if (atom.Kind == CssAtomKind.Space && atom.Collapsible && !hasContent)
-            {
-                continue;
-            }
-
-            // The first line is narrower by the indent.
-            var limit = lines.Count == 0 ? width - indent : width;
-            if (atom.Kind is CssAtomKind.Word or CssAtomKind.Image && lastBreak >= 0 && lineWidth + atom.Width > limit + 1e-6)
-            {
-                var rest = line.Atoms.GetRange(lastBreak + 1, line.Atoms.Count - lastBreak - 1);
-                line.Atoms.RemoveRange(lastBreak + 1, rest.Count);
-                Finish(forced: false);
-                foreach (var item in rest.SkipWhile(item => item.Kind == CssAtomKind.Space && item.Collapsible))
-                {
-                    Add(item);
-                }
-
-                lastBreak = line.Atoms.FindLastIndex(item => item.BreakAfter);
-            }
-
-            if (atom.Kind == CssAtomKind.Image && atom.Style.Wraps && line.Atoms.Count > 0 && line.Atoms[^1].Kind != CssAtomKind.Space)
-            {
-                lastBreak = line.Atoms.Count - 1;
-            }
-
-            Add(atom);
-            if (atom.BreakAfter)
-            {
-                lastBreak = line.Atoms.Count - 1;
-            }
-        }
-
-        if (hasContent || line.Atoms.Count > 0 && lines.Count == 0)
-        {
-            Finish(forced: false);
-        }
-        else if (line.Atoms.Count > 0)
-        {
-            lines[^1].Atoms.AddRange(line.Atoms);
         }
 
         // A block whose content collapsed to nothing has no line box (only anchors keep one to stand at).
@@ -161,25 +142,100 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
             return lines[0].Atoms.Count == 0 ? [] : lines;
         }
 
-        var strut = Strut(block.Style);
         for (var i = 0; i < lines.Count; i++)
         {
-            var current = lines[i];
-            current.Top = strut.Top;
-            current.Bottom = strut.Bottom;
-            foreach (var atom in current.Atoms)
-            {
-                if (atom.Kind != CssAtomKind.Anchor)
-                {
-                    current.Top = Math.Max(current.Top, atom.Top);
-                    current.Bottom = Math.Max(current.Bottom, atom.Bottom);
-                }
-            }
-
-            Align(current, block.Style, width, first: i == 0, last: i == lines.Count - 1);
+            Place(lines[i], block.Style, width, first: i == 0, last: i == lines.Count - 1);
         }
 
         return lines;
+    }
+
+    /// <summary>
+    /// The next line from <paramref name="index"/> on, at most <paramref name="limit"/> wide: up to the last break
+    /// opportunity before an atom that does not fit, or a forced break. Null when nothing is left. Floats met on the way
+    /// go to the line's <see cref="CssLine.Floats"/>; the caller places those that come before any content first.
+    /// </summary>
+    public CssLine? Next(List<CssAtom?> atoms, ref int index, double limit)
+    {
+        var line = new CssLine();
+        var sources = new List<int>();
+        var floatSources = new List<int>();
+        var lastBreak = -1;
+        var lineWidth = 0.0;
+        while (index < atoms.Count)
+        {
+            var atom = atoms[index];
+            if (atom is null || atom.Kind == CssAtomKind.Break)
+            {
+                line.Forced = true;
+                line.Clear = atom?.Style.Clear ?? "none";
+                index++;
+                return line;
+            }
+
+            if (atom.Kind == CssAtomKind.Float)
+            {
+                line.Floats.Add(atom);
+                floatSources.Add(index++);
+                continue;
+            }
+
+            if (atom.Kind == CssAtomKind.Space && atom.Collapsible && !line.HasContent)
+            {
+                index++;
+                continue;
+            }
+
+            if (atom.Kind is CssAtomKind.Word or CssAtomKind.Image or CssAtomKind.InlineBlock && lastBreak >= 0 && lineWidth + atom.Width > limit + 1e-6)
+            {
+                // The atoms after the last break opportunity go to the next line, with the floats met among them.
+                var from = lastBreak + 1 < line.Atoms.Count ? sources[lastBreak + 1] : index;
+                line.Atoms.RemoveRange(lastBreak + 1, line.Atoms.Count - lastBreak - 1);
+                for (var i = floatSources.Count - 1; i >= 0 && floatSources[i] >= from; i--)
+                {
+                    line.Floats.RemoveAt(i);
+                }
+
+                index = from;
+                return line;
+            }
+
+            if (atom.Kind is CssAtomKind.Image or CssAtomKind.InlineBlock && atom.Style.Wraps && line.Atoms.Count > 0 && line.Atoms[^1].Kind != CssAtomKind.Space)
+            {
+                lastBreak = line.Atoms.Count - 1;
+            }
+
+            line.Atoms.Add(atom);
+            sources.Add(index);
+            lineWidth += atom.Width;
+            line.HasContent |= atom.Kind != CssAtomKind.Anchor;
+            if (atom.BreakAfter)
+            {
+                lastBreak = line.Atoms.Count - 1;
+            }
+
+            index++;
+        }
+
+        return line.Atoms.Count > 0 || line.Floats.Count > 0 ? line : null;
+    }
+
+    /// <summary>A line's height from its atoms and the block's strut, and its alignment in a width.</summary>
+    public void Place(CssLine line, CssStyle style, double width, bool first, bool last)
+    {
+        var strut = Strut(style);
+        line.Top = strut.Top;
+        line.Bottom = strut.Bottom;
+        foreach (var atom in line.Atoms)
+        {
+            if (atom.Kind != CssAtomKind.Anchor)
+            {
+                line.Top = Math.Max(line.Top, atom.Top);
+                line.Bottom = Math.Max(line.Bottom, atom.Bottom);
+            }
+        }
+
+        Align(line, style, width, first, last);
     }
 
     /// <summary>
@@ -188,12 +244,20 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
     /// </summary>
     public (double Min, double Max) Intrinsic(CssBlock block)
     {
-        var atoms = Atoms(block.Inlines!, 0, null);
+        var atoms = Atoms(block.Inlines!, 0, null, intrinsic: true);
         var indent = block.Style.TextIndent.Kind == CssLengthKind.Points ? block.Style.TextIndent.Value : 0;
         double min = 0, max = 0, piece = 0, line = indent, hanging = 0;
         foreach (var atom in atoms)
         {
-            if (atom is null)
+            if (atom?.Kind == CssAtomKind.Float)
+            {
+                // A float takes its width beside the line, and needs at least its narrowest width.
+                min = Math.Max(min, atom.MinWidth);
+                line += atom.Width;
+                continue;
+            }
+
+            if (atom is null || atom.Kind == CssAtomKind.Break)
             {
                 min = Math.Max(min, piece);
                 max = Math.Max(max, line - hanging);
@@ -206,10 +270,19 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 continue;
             }
 
-            if (atom.Kind == CssAtomKind.Image && atom.Style.Wraps && piece > 0)
+            if (atom.Kind is CssAtomKind.Image or CssAtomKind.InlineBlock && atom.Style.Wraps && piece > 0)
             {
                 min = Math.Max(min, piece);
                 piece = 0;
+            }
+
+            if (atom.Kind == CssAtomKind.InlineBlock)
+            {
+                // Its narrowest width is the piece; it fills the line with its widest.
+                line += atom.Width;
+                hanging = 0;
+                piece += atom.MinWidth;
+                continue;
             }
 
             line += atom.Width;
@@ -297,7 +370,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
     private static double NormalLineHeight(PdfFontHandle font) => font.IsEmbedded ? font.Metrics.LineHeightEm : 1.15;
 
     /// <summary>The atoms of the inline content; null stands for a forced line break.</summary>
-    private List<CssAtom?> Atoms(List<CssInline> inlines, double width, CssMarker? insideMarker)
+    private List<CssAtom?> Atoms(List<CssInline> inlines, double width, CssMarker? insideMarker, bool intrinsic)
     {
         var atoms = new List<CssAtom?>();
         if (insideMarker is not null)
@@ -311,9 +384,37 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
         {
             switch (inline)
             {
-                case CssLineBreak:
-                    atoms.Add(null);
+                case CssLineBreak lineBreak:
+                    atoms.Add(new CssAtom { Kind = CssAtomKind.Break, Style = lineBreak.Style, Span = lineBreak.Span });
                     afterSpace = true;
+                    break;
+                case CssFloatInline floating:
+                    var (floatMin, floatMax) = intrinsic && OuterIntrinsic is { } floatWidths ? floatWidths(floating.Box) : (0, 0);
+                    atoms.Add(new CssAtom { Kind = CssAtomKind.Float, Style = floating.Style, Span = floating.Span, Box = floating.Box, Width = floatMax, MinWidth = floatMin });
+                    break;
+                case CssInlineBlock block:
+                    if (intrinsic)
+                    {
+                        var (blockMin, blockMax) = OuterIntrinsic?.Invoke(block.Box) ?? (0, 0);
+                        atoms.Add(new CssAtom { Kind = CssAtomKind.InlineBlock, Style = block.Style, Span = block.Span, Box = block.Box, Width = blockMax, MinWidth = blockMin });
+                    }
+                    else
+                    {
+                        var (blockWidth, blockHeight, blockAscent) = InlineBlockSize?.Invoke(block.Box, width) ?? (0, 0, 0);
+                        atoms.Add(new CssAtom
+                        {
+                            Kind = CssAtomKind.InlineBlock,
+                            Style = block.Style,
+                            Span = block.Span,
+                            Box = block.Box,
+                            Containing = width,
+                            Width = blockWidth,
+                            Top = blockAscent + block.Style.BaselineShift,
+                            Bottom = blockHeight - blockAscent - block.Style.BaselineShift,
+                        });
+                    }
+
+                    afterSpace = false;
                     break;
                 case CssAnchor anchor:
                     atoms.Add(new CssAtom { Kind = CssAtomKind.Anchor, Style = anchor.Style, Span = anchor.Span, Text = anchor.Name });
@@ -351,7 +452,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
         var word = new StringBuilder();
         var spaces = new StringBuilder();
 
-        void AddWord()
+        void AddWord(bool breakAfter = false)
         {
             if (word.Length == 0)
             {
@@ -369,6 +470,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 Width = font.Measure(content, style.FontSize) + style.LetterSpacing * new StringInfo(content).LengthInTextElements,
                 Top = top,
                 Bottom = bottom,
+                BreakAfter = breakAfter,
             });
             word.Clear();
         }
@@ -435,6 +537,12 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
 
             word.Append(c);
             afterSpace = false;
+
+            // A line may break after a hyphen that follows a letter (UAX #14 class HY and U+2010).
+            if (c is '-' or '\u2010' && style.Wraps && word.Length > 1 && char.IsLetter(word[^2]))
+            {
+                AddWord(breakAfter: true);
+            }
         }
 
         AddWord();

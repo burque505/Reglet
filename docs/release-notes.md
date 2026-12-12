@@ -122,7 +122,9 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
   or given (`width`, percentages, `<col>`, `table-layout: fixed`), separated borders with spacing or collapsed borders,
   captions, cells aligned in the middle or at the bottom, and the attributes of HTML 4 (`border`, `cellpadding`,
   `cellspacing`, `align`, `valign`, `bgcolor`). Over pages a row moves whole and the header repeats on every page.
-- Floats and positioned boxes are laid out in the flow in this step and reported; they follow in later steps.
+- Floats (`float`, also `align` on pictures and tables) with the text flowing around them, `clear` (also
+  `<br clear>`), `inline-block` and `inline-table` on the line, and boxes that hold their floats (`overflow`,
+  `display: flow-root`). Positioned boxes are laid out in the flow and reported; they follow in a later step.
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
 
 ### Word 97–2003 (DOC)
