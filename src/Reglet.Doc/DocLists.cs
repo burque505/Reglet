@@ -84,7 +84,7 @@ internal static class DocLists
         }
 
         var pap = new Pap();
-        pap.Apply(papx, null);
+        pap.Apply(papx);
         rtf.Append(@"{\listlevel\levelnfc").Append(format).Append(@"\levelnfcn").Append(format).Append(@"\leveljc").Append(alignment)
             .Append(@"\levelfollow").Append(follow).Append(@"\levelstartat").Append(start).Append(@"{\leveltext\'").Append(Math.Min(text.Length, 255).ToString("x2"));
         foreach (var character in text)

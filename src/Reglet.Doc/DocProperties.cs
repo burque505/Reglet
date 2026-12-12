@@ -132,10 +132,10 @@ internal static class DocColors
 /// <summary>Character properties (CHP), as far as the reader writes them.</summary>
 internal sealed class Chp
 {
-    public bool Bold, Italic, Strike, DoubleStrike, Outline, Shadow, SmallCaps, Caps, Hidden, Emboss, Imprint, RightToLeft;
-    public bool Special, FieldData, Ole, Inserted, Deleted;
-    public int Underline, HalfPoints = 20, Position, Super, Spacing, Scale = 100, Font, FontEastAsia, FontOther, Language = 0x0409;
-    public int Style = 10, Highlight, PictureFc = -1, InsertAuthor, DeleteAuthor, InsertDate, DeleteDate;
+    public bool Bold, Italic, Strike, DoubleStrike, Outline, Shadow, SmallCaps, Caps, Hidden, Emboss, Imprint;
+    public bool Special, FieldData, Inserted, Deleted;
+    public int Underline, HalfPoints = 20, Position, Super, Spacing, Scale = 100, Font;
+    public int Highlight, PictureFc = -1, InsertAuthor, DeleteAuthor, InsertDate, DeleteDate;
     public int? Color, Background;
     public (int Font, char Character)? Symbol;
 
@@ -171,7 +171,6 @@ internal sealed class Chp
                 case 0x083C: Hidden = Toggle(reference.Hidden); break;
                 case 0x0858: Emboss = Toggle(reference.Emboss); break;
                 case 0x0854: Imprint = Toggle(reference.Imprint); break;
-                case 0x085A: RightToLeft = grpprl[at] != 0; break;
                 case 0x2A3E: Underline = grpprl[at]; break;
                 case 0x4A43: HalfPoints = Math.Clamp(Sprms.Short(grpprl, at), 2, 3276); break;
                 case 0x4845: Position = Sprms.Short(grpprl, at); break;
@@ -184,12 +183,8 @@ internal sealed class Chp
                 case 0x4866: Background = DocColors.FromShd80(Sprms.Short(grpprl, at) & 0xFFFF); break;
                 case 0xCA71: Background = DocColors.FromShd(Sprms.Variable(grpprl, at, length)); break;
                 case 0x4A4F: Font = DocFile.U16(grpprl, at); break;
-                case 0x4A50: FontEastAsia = DocFile.U16(grpprl, at); break;
-                case 0x4A51: FontOther = DocFile.U16(grpprl, at); break;
-                case 0x486D or 0x4873: Language = DocFile.U16(grpprl, at); break;
                 case 0x0855: Special = grpprl[at] != 0; break;
                 case 0x0806: FieldData = grpprl[at] != 0; break;
-                case 0x080A: Ole = grpprl[at] != 0; break;
                 case 0x6A03: PictureFc = Sprms.Int(grpprl, at); break;
                 case 0x6A09: Symbol = (DocFile.U16(grpprl, at), (char)DocFile.U16(grpprl, at + 2)); break;
                 case 0x0801: Inserted = grpprl[at] != 0; break;
@@ -200,8 +195,7 @@ internal sealed class Chp
                 case 0x6864: DeleteDate = Sprms.Int(grpprl, at); break;
                 case 0x4A30:
                     // A character style: its properties under the direct ones that follow.
-                    Style = DocFile.U16(grpprl, at);
-                    if (characterStyle(Style) is { } applied)
+                    if (characterStyle(DocFile.U16(grpprl, at)) is { } applied)
                     {
                         CopyFormatting(applied);
                         reference = applied;
@@ -220,10 +214,9 @@ internal sealed class Chp
     {
         (Bold, Italic, Strike, DoubleStrike, Outline, Shadow, SmallCaps, Caps, Hidden) =
             (other.Bold, other.Italic, other.Strike, other.DoubleStrike, other.Outline, other.Shadow, other.SmallCaps, other.Caps, other.Hidden);
-        (Emboss, Imprint, RightToLeft, Underline, HalfPoints, Position, Super, Spacing, Scale) =
-            (other.Emboss, other.Imprint, other.RightToLeft, other.Underline, other.HalfPoints, other.Position, other.Super, other.Spacing, other.Scale);
-        (Font, FontEastAsia, FontOther, Language, Highlight, Color, Background) =
-            (other.Font, other.FontEastAsia, other.FontOther, other.Language, other.Highlight, other.Color, other.Background);
+        (Emboss, Imprint, Underline, HalfPoints, Position, Super, Spacing, Scale) =
+            (other.Emboss, other.Imprint, other.Underline, other.HalfPoints, other.Position, other.Super, other.Spacing, other.Scale);
+        (Font, Highlight, Color, Background) = (other.Font, other.Highlight, other.Color, other.Background);
     }
 }
 
@@ -243,8 +236,10 @@ internal sealed class Pap
         return copy;
     }
 
-    /// <summary>Applies the paragraph sprms of a grpprl; a huge one (sprmPHugePapx) is read from the Data stream.</summary>
-    public void Apply(byte[] grpprl, byte[]? data, int depth = 0)
+    private const int MaxTabs = 64;
+
+    /// <summary>Applies the paragraph sprms of a grpprl.</summary>
+    public void Apply(byte[] grpprl)
     {
         foreach (var (sprm, at, length) in Sprms.Read(grpprl))
         {
@@ -283,19 +278,6 @@ internal sealed class Pap
                 case 0x442D: Background = DocColors.FromShd80(DocFile.U16(grpprl, at)); break;
                 case 0xC64D: Background = DocColors.FromShd(Sprms.Variable(grpprl, at, length)); break;
                 case 0xC60D or 0xC615: ChangeTabs(Sprms.Variable(grpprl, at, length), sprm == 0xC615); break;
-                case 0x6646 when data is not null && depth == 0:
-                    // The properties did not fit the page: a count and a grpprl in the Data stream.
-                    var fc = Sprms.Int(grpprl, at);
-                    if (fc >= 0 && fc + 2 <= data.Length)
-                    {
-                        var size = DocFile.U16(data, fc);
-                        if (fc + 2 + size <= data.Length)
-                        {
-                            Apply(data.AsSpan(fc + 2, size).ToArray(), data, depth + 1);
-                        }
-                    }
-
-                    break;
             }
         }
     }
@@ -329,6 +311,11 @@ internal sealed class Pap
             var position = (short)DocFile.U16(operand, at + (index * 2));
             var descriptor = operand[at + (added * 2) + index];
             Tabs.RemoveAll(tab => tab.Position == position);
+            if (Tabs.Count >= MaxTabs)
+            {
+                break; // Word's own limit; more would only slow the reader down
+            }
+
             Tabs.Add((position, descriptor & 0x07, (descriptor >> 3) & 0x07));
         }
 
@@ -340,7 +327,7 @@ internal sealed class Pap
 internal sealed class Sep
 {
     public int Break = 2, Width = 12240, Height = 15840, Left = 1800, Right = 1800, Top = 1440, Bottom = 1440, Header = 720, Footer = 720;
-    public int Columns = 1, ColumnSpace = 720, PageStart = 1, LineModulus, LineDistance, LineStart = 1, LineRestart, PageFormat;
+    public int Columns = 1, ColumnSpace = 720, PageStart = 1, LineModulus, LineDistance, LineStart = 1, LineRestart;
     public bool Landscape, TitlePage, RestartPages;
 
     public void Apply(byte[] grpprl)
@@ -365,7 +352,6 @@ internal sealed class Sep
                 case 0x3011: RestartPages = grpprl[at] != 0; break;
                 case 0x501C: PageStart = DocFile.U16(grpprl, at); break;
                 case 0x7044: PageStart = Sprms.Int(grpprl, at); break;
-                case 0x300E: PageFormat = grpprl[at]; break;
                 case 0x5015: LineModulus = DocFile.U16(grpprl, at); break;
                 case 0x9016: LineDistance = Sprms.Short(grpprl, at); break;
                 case 0x501B: LineStart = DocFile.U16(grpprl, at) + 1; break;

@@ -154,7 +154,7 @@ internal sealed class Tap
     }
 
     /// <summary>The row definition in Word's RTF: \trowd and its properties, then each cell's and its right edge.</summary>
-    public string WriteRtf(bool firstRow, Func<int?, int> color)
+    public string WriteRtf(bool firstRow, bool lastRow, Func<int?, int> color)
     {
         var rtf = new StringBuilder(@"\trowd");
         rtf.Append(@"\trgaph").Append(_gap).Append(@"\trleft").Append(_edges.Length > 0 ? _edges[0] : _left);
@@ -183,7 +183,7 @@ internal sealed class Tap
 
             // A cell without a border of its own takes the table's: the outer edge, or the inside one between cells.
             string[] sides = [@"\clbrdrt", @"\clbrdrl", @"\clbrdrb", @"\clbrdrr"];
-            DocBorder?[] fallback = [firstRow ? _table[0] : _table[4], index == 0 ? _table[1] : _table[5], _table[4] ?? _table[2], index == _cells.Count - 1 ? _table[3] : _table[5]];
+            DocBorder?[] fallback = [firstRow ? _table[0] : _table[4], index == 0 ? _table[1] : _table[5], lastRow ? _table[2] : _table[4] ?? _table[2], index == _cells.Count - 1 ? _table[3] : _table[5]];
             for (var side = 0; side < 4; side++)
             {
                 if ((cell.Borders[side] is { Type: not 0 } own ? own : fallback[side]) is { IsVisible: true } border)

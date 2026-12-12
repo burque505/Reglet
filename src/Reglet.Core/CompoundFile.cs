@@ -306,17 +306,7 @@ internal static class CompoundFile
         }
 
         var directory = Chain(data, fat, directoryStart, -1);
-        var entryCount = directory.Length / DirectoryEntrySize;
-        var entry = -1;
-        for (var index = 1; index < entryCount; index++)
-        {
-            if (string.Equals(ReadName(directory, index), name, StringComparison.OrdinalIgnoreCase))
-            {
-                entry = index;
-                break;
-            }
-        }
-
+        var entry = Find(directory, name);
         if (entry < 0)
         {
             return null;
@@ -492,6 +482,37 @@ internal static class CompoundFile
         WriteUInt32(directory, offset + 116, start);
         WriteUInt32(directory, offset + 120, (uint)Math.Min(size, uint.MaxValue));
         WriteUInt32(directory, offset + 124, (uint)(size >> 32));
+    }
+
+    /// <summary>
+    /// The stream of that name among the root storage's children: their tree is walked from the root's child, each entry
+    /// once, so a stream of an embedded object (inside a storage) is never taken for the document's own.
+    /// </summary>
+    private static int Find(byte[] directory, string name)
+    {
+        var count = directory.Length / DirectoryEntrySize;
+        var pending = new Stack<int>();
+        var seen = new HashSet<int>();
+        pending.Push(count > 0 ? (int)ReadUInt32(directory, 76) : -1);
+        while (pending.Count > 0)
+        {
+            var index = pending.Pop();
+            if (index <= 0 || index >= count || !seen.Add(index))
+            {
+                continue;
+            }
+
+            var offset = index * DirectoryEntrySize;
+            if (directory[offset + 66] == 2 && string.Equals(ReadName(directory, index), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+
+            pending.Push((int)ReadUInt32(directory, offset + 68));
+            pending.Push((int)ReadUInt32(directory, offset + 72));
+        }
+
+        return -1;
     }
 
     private static string ReadName(byte[] directory, int index)

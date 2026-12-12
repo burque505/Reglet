@@ -929,7 +929,7 @@ placed by their offsets; written on the diagram path.
 - [x] Fields with their result, links, bookmarks, footnotes, endnotes, comments with their range, tracked changes, headers and footers (first, even), sections, document properties
 - [x] Refused: encrypted files, Word 6.0/95, compound files with 4096-byte sectors; DOC is not written
 - [x] Checked: the RTF phase's sample saved as DOC by LibreOffice read back with all its features; refused files; 1500 damaged copies (`DocChecks`); `convert_document` and `read_document` take `.doc`
-- [ ] Not read: list level overrides of the LFO, comment dates, text boxes and shapes other than pictures
+- [ ] Not read: list level overrides of the LFO, comment dates, text boxes and shapes other than pictures; language, right-to-left runs, East Asian fonts and the page-number format (the RTF reader does not carry them; the model has an East Asian font, which a later step can map)
 - [x] Checked with a DOC saved by Word for Microsoft 365 (locally: the file carries account data and is not in the repository)
 - [x] Swift port
 

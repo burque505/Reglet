@@ -12,12 +12,10 @@ internal sealed class DocStyles
 
     private readonly List<Style?> _styles = [];
     private readonly Dictionary<int, (Pap Pap, Chp Chp)> _paragraphs = [];
-    private readonly (int Ascii, int EastAsia, int Other) _fonts;
-    private readonly byte[]? _data;
+    private readonly int _font;
 
     public DocStyles(DocFile file)
     {
-        _data = file.Data;
         var stsh = file.TableSlice(DocFile.Stshf);
         if (stsh.Length < 2)
         {
@@ -34,7 +32,7 @@ internal sealed class DocStyles
         var baseSize = DocFile.U16(stsh, 4);
         if (header >= 18)
         {
-            _fonts = (DocFile.U16(stsh, 2 + 12), DocFile.U16(stsh, 2 + 14), DocFile.U16(stsh, 2 + 16));
+            _font = DocFile.U16(stsh, 2 + 12);
         }
 
         var at = 2 + header;
@@ -102,13 +100,13 @@ internal sealed class DocStyles
         (Pap Pap, Chp Chp) result;
         if (istd < 0 || istd >= _styles.Count || _styles[istd] is not { } style || depth > MaxDepth)
         {
-            result = (new Pap(), new Chp { Font = _fonts.Ascii, FontEastAsia = _fonts.EastAsia, FontOther = _fonts.Other });
+            result = (new Pap(), new Chp { Font = _font });
         }
         else
         {
             var (basePap, baseChp) = style.Base is >= 0 and < 0xFFF && style.Base != istd ? Resolve(style.Base, depth + 1) : Resolve(-1, depth + 1);
             var pap = basePap.Clone();
-            pap.Apply(style.Papx, _data);
+            pap.Apply(style.Papx);
             pap.Style = istd;
             var chp = baseChp.Clone();
             chp.Apply(style.Chpx, baseChp, _ => null);

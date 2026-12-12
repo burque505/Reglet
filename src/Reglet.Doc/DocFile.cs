@@ -163,7 +163,7 @@ internal sealed class DocFile
         }
 
         var sprm = PrmSprms[(prm >> 1) & 0x7F];
-        return sprm == 0 || (prm >> 8) == 0 ? [] : [(byte)sprm, (byte)(sprm >> 8), (byte)(prm >> 8)];
+        return sprm == 0 ? [] : [(byte)sprm, (byte)(sprm >> 8), (byte)(prm >> 8)];
     }
 
     /// <summary>The stream offset of the character at a CP.</summary>
@@ -215,8 +215,27 @@ internal sealed class DocFile
     {
         var fc = FcOf(markCp);
         var (istd, papx) = fc < 0 ? (0, []) : PapxAt(fc);
+        papx = Huge(papx);
         var prm = PieceSprms(markCp);
         return (istd, prm.Length == 0 ? papx : [.. papx, .. prm]);
+    }
+
+    /// <summary>sprmPHugePapx, alone in a PAPX that did not fit its page: the real grpprl is in the Data stream at its offset.</summary>
+    private byte[] Huge(byte[] papx)
+    {
+        if (papx.Length < 6 || U16(papx, 0) != 0x6646)
+        {
+            return papx;
+        }
+
+        var fc = I32(papx, 2);
+        if (Data is not { } data || fc < 0 || fc + 2 > data.Length)
+        {
+            return [];
+        }
+
+        var size = U16(data, fc);
+        return fc + 2 + size <= data.Length ? data.AsSpan(fc + 2, size).ToArray() : [];
     }
 
     private (byte[] Grpprl, int End) ChpxAt(int fc)
@@ -233,6 +252,11 @@ internal sealed class DocFile
             if (fc < from || fc >= to)
             {
                 continue;
+            }
+
+            if (((count + 1) * 4) + run >= 511)
+            {
+                return ([], -1);
             }
 
             var offset = page[((count + 1) * 4) + run] * 2;
@@ -261,6 +285,12 @@ internal sealed class DocFile
             if (fc < I32(page, run * 4) || fc >= I32(page, (run + 1) * 4))
             {
                 continue;
+            }
+
+            // A page has room for at most 29 paragraphs; a larger count points past it.
+            if (((count + 1) * 4) + (run * 13) >= 511)
+            {
+                return (0, []);
             }
 
             var offset = page[((count + 1) * 4) + (run * 13)] * 2;

@@ -889,6 +889,22 @@ model that is already there.
   counted from the header story), and a shape that is not a picture is reported wherever it stands. Found while porting to Swift: a note or comment
   whose damaged text range reaches its own reference was written inside itself until the stack overflowed (a crash no
   catch survives); a note or comment now holds no other, with a test that builds such a file.
+- **Audit** (an independent review, five serious findings and seven of weight, all fixed, each with a check on a DOC
+  built for it that fails without the fix): a picture was decoded and written again for every character that shows
+  it (a 7 KB file took 7 GB; now decoded once, and all pictures together are charged against the decoded-size limit,
+  the size of the RTF checked after each); table paragraphs without a row end each scanned to the end of the text
+  (40 s for 1 MB; the last scan is kept); section ends, colours and floating shapes were looked up in lists (now sets
+  and dictionaries: two million page breaks in 200,000 sections went from 22 s to about one); a row end whose
+  properties did not fit its page (sprmPHugePapx) lost its cell definitions, as only the paragraph properties followed
+  it into the Data stream (now the PAPX is replaced by the Data grpprl for every reader); `CompoundFile.Read` took the
+  first entry of the name anywhere in the file, so an embedded object's `WordDocument` or summary could stand in for
+  the document's own (now only the root storage's child streams, its tree walked once). Of weight: a symbol (Insert >
+  Symbol) showed in the run's font instead of its own; tab stops had no bound (now Word's 64); a piece property with
+  the operand 0 (bold off in a fast-saved file) was dropped; the last row took the inside border at its bottom; a field
+  left open in a note or header swallowed the main text after it (now a story's fields end with it); and Swift read on
+  where .NET refused a damaged range (both now keep text, note and comment ranges and FKP entries inside their bounds).
+  Character scaling is now written; the run properties the RTF reader does not carry (language,
+  right-to-left runs, the East Asian and other fonts, the page-number format) are no longer read.
 
 ## Consequences
 

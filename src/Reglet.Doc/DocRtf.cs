@@ -16,13 +16,14 @@ internal sealed class DocRtf
     private readonly List<string> _warnings;
     private readonly StringBuilder _rtf = new();
     private readonly List<int> _colors = [];
+    private readonly Dictionary<int, int> _colorIndex = [];
     private readonly Dictionary<int, (int Kind, int Index)> _notes = [];
     private readonly List<(int Start, int End)>[] _noteTexts = [[], []];
     private readonly Dictionary<int, int> _comments = [];
     private readonly List<(int Start, int End, string Initials, string Author, string? Range)> _commentTexts = [];
     private readonly Dictionary<int, List<string>> _marksBefore = [];
     private readonly Dictionary<int, (Pap Pap, Chp Chp, byte[] Grpprl)> _paragraphs = [];
-    private readonly List<int> _sectionEnds = [];
+    private readonly HashSet<int> _sectionEnds = [];
     private readonly Stack<bool> _fields = new();
     private readonly DocPictures _pictures;
     private bool _groupOpen;
@@ -65,11 +66,7 @@ internal sealed class DocRtf
             start = end;
         }
 
-        while (_fields.Count > 0)
-        {
-            CloseGroup();
-            _rtf.Append(_fields.Pop() ? @"}{\fldrslt }}" : "}}");
-        }
+        CloseFields(0);
 
         var head = new StringBuilder(@"{\rtf1\ansi\ansicpg1252\deff0\uc0");
         if (_file.FacingPages)
@@ -84,21 +81,29 @@ internal sealed class DocRtf
         }
 
         head.Append('}').Append(StyleSheet()).Append(DocLists.WriteRtf(_file)).Append(RevisionTable()).Append(DocMetadata.InfoRtf(_file)).Append('\n');
-        var text = head.Append(_rtf).Append('}').ToString();
-        return Encoding.ASCII.GetBytes(text);
+
+        // The RTF is ASCII: its parts go straight into the bytes, without a string of the whole.
+        var bytes = new byte[head.Length + _rtf.Length + 1];
+        var at = Encoding.ASCII.GetBytes(head.ToString(), bytes);
+        foreach (var chunk in _rtf.GetChunks())
+        {
+            at += Encoding.ASCII.GetBytes(chunk.Span, bytes.AsSpan(at));
+        }
+
+        bytes[at] = (byte)'}';
+        return bytes;
     }
 
     /// <summary>Writes the paragraphs of a CP range: a section of the main text, a note, a comment or a header.</summary>
-    private void WriteRange(int start, int end)
+    private void WriteRange(int start, int limit)
     {
-        var cp = start;
+        // The FIB's counts may claim more text than the piece table holds.
+        var end = Math.Min(limit, _file.Text.Length);
+        var cp = Math.Max(start, 0);
         while (cp < end)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (_rtf.Length > ReaderGuard.MaxDecodedBytes)
-            {
-                throw new DocumentValidationException("DOC: the document is too large to read.");
-            }
+            CheckSize();
 
             var mark = cp;
             while (mark < end && !IsMark(mark))
@@ -153,7 +158,7 @@ internal sealed class DocRtf
             }
             else if (depth >= 2 && pap.InnerRowEnd)
             {
-                _rtf.Append(@"{\*\nesttableprops ").Append(Tap.Read(ParagraphAt(mark).Grpprl).WriteRtf(false, Color)).Append(@"\nestrow}{\nonesttables\par}");
+                _rtf.Append(@"{\*\nesttableprops ").Append(Tap.Read(ParagraphAt(mark).Grpprl).WriteRtf(false, false, Color)).Append(@"\nestrow}{\nonesttables\par}");
             }
             else if (depth >= 2 && (pap.InnerCell || character == '\x07'))
             {
@@ -174,26 +179,69 @@ internal sealed class DocRtf
     /// <summary>A row of the outermost table starts: its definition comes from the row's end mark further on.</summary>
     private void StartRow(int from, int end)
     {
-        for (var mark = from; mark < end; mark++)
+        var rowEnd = RowEnd(from, end);
+        if (rowEnd < end)
         {
-            if (!IsMark(mark))
+            // The last row of a table takes the table's bottom border: no row of the same table follows its end.
+            var next = rowEnd + 1;
+            while (next < end && !IsMark(next))
             {
-                continue;
+                next++;
             }
 
-            var (pap, _, grpprl) = ParagraphAt(mark);
-            if (pap.InTable && Math.Max(pap.Depth, 1) == 1 && pap.RowEnd)
-            {
-                _rowIndex++;
-                _rtf.Append(Tap.Read(grpprl).WriteRtf(_rowIndex == 0, Color)).Append('\n');
-                _inRow = true;
-                return;
-            }
+            var last = next >= end || ParagraphAt(next).Pap is not { InTable: true } following || Math.Max(following.Depth, 1) != 1;
+            _rowIndex++;
+            _rtf.Append(Tap.Read(ParagraphAt(rowEnd).Grpprl).WriteRtf(_rowIndex == 0, last, Color)).Append('\n');
+            _inRow = true;
+            return;
         }
 
         // A row without its end mark: its cells are read as paragraphs.
         _rowIndex = 0;
         _inRow = true;
+    }
+
+    private (int From, int End, int Found) _rowScan = (-1, -1, -1);
+
+    /// <summary>The mark that ends the outermost table row at or after <paramref name="from"/>, or <paramref name="end"/>.</summary>
+    /// <remarks>The last scan is kept: table paragraphs without a row end would otherwise each scan to the end again.</remarks>
+    private int RowEnd(int from, int end)
+    {
+        if (_rowScan.End == end && from >= _rowScan.From && from <= _rowScan.Found)
+        {
+            return _rowScan.Found;
+        }
+
+        var found = end;
+        for (var mark = from; mark < end; mark++)
+        {
+            if (IsMark(mark) && ParagraphAt(mark).Pap is { InTable: true, RowEnd: true } pap && Math.Max(pap.Depth, 1) == 1)
+            {
+                found = mark;
+                break;
+            }
+        }
+
+        _rowScan = (from, end, found);
+        return found;
+    }
+
+    private void CheckSize()
+    {
+        if (_rtf.Length > ReaderGuard.MaxDecodedBytes)
+        {
+            throw new DocumentValidationException("DOC: the document is too large to read.");
+        }
+    }
+
+    /// <summary>Closes the fields still open above <paramref name="depth"/>: a story's fields end with the story.</summary>
+    private void CloseFields(int depth)
+    {
+        while (_fields.Count > depth)
+        {
+            CloseGroup();
+            _rtf.Append(_fields.Pop() ? @"}{\fldrslt }}" : "}}");
+        }
     }
 
     private bool IsMark(int cp)
@@ -209,7 +257,7 @@ internal sealed class DocRtf
             var (istd, grpprl) = _file.Paragraph(mark);
             var (stylePap, styleChp) = _styles.Paragraph(istd);
             var pap = stylePap.Clone();
-            pap.Apply(grpprl, _file.Data);
+            pap.Apply(grpprl);
             pap.Style = _styles.IsParagraph(istd) ? istd : 0;
             paragraph = (pap, styleChp, grpprl);
             _paragraphs[mark] = paragraph;
@@ -317,6 +365,7 @@ internal sealed class DocRtf
             if (!inInstruction && !chp.FieldData)
             {
                 _rtf.Append(character == '\x01' ? _pictures.Inline(chp.PictureFc) : _pictures.Floating(cp));
+                CheckSize();
             }
 
             return;
@@ -338,6 +387,16 @@ internal sealed class DocRtf
             return;
         }
 
+        if (control is null && chp.Symbol is { } symbol && chp.Special)
+        {
+            // A symbol (Insert > Symbol) is shown in its own font, not the run's.
+            CloseGroup();
+            _rtf.Append('{').Append(properties).Append(@"\f").Append(symbol.Font).Append(' ');
+            Escape(symbol.Character, _rtf);
+            _rtf.Append('}');
+            return;
+        }
+
         if (!_groupOpen)
         {
             _rtf.Append('{').Append(properties).Append(' ');
@@ -354,10 +413,6 @@ internal sealed class DocRtf
         {
             _rtf.Append(control);
         }
-        else if (chp.Symbol is { } symbol && chp.Special)
-        {
-            Escape(symbol.Character, _rtf);
-        }
         else
         {
             Escape(character, _rtf);
@@ -371,10 +426,12 @@ internal sealed class DocRtf
     private void WriteStory(int start, int end)
     {
         var row = (_rowIndex, _inRow);
+        var fields = _fields.Count;
         (_rowIndex, _inRow, _inStory) = (-1, false, true);
         try
         {
             WriteRange(start, end);
+            CloseFields(fields);
         }
         finally
         {
@@ -440,6 +497,11 @@ internal sealed class DocRtf
         if (chp.Spacing != 0)
         {
             rtf.Append(@"\expndtw").Append(chp.Spacing);
+        }
+
+        if (chp.Scale != 100)
+        {
+            rtf.Append(@"\charscalex").Append(chp.Scale);
         }
 
         if (chp.Color is { } color)
@@ -580,14 +642,14 @@ internal sealed class DocRtf
             return 0;
         }
 
-        var index = _colors.IndexOf(value);
-        if (index < 0)
+        if (!_colorIndex.TryGetValue(value, out var index))
         {
             _colors.Add(value);
-            index = _colors.Count - 1;
+            index = _colors.Count;
+            _colorIndex[value] = index;
         }
 
-        return index + 1;
+        return index;
     }
 
     /// <summary>A character as RTF: plain ASCII as itself, the rest as \u with no substitute (\uc0).</summary>
@@ -762,7 +824,9 @@ internal sealed class DocRtf
             // the guard alone is an empty header, while one of length zero inherits the previous section's.
             _rtf.Append('{').Append(words[kind]).Append(' ');
             (_rowIndex, _inRow) = (-1, false);
+            var fields = _fields.Count;
             WriteRange(start, end - 1);
+            CloseFields(fields);
             _rtf.Append('}');
         }
 
@@ -781,7 +845,7 @@ internal sealed class DocRtf
             for (var index = 0; index < count && (index + 2) * 4 <= texts.Length; index++)
             {
                 _notes.TryAdd(DocFile.I32(references, index * 4), (kind, index));
-                _noteTexts[kind].Add((start + DocFile.I32(texts, index * 4), Math.Min(start + DocFile.I32(texts, (index + 1) * 4), _file.Text.Length)));
+                _noteTexts[kind].Add(StoryRange(start, texts, index));
             }
         }
     }
@@ -834,9 +898,16 @@ internal sealed class DocRtf
 
             // shortcut: no comment dates (ATRDPost10 is not parsed); read them when a user misses them.
             _comments.TryAdd(DocFile.I32(references, index * 4), _commentTexts.Count);
-            _commentTexts.Add((start + DocFile.I32(texts, index * 4), Math.Min(start + DocFile.I32(texts, (index + 1) * 4), _file.Text.Length),
-                initials, owner >= 0 && owner < authors.Count ? authors[owner] : string.Empty, range));
+            var (from, to) = StoryRange(start, texts, index);
+            _commentTexts.Add((from, to, initials, owner >= 0 && owner < authors.Count ? authors[owner] : string.Empty, range));
         }
+    }
+
+    /// <summary>A story's text range from its PLC, kept inside the text.</summary>
+    private (int Start, int End) StoryRange(int start, ReadOnlySpan<byte> plc, int index)
+    {
+        var from = Math.Clamp(start + DocFile.I32(plc, index * 4), 0, _file.Text.Length);
+        return (from, Math.Clamp(start + DocFile.I32(plc, (index + 1) * 4), from, _file.Text.Length));
     }
 
     private void ReadBookmarks()

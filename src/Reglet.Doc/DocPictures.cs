@@ -12,11 +12,27 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
 {
     private const int MaxRecords = 100_000;
 
-    private List<(int Pib, int ShapeId)>? _shapes;
+    private Dictionary<int, int>? _pibs;
     private List<int>? _store;
+    private readonly Dictionary<int, (int Id, int Width, int Height)>?[] _anchors = new Dictionary<int, (int, int, int)>?[2];
+    private readonly Dictionary<int, string> _inline = [];
+    private readonly Dictionary<int, string> _floating = [];
+    private long _decoded;
 
     /// <summary>The picture of an in-line picture character, from its PICF at <paramref name="fc"/> in the Data stream.</summary>
+    /// <remarks>A picture is decoded once, however often the text shows it.</remarks>
     public string Inline(int fc)
+    {
+        if (!_inline.TryGetValue(fc, out var pict))
+        {
+            pict = ReadInline(fc);
+            _inline[fc] = pict;
+        }
+
+        return pict;
+    }
+
+    private string ReadInline(int fc)
     {
         var data = file.Data;
         if (data is null || fc < 0 || fc + 68 > data.Length)
@@ -67,44 +83,65 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
     /// <summary>The picture of a floating shape anchored at <paramref name="cp"/> (PlcSpa), read in line.</summary>
     public string Floating(int cp)
     {
+        if (_floating.TryGetValue(cp, out var known))
+        {
+            return known;
+        }
+
         // Shapes of the headers have their own list, counted from the start of the header story.
         var header = cp >= file.StoryStart(2) && cp < file.StoryStart(3);
-        var spa = file.TableSlice(header ? DocFile.PlcSpaHdr : DocFile.PlcSpaMom);
-        var at = header ? cp - file.StoryStart(2) : cp;
+        var anchors = Anchors(header ? 1 : 0);
+        var pict = string.Empty;
+        if (anchors.TryGetValue(header ? cp - file.StoryStart(2) : cp, out var anchor))
+        {
+            ReadDrawings();
+            if (_pibs!.TryGetValue(anchor.Id, out var pib) && pib > 0 && pib <= _store!.Count && Blip(file.Table, _store[pib - 1], -1, file.Word) is { } blip)
+            {
+                Warn("DOC: a floating picture is read in line.");
+                pict = Pict(blip, Math.Abs(anchor.Width), Math.Abs(anchor.Height));
+            }
+        }
+
+        if (pict.Length == 0)
+        {
+            Warn("DOC: a drawing, text box or shape other than a picture is left out.");
+        }
+
+        _floating[cp] = pict;
+        return pict;
+    }
+
+    /// <summary>The shapes anchored in the main text (0) or the headers (1), by their CP: shape id and size (FSPA).</summary>
+    private Dictionary<int, (int Id, int Width, int Height)> Anchors(int kind)
+    {
+        if (_anchors[kind] is { } known)
+        {
+            return known;
+        }
+
+        var anchors = new Dictionary<int, (int, int, int)>();
+        var spa = file.TableSlice(kind == 1 ? DocFile.PlcSpaHdr : DocFile.PlcSpaMom);
         var count = spa.Length >= 4 ? (spa.Length - 4) / 30 : 0;
         for (var index = 0; index < count; index++)
         {
-            if (DocFile.I32(spa, index * 4) != at)
-            {
-                continue;
-            }
-
             var entry = spa.Slice(((count + 1) * 4) + (index * 26), 26);
-            var (id, width, height) = (DocFile.I32(entry, 0), DocFile.I32(entry, 12) - DocFile.I32(entry, 4), DocFile.I32(entry, 16) - DocFile.I32(entry, 8));
-            ReadDrawings();
-            var pib = _shapes!.FirstOrDefault(shape => shape.ShapeId == id).Pib;
-            if (pib > 0 && pib <= _store!.Count && Blip(file.Table, _store[pib - 1], -1, file.Word) is { } blip)
-            {
-                Warn("DOC: a floating picture is read in line.");
-                return Pict(blip, Math.Abs(width), Math.Abs(height));
-            }
-
-            break;
+            anchors.TryAdd(DocFile.I32(spa, index * 4), (DocFile.I32(entry, 0), DocFile.I32(entry, 12) - DocFile.I32(entry, 4), DocFile.I32(entry, 16) - DocFile.I32(entry, 8)));
         }
 
-        Warn("DOC: a drawing, text box or shape other than a picture is left out.");
-        return string.Empty;
+        _anchors[kind] = anchors;
+        return anchors;
     }
 
     /// <summary>The drawing group (OfficeArtContent): the BLIP store's entries and each shape's BLIP.</summary>
     private void ReadDrawings()
     {
-        if (_shapes is not null)
+        if (_pibs is not null)
         {
             return;
         }
 
-        (_shapes, _store) = ([], []);
+        (_pibs, _store) = ([], []);
+        var shape = -1;
         var at = file.TableOffset(DocFile.DggInfo);
         var content = file.TableSlice(DocFile.DggInfo);
         if (content.Length == 0)
@@ -140,16 +177,16 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
 
                         break;
                     case 0xF00A when length >= 8:
-                        _shapes!.Add((0, DocFile.I32(file.Table, start)));
+                        shape = DocFile.I32(file.Table, start);
                         break;
-                    case 0xF00B when _shapes!.Count > 0:
+                    case 0xF00B when shape != -1:
                         // The shape's properties: pib (0x4104) names its BLIP in the store.
                         for (var property = 0; property * 6 + 6 <= length; property++)
                         {
                             var id = DocFile.U16(file.Table, start + (property * 6)) & 0x3FFF;
                             if (id == 0x0104)
                             {
-                                _shapes[^1] = (DocFile.I32(file.Table, start + (property * 6) + 2), _shapes[^1].ShapeId);
+                                _pibs!.TryAdd(shape, DocFile.I32(file.Table, start + (property * 6) + 2));
                                 break;
                             }
                         }
@@ -231,6 +268,7 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
                     return null;
                 }
 
+                Charge(compression == 0 ? size : saved);
                 var metafile = compression == 0 ? Inflate(source.AsSpan(at, saved).ToArray(), size) : source.AsSpan(at, saved).ToArray();
                 if (metafile is null)
                 {
@@ -245,6 +283,7 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
                     return null;
                 }
 
+                Charge(end - data);
                 var bytes = source.AsSpan(data, end - data).ToArray();
                 if (type is 0xF01D or 0xF02A)
                 {
@@ -280,6 +319,16 @@ internal sealed class DocPictures(DocFile file, List<string> warnings)
                 return (bytes, @"\pngblip");
             default:
                 return null;
+        }
+    }
+
+    /// <summary>Counts the bytes a picture decodes to: all pictures of a document together stay within the decoded-size limit.</summary>
+    private void Charge(long bytes)
+    {
+        _decoded += bytes;
+        if (_decoded > ReaderGuard.MaxDecodedBytes)
+        {
+            throw new DocumentValidationException("DOC: the pictures are larger than the decoded-size limit.");
         }
     }
 
