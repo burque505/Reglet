@@ -269,7 +269,8 @@ internal sealed class DocRtf
                 return;
         }
 
-        if (_notes.TryGetValue(cp, out var note))
+        // A note or comment holds no other: a damaged file whose story reaches its own reference would repeat it forever.
+        if (!_inStory && _notes.TryGetValue(cp, out var note))
         {
             CloseGroup();
             if (character == '\x02' || !chp.Special)
@@ -285,15 +286,12 @@ internal sealed class DocRtf
 
             var (noteStart, noteEnd) = _noteTexts[note.Kind][note.Index];
             _rtf.Append(@"{\footnote").Append(note.Kind == 1 ? @"\ftnalt" : string.Empty).Append(' ');
-            var row = (_rowIndex, _inRow);
-            (_rowIndex, _inRow) = (-1, false);
-            WriteRange(noteStart, noteEnd);
-            (_rowIndex, _inRow) = row;
+            WriteStory(noteStart, noteEnd);
             _rtf.Append('}');
             return;
         }
 
-        if (character == '\x05' && chp.Special && _comments.TryGetValue(cp, out var comment))
+        if (!_inStory && character == '\x05' && chp.Special && _comments.TryGetValue(cp, out var comment))
         {
             CloseGroup();
             var (start, end, initials, author, range) = _commentTexts[comment];
@@ -308,10 +306,7 @@ internal sealed class DocRtf
                 _rtf.Append(@"{\*\atnref ").Append(range).Append('}');
             }
 
-            var row = (_rowIndex, _inRow);
-            (_rowIndex, _inRow) = (-1, false);
-            WriteRange(start, end);
-            (_rowIndex, _inRow) = row;
+            WriteStory(start, end);
             _rtf.Append('}');
             return;
         }
@@ -370,6 +365,22 @@ internal sealed class DocRtf
     }
 
     private string? _groupProperties;
+    private bool _inStory;
+
+    /// A note's or comment's text, outside the table the reference stands in.
+    private void WriteStory(int start, int end)
+    {
+        var row = (_rowIndex, _inRow);
+        (_rowIndex, _inRow, _inStory) = (-1, false, true);
+        try
+        {
+            WriteRange(start, end);
+        }
+        finally
+        {
+            (_rowIndex, _inRow, _inStory) = (row._rowIndex, row._inRow, false);
+        }
+    }
 
     private void CloseGroup()
     {

@@ -14,6 +14,7 @@ internal static class DocChecks
             ReadsTheSample();
             RefusesWhatItCannotRead();
             SurvivesDamagedFiles();
+            SurvivesANoteThatHoldsItsReference();
             WorksThroughTheFacade();
             Console.WriteLine("DOC read: all checks passed.");
             return 0;
@@ -144,6 +145,36 @@ internal static class DocChecks
         // Most damage lands in the text, the properties and the pictures, so most copies must still be read.
         Console.WriteLine($"DOC read: {readable} of 1500 damaged copies read.");
         Require(readable > 500, $"only {readable} damaged copies read");
+    }
+
+    private static int U16(byte[] data, int at) => BitConverter.ToUInt16(data, at);
+
+    // A note's text range that starts at CP 0 holds the main text and its own reference: without a guard the note would
+    // be written inside itself until the stack runs out, which no catch survives.
+    private static void SurvivesANoteThatHoldsItsReference()
+    {
+        var source = File.ReadAllBytes(Path.Combine(Fixtures, "sample-libreoffice.doc"));
+        var word = CompoundFile.Read(source, "WordDocument")!;
+        var table = CompoundFile.Read(source, "1Table")!;
+        var csw = U16(word, 32);
+        var counts = 34 + (csw * 2);
+        var ccpText = BitConverter.ToInt32(word, counts + 2 + (3 * 4));
+        var pairs = counts + 2 + (U16(word, counts) * 4) + 2;
+        var noteTexts = BitConverter.ToInt32(word, pairs + (3 * 8));
+        BitConverter.TryWriteBytes(table.AsSpan(noteTexts), -ccpText);
+        var streams = new List<(string, byte[])> { ("WordDocument", word), ("1Table", table) };
+        foreach (var name in new[] { "Data", "\u0005SummaryInformation" })
+        {
+            if (CompoundFile.Read(source, name) is { } stream)
+            {
+                streams.Add((name, stream));
+            }
+        }
+
+        using var output = new MemoryStream();
+        CompoundFile.Write(streams, output);
+        var read = Read(output.ToArray());
+        Require(read.Document.Sections.Count > 0, "a note holding its reference");
     }
 
     private static void WorksThroughTheFacade()

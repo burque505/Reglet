@@ -886,7 +886,9 @@ model that is already there.
   empty header, one of length zero inherits); `sprmTDefTable` counts its operand with a two-byte length plus one; as
   the DOCX reader does, an empty paragraph that only ends a section is dropped and a paragraph that only holds a page
   break becomes the break (Word keeps both from Reglet's DOCX); shapes in headers have their own list (`PlcSpaHdr`,
-  counted from the header story), and a shape that is not a picture is reported wherever it stands.
+  counted from the header story), and a shape that is not a picture is reported wherever it stands. Found while porting to Swift: a note or comment
+  whose damaged text range reaches its own reference was written inside itself until the stack overflowed (a crash no
+  catch survives); a note or comment now holds no other, with a test that builds such a file.
 
 ## Consequences
 
