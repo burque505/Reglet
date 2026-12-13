@@ -850,7 +850,7 @@ placed by their offsets; written on the diagram path.
 - [x] Plain text reader and writer: a line per paragraph, form feed as page break, list markers and tab-separated cells; BOM, UTF-8, Windows-1252
 - [x] MCP `create_document` reads full Markdown (replaces its subset) and writes `.md` and `.txt` too
 - [x] Limits and hostile input (cmark's pathological cases), damaged input, tests (`MarkdownChecks`)
-- [ ] Swift port
+- [x] Swift port (2026-12-05)
 - [ ] Not read: footnotes, front matter, the language of a code block, an ordered list's start number, images from files or URLs
 
 ## Flat OPC
@@ -863,7 +863,7 @@ placed by their offsets; written on the diagram path.
 - [x] Tests (`FlatOpcChecks`): every part back, validator, facade, round trip byte for byte, malformed and damaged files
 - [ ] Checked in Word (LibreOffice has no Flat OPC import)
 - [ ] `DocumentValidator` reads Flat OPC (today: convert with `DocxFlatOpc.ToDocx` first)
-- [ ] Swift port
+- [x] Swift port (2026-12-05)
 
 ## BMP, GIF and TIFF
 
@@ -873,7 +873,7 @@ placed by their offsets; written on the diagram path.
 - [x] DOCX, ODT, HTML and Markdown readers convert such pictures
 - [x] Pixel limit before allocating; tests against Pillow, libtiff and sips (`ImageConversionChecks`), damaged files
 - [ ] Not decoded: TIFF with JPEG or fax compression, separate planes, floating point; animation (first frame only)
-- [ ] Swift port
+- [x] Swift port (2026-12-05)
 
 ## Rasterizer
 
@@ -960,7 +960,7 @@ placed by their offsets; written on the diagram path.
 - [x] DOCX and ODT pictures and embedded-object previews, RTF `\emfblip`/`\wmetafile`; inline SVG drawn as vectors in the PDF
 - [x] Size limits and pixel budget; tests with LibreOffice pictures, hand-built records and damaged files (`MetafileChecks`); compared with LibreOffice on its 84 test metafiles
 - [ ] Not translated (reported): EMF+ records (a dual picture uses its GDI records), gradient fills, raster operations other than copy, AND and OR, framed and inverted regions, flood fills, WMF device-dependent bitmaps
-- [ ] Swift port
+- [x] Swift port (2026-12-07)
 
 ## RTF
 
@@ -977,7 +977,7 @@ placed by their offsets; written on the diagram path.
 - [x] Read: code pages and Unicode, character and paragraph formatting, headings, lists (list table and WordPad's `\pn`), tables with merged and nested cells, PNG and JPEG pictures, links, fields, bookmarks, footnotes, comments, tracked changes, headers and footers, sections, metadata (`RtfReadChecks`: Reglet's, LibreOffice's and macOS's RTF, damaged files)
 - [x] WMF/EMF pictures read as SVG (phase 6)
 - [ ] Not read (reported): shapes and text boxes, embedded objects (their picture is read), a table of contents with entries (read as text)
-- [ ] Swift port
+- [x] Swift port (written and read, 2026-12-07)
 
 ## MCP server
 
