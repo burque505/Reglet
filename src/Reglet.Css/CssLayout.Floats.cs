@@ -314,7 +314,7 @@ internal sealed partial class CssLayout
             var page = Page(contentTop);
             if (!style.Hidden)
             {
-                DrawImage(page, image, contentLeft, PdfY(contentTop + height, page), contentWidth, height);
+                DrawImage(page, image, contentLeft, PdfY(contentTop + height, page), contentWidth, height, box.Tag);
             }
         }
         else

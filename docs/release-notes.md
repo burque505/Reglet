@@ -129,6 +129,8 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
 - Pages: headers and footers from the `@page` margin boxes (`@top-center` and the others) with page numbers
   (`counter(page)`, `counter(pages)`), different ones on the first, left and right pages (`:first`, `:left`, `:right`),
   and named pages (`page: chapter` starts a page whose margin boxes come from `@page chapter`).
+- A tagged PDF: headings, paragraphs, lists, tables, figures (with their `alt` text) and links in the order of the
+  document, for screen readers and accessibility checks; headers and footers are artifacts.
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
 
 ### Word 97–2003 (DOC)

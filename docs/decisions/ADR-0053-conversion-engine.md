@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a to 10d done, 10e in two parts: margin boxes and named pages done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done).
 
 ## Context
 
@@ -1176,6 +1176,43 @@ model that is already there.
   now starts with the name of its first child in the flow, or a top caption, §7.1); an at-rule without a block inside
   `@page` swallowed the margin box after it (it ends at its semicolon); `!important` in margin boxes was not honoured
   (those declarations now come after the others); a backslash at the end of a `content` string was kept.
+
+### Step 10e, second part: a tagged PDF (2026-12-13)
+
+- **Structure from the boxes:** after the box tree is built, each box gets a structure element described ahead of the
+  drawing (`PdfTag`: parent, role, key), in the order of the document: `H1` to `H6`, `P`, `L` with `LI`, `Lbl` (the
+  marker) and `LBody`, `Table` with `THead`, `TBody`, `TFoot`, `TR`, `TH` and `TD`, `Caption`, `BlockQuote`, `Sect`
+  (`section`, `article`), `Figure` with the `alt` text (an empty `alt` marks a decoration: an artifact), `Link` for the
+  outermost element of a link; an anonymous box and any other element with only text is a `P`, other elements a `Div`;
+  `html` and `body` are the document itself. A float or absolute box in the text of an anonymous block stands beside
+  that text, not inside its paragraph.
+- **Drawings in painting order, kids in document order:** the layout paints backgrounds first, floats and positioned
+  boxes by their stacking, so the structure tree (`PdfStructureTree`) makes an element only when content is first drawn
+  for it or for an element inside it, and orders each element's kids (elements, marked content, link annotations) by
+  key. Each run of text is marked content of its element (a run ends where the element changes); a paragraph over two
+  pages has marked content on both, the second with its page. A link annotation carries `/StructParent` and is an
+  object reference (`OBJR`) of its `Link`, with the parent tree entry.
+- **Artifacts:** backgrounds, borders, decorations and bullets as before; the margin boxes; a header repeated on later
+  pages and the copies of a fixed box on later pages (pagination: their content is tagged once, where it first stands).
+  Inside an artifact the renderer marks nothing (it counts the artifacts it started).
+- **Checks:** the structure of a document with a heading, a paragraph with a link, a numbered list, a table with a
+  header and a figure (with its alt text, a decoration left out), every text inside marked content or an artifact; kids
+  in document order although an absolute box and a float are painted out of it; a paragraph over two pages as one
+  element; a repeated header, a fixed box and margin boxes tagged once or not at all; 240 nested boxes and 3,000 links.
+- **For PDF/UA:** header cells carry their scope (`/Scope /Column` in the header, `/Row` elsewhere), a tagged link
+  describes itself in `/Contents`, a page with tagged links orders its annotations by the structure (`/Tabs /S`), and the
+  document's language comes from `<html lang>`. veraPDF (PDF/UA-1) then reports only what concerns the whole file: the
+  standard fonts are not embedded (an embedded font from the font collection is), and the PDF/UA identification in
+  the XMP metadata.
+- **Audit** (an independent review with a checker of the structure against the content and veraPDF; each finding fixed
+  with a check that fails without the fix): underlines and inline backgrounds were painted outside any marked content
+  (now artifacts); a link in a repeated header, a fixed box or a margin box had no structure parent (an annotation
+  cannot be an artifact: it is another object reference of its link); a link split by a block put its later text into
+  the first paragraph's link, and its annotations onto the last (each block now has its own link element, and an
+  annotation takes the link of its line); row groups were tagged in the order of the source, not the header first and
+  the footer last as the table lays them out. A nested link (invalid HTML the parser keeps) stands inside the outer
+  one. Left as is: text runs on either side of an absolute box with nothing visible between them form one run, so the
+  box reads after them.
 
 ## Consequences
 

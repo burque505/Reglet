@@ -241,6 +241,18 @@ internal sealed partial class CssLayout
 
     private void Draw(int page, Action<PdfPageRenderer, PdfImageManager> draw)
     {
+        if (_repeating > 0)
+        {
+            // A repeated table header is a pagination artifact: its content is tagged once, where it first stands.
+            var repeated = draw;
+            draw = (renderer, images) =>
+            {
+                renderer.BeginArtifact();
+                repeated(renderer, images);
+                renderer.EndArtifact();
+            };
+        }
+
         Use(page);
         _content.Add(new CssOperation(page, draw, _stack, _clip));
     }
@@ -527,7 +539,7 @@ internal sealed partial class CssLayout
             var top = _y;
             var page = Page(top);
             var (x, bottom) = (contentLeft, PdfY(top + imageHeight, page));
-            DrawImage(page, image, x, bottom, contentWidth, imageHeight);
+            DrawImage(page, image, x, bottom, contentWidth, imageHeight, box.Tag);
             _y = top + imageHeight;
         }
         else if (box.Inlines is { } inlines)
@@ -704,7 +716,7 @@ internal sealed partial class CssLayout
         var hidden = line.Atoms.Count > 0 && line.Atoms.All(atom => atom.Style.Hidden);
 
         // Backgrounds of inline elements behind the text, the outer element first.
-        var spans = new List<(CssSpan Span, double Left, double Right)>();
+        var spans = new List<(CssSpan Span, double Left, double Right, PdfTag? Link)>();
         var indexes = new Dictionary<CssSpan, int>(ReferenceEqualityComparer.Instance);
         foreach (var atom in line.Atoms)
         {
@@ -713,12 +725,19 @@ internal sealed partial class CssLayout
                 var right = atom.X + atom.Width + (atom.Kind == CssAtomKind.Space ? atom.Extra : 0);
                 if (!indexes.TryGetValue(span, out var index))
                 {
+                    // The link element of this line's part of a link: that of its first atom here (a link split by a block has one in each).
+                    var link = atom.Tag;
+                    while (link is not null && link.Role != "Link")
+                    {
+                        link = link.Parent;
+                    }
+
                     indexes[span] = spans.Count;
-                    spans.Add((span, atom.X, right));
+                    spans.Add((span, atom.X, right, link));
                 }
                 else
                 {
-                    spans[index] = (span, Math.Min(spans[index].Left, atom.X), Math.Max(spans[index].Right, right));
+                    spans[index] = (span, Math.Min(spans[index].Left, atom.X), Math.Max(spans[index].Right, right), spans[index].Link);
                 }
             }
         }
@@ -726,7 +745,7 @@ internal sealed partial class CssLayout
         // A trailing space does not stretch a background or link.
         var lastContent = line.Atoms.FindLastIndex(atom => atom.Kind is not (CssAtomKind.Space or CssAtomKind.Anchor));
         var contentRight = lastContent >= 0 ? line.Atoms[lastContent].X + line.Atoms[lastContent].Width : x;
-        foreach (var (span, left, right) in spans.OrderBy(item => item.Span.Depth))
+        foreach (var (span, left, right, linkTag) in spans.OrderBy(item => item.Span.Depth))
         {
             var spanRight = Math.Min(right, contentRight);
             if (spanRight <= left)
@@ -740,13 +759,18 @@ internal sealed partial class CssLayout
                 var ascent = font.Metrics.AscentEm * span.Style.FontSize;
                 var descent = font.Metrics.DescentEm * span.Style.FontSize;
                 var bottom = pdfBaseline + span.Style.BaselineShift - descent;
-                Draw(page, (renderer, _) => renderer.FillRectangle(left, bottom, spanRight - left, ascent + descent, background));
+                Draw(page, (renderer, _) =>
+                {
+                    renderer.BeginArtifact();
+                    renderer.FillRectangle(left, bottom, spanRight - left, ascent + descent, background);
+                    renderer.EndArtifact();
+                });
             }
 
             if (span.Link is { } link && (span.Parent is null || span.Parent.Link != link))
             {
                 var size = span.Style.FontSize;
-                Draw(page, (renderer, _) => renderer.AddLinkAnnotation(link, left, spanRight, pdfBaseline, size));
+                Draw(page, (renderer, _) => renderer.AddLinkAnnotation(link, left, spanRight, pdfBaseline, size, linkTag));
             }
         }
 
@@ -758,7 +782,7 @@ internal sealed partial class CssLayout
             }
             else if (atom.Kind == CssAtomKind.Image && !atom.Style.Hidden)
             {
-                DrawImage(page, atom.Image!, atom.X, pdfBaseline + atom.Style.BaselineShift, atom.Width, atom.ImageHeight);
+                DrawImage(page, atom.Image!, atom.X, pdfBaseline + atom.Style.BaselineShift, atom.Width, atom.ImageHeight, atom.Tag);
             }
             else if (atom.Kind == CssAtomKind.Bullet && !atom.Style.Hidden)
             {
@@ -798,7 +822,7 @@ internal sealed partial class CssLayout
             var text = new System.Text.StringBuilder(atom.Text);
             var j = i + 1;
             while (j <= end && line.Atoms[j].Kind is CssAtomKind.Word or CssAtomKind.Space && ReferenceEquals(line.Atoms[j].Style, atom.Style)
-                && line.Atoms[j - 1].Extra == 0 && !(line.Atoms[j - 1].Kind == CssAtomKind.Space && atom.Style.WordSpacing != 0))
+                && ReferenceEquals(line.Atoms[j].Tag, atom.Tag) && line.Atoms[j - 1].Extra == 0 && !(line.Atoms[j - 1].Kind == CssAtomKind.Space && atom.Style.WordSpacing != 0))
             {
                 text.Append(line.Atoms[j].Text);
                 j++;
@@ -816,7 +840,13 @@ internal sealed partial class CssLayout
             {
                 // The measuring handle has no resource on the page: the page's own catalog draws.
                 var canvasFont = _fonts.CanvasFont(style);
-                Draw(page, (renderer, _) => renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), content, style.FontSize, color, x, baseline, spacing));
+                var (tag, key) = (atom.Tag, atom.Key);
+                Draw(page, (renderer, _) =>
+                {
+                    Begin(renderer, tag, key);
+                    renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), content, style.FontSize, color, x, baseline, spacing);
+                    End(renderer, tag);
+                });
             }
 
             Decorate(page, style, font, x, right + (last.Kind == CssAtomKind.Space ? last.Extra : 0), baseline);
@@ -836,22 +866,23 @@ internal sealed partial class CssLayout
         var color = style.Color;
         if (style.Decorations.HasFlag(CssDecoration.Underline))
         {
-            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline - size * 0.1, thickness, TextUnderlineStyle.Single));
+            Draw(page, (renderer, _) => Artifact(renderer, () => renderer.DrawRule(color, left, right, baseline - size * 0.1, thickness, TextUnderlineStyle.Single)));
         }
 
         if (style.Decorations.HasFlag(CssDecoration.LineThrough))
         {
-            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline + size * 0.3, thickness, TextUnderlineStyle.Single));
+            Draw(page, (renderer, _) => Artifact(renderer, () => renderer.DrawRule(color, left, right, baseline + size * 0.3, thickness, TextUnderlineStyle.Single)));
         }
 
         if (style.Decorations.HasFlag(CssDecoration.Overline))
         {
             var ascent = font.Metrics.AscentEm * size;
-            Draw(page, (renderer, _) => renderer.DrawRule(color, left, right, baseline + ascent, thickness, TextUnderlineStyle.Single));
+            Draw(page, (renderer, _) => Artifact(renderer, () => renderer.DrawRule(color, left, right, baseline + ascent, thickness, TextUnderlineStyle.Single)));
         }
     }
 
-    private void DrawImage(int page, CssImage image, double x, double bottom, double width, double height)
+    /// <summary>A picture: the content of its figure element, or an artifact without one (an empty <c>alt</c>).</summary>
+    private void DrawImage(int page, CssImage image, double x, double bottom, double width, double height, PdfTag? tag)
     {
         if (width <= 0 || height <= 0)
         {
@@ -861,7 +892,7 @@ internal sealed partial class CssLayout
         var warn = _warn;
         Draw(page, (renderer, images) =>
         {
-            renderer.BeginArtifact();
+            Begin(renderer, tag, tag?.Key ?? 0);
             if (image.Type == ImageMediaType.Svg)
             {
                 PdfCanvasPage.DrawSvg(renderer, image.Data, x, bottom, width, height, message => warn("HTML to PDF: " + message));
@@ -872,8 +903,41 @@ internal sealed partial class CssLayout
                 renderer.DrawImage(handle.ResourceName, width, height, x, bottom);
             }
 
-            renderer.EndArtifact();
+            End(renderer, tag);
         });
+    }
+
+    /// <summary>A drawing that is no content (a decoration).</summary>
+    private static void Artifact(PdfPageRenderer renderer, Action draw)
+    {
+        renderer.BeginArtifact();
+        draw();
+        renderer.EndArtifact();
+    }
+
+    /// <summary>Starts the drawing of content: marked as its element's, or as an artifact without one.</summary>
+    private static void Begin(PdfPageRenderer renderer, PdfTag? tag, long key)
+    {
+        if (tag is null)
+        {
+            renderer.BeginArtifact();
+        }
+        else
+        {
+            renderer.BeginTagged(tag, key);
+        }
+    }
+
+    private static void End(PdfPageRenderer renderer, PdfTag? tag)
+    {
+        if (tag is null)
+        {
+            renderer.EndArtifact();
+        }
+        else
+        {
+            renderer.EndTagged();
+        }
     }
 
     /// <summary>An outside marker: a bullet left of the first line, or the marker text ending at the content edge.</summary>
@@ -900,7 +964,13 @@ internal sealed partial class CssLayout
         var x = contentLeft - space - font.Measure(text, style.FontSize);
         var color = style.Color;
         var canvasFont = _fonts.CanvasFont(style);
-        Draw(page, (renderer, _) => renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), text + " ", style.FontSize, color, x, pdfBaseline));
+        var tag = marker.Tag;
+        Draw(page, (renderer, _) =>
+        {
+            Begin(renderer, tag, tag?.Key ?? 0);
+            renderer.WriteLine(renderer.Fonts.GetFont(canvasFont.Family, canvasFont.Bold, canvasFont.Italic), text + " ", style.FontSize, color, x, pdfBaseline);
+            End(renderer, tag);
+        });
     }
 
     private void DrawBullet(int page, string type, CssStyle style, double left, double pdfBaseline)

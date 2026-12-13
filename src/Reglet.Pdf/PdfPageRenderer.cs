@@ -28,7 +28,11 @@ internal sealed class PdfPageRenderer
     private readonly int _resourcesObject;
     private readonly PdfPageDecoration? _decoration;
     private readonly List<int> _pageObjects = [];
-    private readonly List<(string Target, double X1, double Y1, double X2, double Y2)> _annotations = [];
+    private readonly List<(string Target, double X1, double Y1, double X2, double Y2, int StructKey)> _annotations = [];
+
+    // Artifacts started by BeginArtifact: content inside them is not tagged. Whether each BeginTagged wrote marked content.
+    private int _artifacts;
+    private readonly Stack<bool> _tags = [];
     private readonly List<(FormField Field, double X, double Y, double Width, double Height, (int Element, int Key)? Tag, bool InBand)> _widgets = [];
     private readonly List<PdfAnnotation> _pageComments = [];
     private readonly Dictionary<string, string> _alphaStates = new(StringComparer.Ordinal);
@@ -827,10 +831,41 @@ internal sealed class PdfPageRenderer
     }
 
     /// <summary>Starts an artifact section (header/footer).</summary>
-    public void BeginArtifact() => _content.BeginArtifact();
+    public void BeginArtifact()
+    {
+        _artifacts++;
+        _content.BeginArtifact();
+    }
+
+    /// <summary>
+    /// Starts marked content of a tag's element (the CSS layout's tagged PDF); <paramref name="key"/> places it among the
+    /// element's kids. Inside an artifact or a band nothing is tagged.
+    /// </summary>
+    public void BeginTagged(PdfTag tag, long key)
+    {
+        var tagged = _artifacts == 0 && !_inBand;
+        _tags.Push(tagged);
+        if (tagged)
+        {
+            _content.BeginStructure(tag.Role, _structure.BeginTagged(tag, key, _pageObject, _structParents));
+        }
+    }
+
+    /// <summary>Ends what <see cref="BeginTagged"/> started.</summary>
+    public void EndTagged()
+    {
+        if (_tags.TryPop(out var tagged) && tagged)
+        {
+            _content.EndMarkedContent();
+        }
+    }
 
     /// <summary>Ends an artifact section.</summary>
-    public void EndArtifact() => _content.EndMarkedContent();
+    public void EndArtifact()
+    {
+        _artifacts = Math.Max(0, _artifacts - 1);
+        _content.EndMarkedContent();
+    }
 
     public void WriteLine(
         PdfFontHandle font,
@@ -1221,7 +1256,13 @@ internal sealed class PdfPageRenderer
         });
     }
 
-    public void AddLinkAnnotation(string target, double x1, double x2, double baseline, double fontSize)
+    /// <param name="target">A web address or <c>#name</c>.</param>
+    /// <param name="x1">The left edge.</param>
+    /// <param name="x2">The right edge.</param>
+    /// <param name="baseline">The baseline of the linked text.</param>
+    /// <param name="fontSize">Its font size.</param>
+    /// <param name="tag">The link's structure element (the CSS layout's tagged PDF), unless in an artifact.</param>
+    public void AddLinkAnnotation(string target, double x1, double x2, double baseline, double fontSize, PdfTag? tag = null)
     {
         if (_suppressAnnotations)
         {
@@ -1230,7 +1271,9 @@ internal sealed class PdfPageRenderer
 
         var ascent = fontSize * 0.8;
         var descent = fontSize * 0.25;
-        _annotations.Add((target, x1 + _shiftX, baseline - descent + _shiftY, x2 + _shiftX, baseline + ascent + _shiftY));
+        // An annotation cannot be an artifact: a link in a repeated header or a margin box is another object reference of its element.
+        var key = tag is not null && !_inBand ? _structure.AddTaggedAnnotation(tag, _pageObject) : -1;
+        _annotations.Add((target, x1 + _shiftX, baseline - descent + _shiftY, x2 + _shiftX, baseline + ascent + _shiftY, key));
     }
 
     public IReadOnlyList<int> Finish()
@@ -1485,9 +1528,15 @@ internal sealed class PdfPageRenderer
             annotationObjects.Add(widget);
         }
 
-        foreach (var (target, x1, y1, x2, y2) in _annotations)
+        var taggedAnnotations = _annotations.Any(annotation => annotation.StructKey >= 0);
+        foreach (var (target, x1, y1, x2, y2, structKey) in _annotations)
         {
             var annotationObject = _file.ReserveObject();
+            if (structKey >= 0)
+            {
+                _structure.SetTaggedAnnotation(structKey, annotationObject, pageObject);
+            }
+
             _file.WriteObject(annotationObject, tokens => tokens.WriteDictionary(annotation =>
             {
                 annotation.WriteName("Type");
@@ -1513,6 +1562,15 @@ internal sealed class PdfPageRenderer
                 // Print flag: required for PDF/A and makes the link part of printed output.
                 annotation.WriteName("F");
                 annotation.WriteInteger(4);
+                if (structKey >= 0)
+                {
+                    // A tagged link describes itself (PDF/UA 7.18.5).
+                    annotation.WriteName("StructParent");
+                    annotation.WriteInteger(structKey);
+                    annotation.WriteName("Contents");
+                    annotation.WriteLiteralString(target.StartsWith('#') ? "Link to " + target[1..] : target);
+                }
+
                 if (target.StartsWith('#') && target.Length > 1)
                 {
                     // An internal target is a bookmark: a named destination of this document.
@@ -1586,6 +1644,13 @@ internal sealed class PdfPageRenderer
             });
             page.WriteName("StructParents");
             page.WriteInteger(_structParents);
+            if (taggedAnnotations)
+            {
+                // Annotations in the order of the structure (PDF/UA 7.18.3).
+                page.WriteName("Tabs");
+                page.WriteName("S");
+            }
+
             page.WriteName("Contents");
             page.WriteReference(contentObject);
 

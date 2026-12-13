@@ -320,9 +320,21 @@ internal sealed partial class CssLayout
             foreach (var operation in operations.Where(operation => operation.Page == 0))
             {
                 result.Add(operation);
+
+                // The copies are pagination artifacts: the box's content is tagged once, on the first page.
+                var draw = operation.Draw;
+                var copy = operation with
+                {
+                    Draw = (renderer, images) =>
+                    {
+                        renderer.BeginArtifact();
+                        draw(renderer, images);
+                        renderer.EndArtifact();
+                    },
+                };
                 for (var page = 1; page <= lastPage && copies < MaxFixedCopies; page++, copies++)
                 {
-                    result.Add(operation with { Page = page });
+                    result.Add(copy with { Page = page });
                 }
             }
 

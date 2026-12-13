@@ -25,6 +25,9 @@ internal sealed class CssBlock(CssStyle style)
 
     /// <summary>The table when the box is a table wrapper (<c>display: table</c>).</summary>
     public CssTable? Table { get; init; }
+
+    /// <summary>Its structure element in the tagged PDF; null for a box that has none of its own (<c>html</c>, <c>body</c>).</summary>
+    public PdfTag? Tag { get; set; }
 }
 
 /// <summary>A table: its captions, columns and row groups, in the order of the source (CSS 2.1 §17.2).</summary>
@@ -61,7 +64,11 @@ internal sealed class CssRow(CssStyle style)
 internal sealed record CssCell(CssBlock Block, int ColumnSpan, int RowSpan);
 
 /// <summary>The marker of a list item.</summary>
-internal sealed record CssMarker(string Type, int Ordinal, bool Inside, CssStyle Style);
+internal sealed record CssMarker(string Type, int Ordinal, bool Inside, CssStyle Style)
+{
+    /// <summary>Its label element (<c>Lbl</c>) in the tagged PDF.</summary>
+    public PdfTag? Tag { get; set; }
+}
 
 /// <summary>An inline element's part in the boxes of its text: its link and its background.</summary>
 internal sealed class CssSpan(CssStyle style, string? link, CssSpan? parent)
@@ -73,9 +80,19 @@ internal sealed class CssSpan(CssStyle style, string? link, CssSpan? parent)
     public CssSpan? Parent { get; } = parent;
 
     public int Depth { get; } = parent is null ? 0 : parent.Depth + 1;
+
+    /// <summary>The link element in the tagged PDF of the outermost span of a link.</summary>
+    public PdfTag? LinkTag { get; set; }
 }
 
-internal abstract record CssInline(CssStyle Style, CssSpan? Span);
+internal abstract record CssInline(CssStyle Style, CssSpan? Span)
+{
+    /// <summary>The structure element its content is tagged with (its block's, a link's or a figure's); null for an artifact.</summary>
+    public PdfTag? Tag { get; set; }
+
+    /// <summary>Its place in the document, which orders it among the kids of its element.</summary>
+    public long Key { get; set; }
+}
 
 internal sealed record CssText(string Text, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
@@ -96,7 +113,11 @@ internal sealed record CssOutOfFlowInline(CssBlock Box, CssStyle Style, CssSpan?
 internal sealed record CssInlineBlock(CssBlock Box, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
 /// <summary>A picture with its size in points before CSS sizes it.</summary>
-internal sealed record CssImage(byte[] Data, ImageMediaType Type, double Width, double Height);
+internal sealed record CssImage(byte[] Data, ImageMediaType Type, double Width, double Height)
+{
+    /// <summary>The <c>alt</c> of the element: the alternate text of its figure; empty for a decoration.</summary>
+    public string? Alt { get; init; }
+}
 
 /// <summary>Builds the box tree of step 10a from the parsed and styled HTML.</summary>
 internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cancellationToken)
@@ -127,6 +148,13 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
 
         Flush(block, inlines, last: true);
+        // The root box stands for the document itself.
+        var tagger = new CssTagger();
+        foreach (var child in block.Children)
+        {
+            tagger.Tag(child, null);
+        }
+
         return block;
     }
 
@@ -687,7 +715,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             if (picture.Type == ImageMediaType.Svg)
             {
                 var (width, height) = SvgMetadata.Read(picture.Data) ?? (300 * CssValues.Pixel, 150 * CssValues.Pixel);
-                return new CssImage(picture.Data, picture.Type, width, height);
+                return new CssImage(picture.Data, picture.Type, width, height) { Alt = element.Attribute("alt") };
             }
 
             var info = ImageInfo.Read(picture.Data);
@@ -697,7 +725,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 return null;
             }
 
-            return new CssImage(picture.Data, picture.Type, info.PixelWidth * CssValues.Pixel, info.PixelHeight * CssValues.Pixel);
+            return new CssImage(picture.Data, picture.Type, info.PixelWidth * CssValues.Pixel, info.PixelHeight * CssValues.Pixel) { Alt = element.Attribute("alt") };
         }
         catch (ImageException exception)
         {

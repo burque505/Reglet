@@ -40,6 +40,9 @@ internal static class CssChecks
             NamesPages();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
+            TagsThePdf();
+            ResistsHostileTagging();
+            KeepsTaggingAuditCases();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
             return 0;
         }
@@ -945,6 +948,198 @@ internal static class CssChecks
         var important = Write($"<style>{Margined} @page {{ @top-center {{ content: 'A' !important }} }} @page :first {{ @top-center {{ content: 'B' }} @bottom-center {{ content: 'q\\ }} }}</style><p>x</p>");
         var texts = Texts(important.Pdf);
         Require(texts[0].Contains('A') && !texts[0].Contains('B') && texts[0].Contains('q') && !texts[0].Contains('\\') && !important.Result.Warnings.Any(w => w.Message.Contains("important", StringComparison.Ordinal)), texts[0]);
+    }
+
+    /// <summary>
+    /// The structure tree as text: each element's role with its kids in brackets, marked content as its text in quotes,
+    /// an annotation as OBJR; and the number of text operators drawn outside both marked content and artifacts.
+    /// </summary>
+    private static (string Tree, int Untagged) Structure(byte[] pdf)
+    {
+        var file = PdfFile.Load(pdf);
+        var catalog = file.Dictionary(file.Trailer.Get("Root"))!;
+        var pageObjects = new List<int>();
+        var pending = new Stack<PdfValue>();
+        pending.Push(catalog.Get("Pages")!);
+        while (pending.TryPop(out var node))
+        {
+            var dictionary = file.Dictionary(node)!;
+            if (file.Name(dictionary.Get("Type")) == "Pages")
+            {
+                foreach (var kid in file.Array(dictionary.Get("Kids"))!.Items.Reverse())
+                {
+                    pending.Push(kid);
+                }
+            }
+            else
+            {
+                pageObjects.Add(((PdfReference)node).ObjectNumber);
+            }
+        }
+
+        var texts = new Dictionary<(int Page, long Mcid), string>();
+        var untagged = 0;
+        foreach (var page in pageObjects)
+        {
+            var dictionary = file.Dictionary(file.GetObject(page))!;
+            var contents = file.Resolve(dictionary.Get("Contents"));
+            var streams = contents is PdfArray array ? array.Items : [contents];
+            var content = string.Concat(streams.Select(stream => System.Text.Encoding.Latin1.GetString(file.DecodeStream(file.GetStream(stream)!))));
+            var stack = new Stack<long?>();
+            foreach (System.Text.RegularExpressions.Match token in System.Text.RegularExpressions.Regex.Matches(content,
+                @"/\w+\s*<<\s*/MCID\s+(\d+)\s*>>\s*BDC|/\w+\s+BMC|\bEMC\b|\((?:\\.|[^\\)])*\)\s*Tj|\[[^\]]*\]\s*TJ|<[0-9A-Fa-f\s]*>\s*Tj|(?<=\s)(?:f\*?|S|B\*?|b\*?|Do)(?=\s)"))
+            {
+                var value = token.Value;
+                if (value.EndsWith("BDC", StringComparison.Ordinal))
+                {
+                    stack.Push(long.Parse(token.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+                }
+                else if (value.EndsWith("BMC", StringComparison.Ordinal))
+                {
+                    stack.Push(null);
+                }
+                else if (value == "EMC")
+                {
+                    stack.TryPop(out _);
+                }
+                else if (stack.Count == 0)
+                {
+                    untagged++;
+                }
+                else if (!value.EndsWith("Tj", StringComparison.Ordinal) && !value.EndsWith("TJ", StringComparison.Ordinal))
+                {
+                    // A painting inside marked content or an artifact.
+                }
+                else if (stack.All(item => item is not null))
+                {
+                    var text = string.Concat(System.Text.RegularExpressions.Regex.Matches(value, @"\((?:\\.|[^\\)])*\)").Select(literal => System.Text.RegularExpressions.Regex.Unescape(literal.Value[1..^1].Replace("\\(", "(").Replace("\\)", ")"))));
+                    texts[(page, stack.Peek()!.Value)] = texts.GetValueOrDefault((page, stack.Peek()!.Value), "") + text;
+                }
+            }
+        }
+
+        var tree = new System.Text.StringBuilder();
+        void Element(PdfValue value, int page)
+        {
+            var element = file.Dictionary(value)!;
+            page = element.Get("Pg") is PdfReference pg ? pg.ObjectNumber : page;
+            tree.Append(file.Name(element.Get("S")));
+            if (file.Dictionary(element.Get("A")) is { } attributes && file.Name(attributes.Get("Scope")) is { } scope)
+            {
+                tree.Append('(').Append(scope).Append(')');
+            }
+            if (element.Get("Alt") is PdfString alt)
+            {
+                tree.Append('{').Append(System.Text.Encoding.Latin1.GetString(alt.Bytes)).Append('}');
+            }
+
+            var k = file.Resolve(element.Get("K"));
+            var kids = k is PdfArray list ? list.Items : k is PdfNull ? [] : [element.Get("K")!];
+            tree.Append('[');
+            foreach (var kid in kids)
+            {
+                var resolved = file.Resolve(kid);
+                if (resolved is PdfInteger mcid)
+                {
+                    tree.Append('\'').Append(texts.GetValueOrDefault((page, mcid.Value))).Append('\'');
+                }
+                else if (resolved is PdfDictionary dictionary && file.Name(dictionary.Get("Type")) is "MCR" or "OBJR")
+                {
+                    if (file.Name(dictionary.Get("Type")) == "OBJR")
+                    {
+                        tree.Append("OBJR");
+                    }
+                    else
+                    {
+                        var mcrPage = dictionary.Get("Pg") is PdfReference mp ? mp.ObjectNumber : page;
+                        tree.Append('\'').Append(texts.GetValueOrDefault((mcrPage, file.Integer(dictionary.Get("MCID")) ?? -1))).Append("'@").Append(pageObjects.IndexOf(mcrPage) + 1);
+                    }
+                }
+                else
+                {
+                    Element(kid, page);
+                }
+
+                tree.Append(' ');
+            }
+
+            tree.Append(']');
+        }
+
+        // Every link annotation is part of the structure.
+        foreach (var page in pageObjects)
+        {
+            foreach (var annotation in file.Array(file.Dictionary(file.GetObject(page))!.Get("Annots"))?.Items ?? [])
+            {
+                untagged += file.Dictionary(annotation)!.Get("StructParent") is null ? 1 : 0;
+            }
+        }
+
+        var root = file.Dictionary(catalog.Get("StructTreeRoot"))!;
+        Element(file.Array(root.Get("K"))!.Items[0], 0);
+        return (System.Text.RegularExpressions.Regex.Replace(tree.ToString(), @" \]", "]"), untagged);
+    }
+
+    private static void TagsThePdf()
+    {
+        const string Png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+        // Headings, paragraphs, a link with its annotation, lists with labels and bodies, tables, figures; decorations are artifacts.
+        var (tree, untagged) = Structure(Write($"<style>{Margined} @page {{ @bottom-center {{ content: counter(page) }} }}</style><h1>Title</h1><p>Intro <a href='https://example.com/'>link</a> end.</p>"
+            + $"<ol><li>One</li></ol><table><thead><tr><th>H</th></tr></thead><tr><td>c</td></tr></table><img alt='dot' src='{Png}'><p><img alt='' src='{Png}'>x</p>").Pdf);
+        Require(tree == "Document[H1['Title'] P['Intro ' Link['link' OBJR] ' end.'] L[LI[Lbl['1. '] LBody['One']]] Table[THead[TR[TH(Column)['H']]] TBody[TR[TD['c']]]] P[Figure{dot}['']] P['x']]" && untagged == 0, tree);
+
+        // The kids follow the document, not the painting: an absolute box painted last, a float painted before the text.
+        var (order, _) = Structure(Write($"<style>{Margined}</style><p>first</p><div style='position: absolute; top: 0; z-index: 5'>abs</div><p>second <span style='float: right'>float</span> text</p>").Pdf);
+        Require(order == "Document[P['first'] P['abs'] P['second text' P['float']]]", order);
+
+        // A paragraph over two pages: one element, its second part marked on the second page.
+        var (split, _) = Structure(Write($"<style>{Margined} p {{ orphans: 1; widows: 1; margin: 0; line-height: 50pt; width: 10pt }}</style><p>one two three four</p>", null).Pdf);
+        Require(split.Contains("'@2", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Matches(split, @"\bP\[").Count == 1, split);
+
+        // A header repeated on every page and a fixed box are tagged once; margin boxes are artifacts.
+        var rows = string.Concat(Enumerable.Range(0, 30).Select(i => $"<tr><td>r{i}</td></tr>"));
+        var (repeated, repeatedUntagged) = Structure(Write($"<style>{Margined} @page {{ @top-center {{ content: 'head' }} }}</style><div style='position: fixed; top: 0'>fixed</div><table><thead><tr><th>H</th></tr></thead>{rows}</table>").Pdf);
+        Require(Texts(Write($"<style>{Margined}</style><table><thead><tr><th>H</th></tr></thead>{rows}</table>").Pdf).Count > 2 && System.Text.RegularExpressions.Regex.Matches(repeated, "'H'").Count == 1 && System.Text.RegularExpressions.Regex.Matches(repeated, "'fixed'").Count == 1
+            && !repeated.Contains("head'", StringComparison.Ordinal) && repeatedUntagged == 0, repeated);
+    }
+
+    private static void ResistsHostileTagging()
+    {
+        // Deep nesting and many links: the tree is made without recursion over the depth, in bounded time.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deep = Structure(Write(string.Concat(Enumerable.Repeat("<div>", 240)) + "x" + string.Concat(Enumerable.Repeat("</div>", 240))).Pdf);
+        Require(deep.Tree.Contains("'x'", StringComparison.Ordinal) && deep.Untagged == 0, "deep nesting");
+        var links = Structure(Write(string.Concat(Enumerable.Range(0, 3000).Select(i => $"<a href='https://example.com/{i}'>l{i}</a> "))).Pdf);
+        Require(System.Text.RegularExpressions.Regex.Matches(links.Tree, "OBJR").Count == 3000 && links.Untagged == 0, "many links");
+        Require(watch.Elapsed < TimeSpan.FromSeconds(30), $"tagging took {watch.Elapsed}");
+    }
+
+    private static void KeepsTaggingAuditCases()
+    {
+        // Underlines, line-throughs and inline backgrounds are artifacts, not untagged paintings.
+        var decorated = Structure(Write($"<style>{Margined}</style><p><u>u</u> <s>s</s> <span style='background: #0f0'>b</span> <a href='https://example.com/'>l</a></p>").Pdf);
+        Require(decorated.Untagged == 0, decorated.Tree);
+
+        // A link in a repeated header, a fixed box and a margin box: every annotation has its structure parent.
+        var rows = string.Concat(Enumerable.Range(0, 30).Select(i => $"<tr><td>r{i}</td></tr>"));
+        var repeated = Structure(Write($"<style>{Margined} @page {{ @top-center {{ content: 'x' }} }}</style><div style='position: fixed; top: 0'><a href='https://example.com/f'>f</a></div>"
+            + $"<table><thead><tr><th><a href='https://example.com/h'>h</a></th></tr></thead>{rows}</table>").Pdf);
+        Require(repeated.Untagged == 0 && System.Text.RegularExpressions.Regex.Matches(repeated.Tree, "'h'").Count == 1, repeated.Tree);
+
+        // A link split by a block has an element in each paragraph, in reading order; a link inside another stands inside it.
+        var split = Structure(Write($"<style>{Margined}</style><div>pre <a href='https://u/'>in <div>blk</div> post</a> after</div>").Pdf).Tree;
+        Require(split == "Document[Div[P['pre ' Link['in' OBJR]] P['blk'] P[Link['post' OBJR] ' after']]]", split);
+        var nested = Structure(Write($"<style>{Margined}</style><p>o <a href='https://a/'>outer <a href='https://b/'>inner</a> tail</a></p>").Pdf).Tree;
+        Require(nested == "Document[P['o ' Link['outer ' Link['inner' OBJR] ' tail' OBJR]]]", nested);
+
+        // Row groups in the order the table lays them out, whatever their order in the source; header cells with a scope.
+        var groups = Structure(Write($"<style>{Margined}</style><table><tbody><tr><th>b</th></tr></tbody><tfoot><tr><td>f</td></tr></tfoot><thead><tr><th>h</th></tr></thead></table>").Pdf).Tree;
+        Require(groups == "Document[Table[THead[TR[TH(Column)['h']]] TBody[TR[TH(Row)['b']]] TFoot[TR[TD['f']]]]]", groups);
+
+        // The language of <html lang> is the document's.
+        var file = PdfFile.Load(Write("<html lang='de-DE'><body><p>x</p></body></html>").Pdf);
+        Require(file.Dictionary(file.Trailer.Get("Root"))!.Get("Lang") is PdfString lang && System.Text.Encoding.Latin1.GetString(lang.Bytes).Contains("de-DE", StringComparison.Ordinal), "language");
     }
 
     private sealed class Picture(PdfPageImage image)

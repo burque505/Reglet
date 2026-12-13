@@ -33,6 +33,12 @@ internal sealed class CssAtom
 
     public CssSpan? Span { get; init; }
 
+    /// <summary>The structure element its text or picture is tagged with; null for an artifact.</summary>
+    public PdfTag? Tag { get; init; }
+
+    /// <summary>Its place among the kids of its element.</summary>
+    public long Key { get; init; }
+
     public string Text { get; init; } = string.Empty;
 
     public PdfFontHandle? Font { get; init; }
@@ -437,6 +443,8 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                         Kind = CssAtomKind.Image,
                         Style = image.Style,
                         Span = image.Span,
+                        Tag = image.Tag,
+                        Key = image.Key,
                         Image = image.Image,
                         Width = imageWidth,
                         ImageHeight = imageHeight,
@@ -476,6 +484,8 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 Kind = CssAtomKind.Word,
                 Style = style,
                 Span = text.Span,
+                Tag = text.Tag,
+                Key = text.Key,
                 Text = content,
                 Font = font,
                 Width = font.Measure(content, style.FontSize) + style.LetterSpacing * new StringInfo(content).LengthInTextElements,
@@ -493,6 +503,8 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                 Kind = CssAtomKind.Space,
                 Style = style,
                 Span = text.Span,
+                Tag = text.Tag,
+                Key = text.Key,
                 Text = content,
                 Font = font,
                 Width = font.Measure(content, style.FontSize) + (style.LetterSpacing + style.WordSpacing) * content.Length,
@@ -601,8 +613,9 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
         }
 
         var text = CssMarkers.Text(marker.Type, marker.Ordinal);
-        yield return new CssAtom { Kind = CssAtomKind.Word, Style = style, Text = text, Font = font, Width = font.Measure(text, style.FontSize), Top = top, Bottom = bottom };
-        yield return new CssAtom { Kind = CssAtomKind.Space, Style = style, Text = " ", Font = font, Width = space, Top = top, Bottom = bottom };
+        var (tag, key) = (marker.Tag, marker.Tag?.Key ?? 0);
+        yield return new CssAtom { Kind = CssAtomKind.Word, Style = style, Text = text, Font = font, Width = font.Measure(text, style.FontSize), Top = top, Bottom = bottom, Tag = tag, Key = key };
+        yield return new CssAtom { Kind = CssAtomKind.Space, Style = style, Text = " ", Font = font, Width = space, Top = top, Bottom = bottom, Tag = tag, Key = key };
     }
 }
 

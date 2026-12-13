@@ -18,6 +18,9 @@ internal sealed class PdfStructureTree
 
         public required string Role { get; init; }
 
+        /// <summary>The scope of a header cell, written as <c>/A &lt;&lt;/O /Table /Scope ...&gt;&gt;</c>.</summary>
+        public string? Scope { get; init; }
+
         public string? Alt { get; init; }
 
         public required int Parent { get; init; }
@@ -30,6 +33,9 @@ internal sealed class PdfStructureTree
 
         /// <summary>The annotation this element stands for (an object reference, OBJR), its page.</summary>
         public (int Annotation, int Page)? Reference { get; set; }
+
+        /// <summary>The kids of an element of a <see cref="PdfTag"/>: elements, marked content and annotations by key, then in the order they came.</summary>
+        public List<(long Key, int Order, Action<PdfTokenWriter> Write)> Ordered { get; } = [];
     }
 
     private readonly PdfFileWriter _file;
@@ -42,6 +48,11 @@ internal sealed class PdfStructureTree
     /// <summary>The parent tree entries of annotations: their /StructParent key and their element.</summary>
     private readonly Dictionary<int, int> _annotationKeys = [];
     private int _nextKey;
+
+    // The elements of the tags drawn so far, the elements of the annotations of tags not yet written, the order of kids.
+    private readonly Dictionary<PdfTag, Element> _tagged = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<int, Element> _taggedAnnotations = [];
+    private int _order;
 
     public PdfStructureTree(PdfFileWriter file)
     {
@@ -142,6 +153,90 @@ internal sealed class PdfStructureTree
         _annotationKeys.Remove(key);
     }
 
+    /// <summary>The element of a tag, made with those of its parents when content is first drawn for it.</summary>
+    private Element Tagged(PdfTag tag, int pageObject)
+    {
+        if (_tagged.TryGetValue(tag, out var known))
+        {
+            return known;
+        }
+
+        // The parents first, without recursion (a deep document).
+        var missing = new Stack<PdfTag>();
+        for (var current = tag; current is not null && !_tagged.ContainsKey(current); current = current.Parent)
+        {
+            missing.Push(current);
+        }
+
+        Element element = _document;
+        while (missing.TryPop(out var next))
+        {
+            var parent = next.Parent is null ? _document : _tagged[next.Parent];
+            element = new Element { Object = _file.ReserveObject(), Role = next.Role, Alt = next.Alt, Scope = next.Scope, Parent = parent.Object, Page = pageObject };
+            _elements[element.Object] = element;
+            _tagged[next] = element;
+            var reference = element.Object;
+            parent.Ordered.Add((next.Key, _order++, kids => kids.WriteReference(reference)));
+        }
+
+        return element;
+    }
+
+    /// <summary>Starts marked content of a tag's element on a page; returns its MCID. <paramref name="key"/> places it among the element's kids.</summary>
+    public int BeginTagged(PdfTag tag, long key, int pageObject, int structParents)
+    {
+        var element = Tagged(tag, pageObject);
+        var mcid = _parentTree[structParents].Count;
+        _parentTree[structParents].Add(element.Object);
+        var page = element.Page;
+        element.Ordered.Add((key, _order++, kids =>
+        {
+            if (pageObject == page)
+            {
+                kids.WriteInteger(mcid);
+                return;
+            }
+
+            kids.WriteDictionary(reference =>
+            {
+                reference.WriteName("Type");
+                reference.WriteName("MCR");
+                reference.WriteName("Pg");
+                reference.WriteReference(pageObject);
+                reference.WriteName("MCID");
+                reference.WriteInteger(mcid);
+            });
+        }));
+        return mcid;
+    }
+
+    /// <summary>The /StructParent key of an annotation of a tag's element (a link); <see cref="SetTaggedAnnotation"/> names it once written.</summary>
+    public int AddTaggedAnnotation(PdfTag tag, int pageObject)
+    {
+        var element = Tagged(tag, pageObject);
+        var key = _nextKey++;
+        _annotationKeys[key] = element.Object;
+        _taggedAnnotations[key] = element;
+        return key;
+    }
+
+    /// <summary>Adds the written annotation of <see cref="AddTaggedAnnotation"/> to its element (an object reference, OBJR).</summary>
+    public void SetTaggedAnnotation(int key, int annotation, int pageObject)
+    {
+        if (_taggedAnnotations.Remove(key, out var element))
+        {
+            element.Ordered.Add((long.MaxValue, _order++, kids => kids.WriteDictionary(reference =>
+            {
+                reference.WriteName("Type");
+                reference.WriteName("OBJR");
+                reference.WriteName("Obj");
+                reference.WriteReference(annotation);
+                reference.WriteName("Pg");
+                reference.WriteReference(pageObject);
+            })));
+        }
+    }
+
     /// <summary>Ends the most recently started element.</summary>
     public void End()
     {
@@ -197,8 +292,35 @@ internal sealed class PdfStructureTree
                 dict.WriteLiteralString(element.Alt);
             }
 
+            if (element.Scope is { } scope)
+            {
+                dict.WriteName("A");
+                dict.WriteDictionary(attributes =>
+                {
+                    attributes.WriteName("O");
+                    attributes.WriteName("Table");
+                    attributes.WriteName("Scope");
+                    attributes.WriteName(scope);
+                });
+            }
+
             dict.WriteName("K");
-            if (element.Reference is { } reference)
+            if (element.Ordered.Count > 0)
+            {
+                dict.WriteArray(kids =>
+                {
+                    foreach (var kid in element.Ordered.OrderBy(kid => kid.Key).ThenBy(kid => kid.Order))
+                    {
+                        kid.Write(kids);
+                    }
+
+                    foreach (var child in element.Children)
+                    {
+                        kids.WriteReference(child);
+                    }
+                });
+            }
+            else if (element.Reference is { } reference)
             {
                 dict.WriteDictionary(k =>
                 {

@@ -85,7 +85,9 @@ public sealed class HtmlPdfWriter
             layout.PaintCanvas(background, paperWidth);
         }
 
-        canvas.Metadata = new DocumentMetadata { Title = Title(root) };
+        // The language of the document (the tagged PDF's /Lang) from <html lang>.
+        var language = root.Children.FirstOrDefault(child => child.Name == "html")?.Attribute("lang")?.Trim();
+        canvas.Metadata = new DocumentMetadata { Title = Title(root), Language = string.IsNullOrEmpty(language) ? null : language };
         var size = new PageSize(Length.FromPoints(paperWidth), Length.FromPoints(paperHeight));
         var pages = new List<PdfCanvasPage>();
         for (var i = 0; i < layout.PageCount; i++)
