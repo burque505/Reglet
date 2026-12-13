@@ -2,12 +2,13 @@
 
 <h1 align="center">Reglet</h1>
 
-<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files, read Word 97–2003 files and fill PDF forms in .NET — with no dependencies.</b></p>
+<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files, read Word 97–2003 files, lay out HTML as PDF with CSS, render pages as images and fill PDF forms in .NET — with no dependencies.</b></p>
 
 Reglet builds documents from one format-neutral model and writes them as **DOCX** (Word), **ODT** (LibreOffice),
 **PDF**, **HTML**, **Markdown**, plain text and **RTF**. It reads the same formats back, so it also converts between them. Beside documents it writes
 and reads **workbooks** for Excel (XLSX) and LibreOffice Calc (ODS), and it **validates** DOCX, XLSX, ODT, ODS and PDF
-files against their standards. It
+files against their standards. Optional packages lay out **HTML with CSS** as a browser prints it (`Reglet.Css`),
+draw PDF pages and documents as **PNG images** and write **XPS** (`Reglet.Imaging`). It
 needs nothing but the .NET base class library: no Office installation, no LibreOffice, no browser, no native
 libraries.
 
@@ -22,7 +23,8 @@ dotnet add package Reglet
 Reglet targets .NET 10 and runs on Windows, macOS and Linux (also with Native AOT; WebAssembly is supported for
 demos). The packages `Reglet.Core`, `Reglet.Docx`, `Reglet.Odt`, `Reglet.Pdf`, `Reglet.Html`, `Reglet.Fonts` and
 the optional `Reglet.Hyphenation` can be used on their own. Excel workbooks come with `dotnet add package
-Reglet.Xlsx`, LibreOffice workbooks with `dotnet add package Reglet.Ods`, a validator for DOCX, XLSX, ODF and PDF files
+Reglet.Xlsx`, LibreOffice workbooks with `dotnet add package Reglet.Ods`, HTML to PDF with a CSS layout with `dotnet add
+package Reglet.Css`, page images and XPS with `dotnet add package Reglet.Imaging`, a validator for DOCX, XLSX, ODF and PDF files
 with `dotnet add package Reglet.Validation`, and an MCP server for AI agents with `dotnet tool install -g Reglet.Mcp`.
 
 ## Quick start
@@ -95,6 +97,7 @@ silently.
 | Collaboration | Comments with replies, tracked changes |
 | Automation | Find and replace, templates with placeholders and repeating rows, mail merge from CSV, JSON, XML or Excel |
 | PDF | Embedded fonts with an East Asian font and fallback fonts for characters the named font lacks, PDF/A, encryption, digital signatures (incl. PAdES), form fields (written, and existing forms read, filled and flattened with `PdfForm`), watermarks, merge and split, text extraction, structure recovery (PDF to DOCX), pages drawn at fixed coordinates with text measurement (`PdfCanvas`), inspection of fonts and images for tests, pages drawn as PNG images with their text, images, shadings, patterns and transparency, and any document's pages as the PDF lays them out (`Reglet.Imaging`) |
+| Page images | PDF pages, of any PDF, and documents as PNG images with Reglet's own renderer: paths, text in embedded or installed fonts, images (JPEG, JPEG 2000, JBIG2, CCITT fax), shadings, patterns, transparency, form fields and annotations (`PdfRasterizer`, `DocumentRasterizer`, `Reglet.Imaging`, ADR-0053) |
 | XPS | Any document written as XPS with the PDF's page layout: vector paths, searchable text in embedded TrueType fonts, images, links, bookmarks and the outline (`XpsDocumentWriter`, `Reglet.Imaging`, ADR-0053) |
 | HTML to PDF | HTML laid out with CSS as a browser prints it, not mapped to the document model: blocks and inline text with margins that collapse, padding, borders, backgrounds and rounded corners, text alignment and justification, line height, decorations, lists, images from `data:` URIs, `@page` size and margins, page breaks with orphans, widows and `break-inside: avoid`; tables with spans, automatic and fixed column widths, separated or collapsed borders and the header repeated on every page; floats with text around them, `clear`, `inline-block`; relative, absolute and fixed positioning with `z-index`, `overflow` clipping; `@page` margin boxes with page numbers, `:first`, `:left`, `:right` and named pages; a tagged PDF (headings, paragraphs, lists, tables, figures, links) (`HtmlPdfWriter`, `Reglet.Css`, ADR-0053) |
 | DOC | Word 97–2003 files read into the same model: formatting, styles, lists, tables with merged and nested cells, pictures, fields, notes, comments, tracked changes, headers, footers and sections; encrypted and Word 95 files are refused; not written (`Reglet.Doc`, ADR-0053) |

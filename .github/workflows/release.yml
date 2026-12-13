@@ -63,7 +63,7 @@ jobs:
             [ "$(basename "$package")" = "Reglet.$version.nupkg" ] || push "$package"
           done
           deadline=$((SECONDS + 2400))
-          for id in reglet.core reglet.fonts reglet.docx reglet.odt reglet.pdf reglet.html; do
+          for id in reglet.core reglet.fonts reglet.docx reglet.odt reglet.pdf reglet.html reglet.markdown reglet.rtf reglet.doc; do
             until curl -fsS "https://api.nuget.org/v3-flatcontainer/$id/index.json" | grep -q "\"$version\""; do
               if [ "$SECONDS" -ge "$deadline" ]; then
                 echo "::warning::$id $version is not listed after 40 minutes; pushing the facade anyway."

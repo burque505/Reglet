@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.14.0
 
 ### Markdown and plain text
 
@@ -156,23 +156,6 @@ await DocumentWriter.WriteAsync(read.Document, "old-letter.docx");
 - `page-break-before`/`page-break-after: always` (and `break-before`/`break-after: page`) are read as page breaks, so
   the page breaks the HTML writer writes come back.
 
-### PDF
-
-- A lone surrogate (from a damaged source) next to East Asian text no longer stops the PDF writer with an exception.
-- A chart with very long category labels is drawn quickly: the labels were shortened one character at a time, which
-  took seconds per chart and, for a chart in a header, minutes for a long document.
-- Faster PDF and paged HTML. A document with a table of contents, a page count ("page x of y") or page references was
-  laid out three times and is now laid out twice: the last counting pass becomes the document once its numbers are
-  stable (it is kept in memory for that). Text without right-to-left letters skips the bidi algorithm, and numbers in
-  content streams and paged HTML are formatted by hand. A 4,000-row table with "page x of y" went from 1.0 s to 0.57 s
-  as PDF and from 1.14 s to 0.72 s as paged HTML.
-- In the browser (WebAssembly) `WriteAsync` and `WriteHtmlAsync` for PDF and paged HTML no longer freeze the page:
-  the layout gives control back about every 50 ms (between blocks, table rows and list items), so the browser draws
-  and reacts, and a cancelled token stops the write between pages. Outside the browser nothing changes: a seekable
-  stream is still written synchronously.
-- `WriteOptions.Progress` now also counts pages: the PDF writer reports each page as it starts (`"page"`, the total is
-  the page count of the previous layout pass, 0 while unknown), paged HTML each page it paints (`"html page"`).
-
 ### Hardening and fixes from a code audit
 
 - **PDF forms:** `PdfForm.Fill` and `Flatten` number new objects above every object of the file (a `/Size` that was
@@ -195,6 +178,32 @@ await DocumentWriter.WriteAsync(read.Document, "old-letter.docx");
 - **Flat OPC:** part names with a colon are refused.
 - **MCP server:** `read_workbook` takes `max_characters` (20,000 by default); `merge_pdfs`, `extract_pdf_pages` and
   `render_page` write only `.pdf` or `.png` files.
+
+## 1.13.1
+
+### PDF and paged HTML in the browser
+
+- In the browser (WebAssembly) `WriteAsync` and `WriteHtmlAsync` for PDF and paged HTML no longer freeze the page:
+  the layout gives control back about every 50 ms (between blocks, table rows and list items), so the browser draws
+  and reacts, and a cancelled token stops the write between pages. Outside the browser nothing changes: a seekable
+  stream is still written synchronously.
+- `WriteOptions.Progress` now also counts pages: the PDF writer reports each page as it starts (`"page"`, the total is
+  the page count of the previous layout pass, 0 while unknown), paged HTML each page it paints (`"html page"`).
+
+### Faster PDF and paged HTML
+
+- A document with a table of contents, a page count ("page x of y") or page references was laid out three times and
+  is now laid out twice: the last counting pass becomes the document once its numbers are stable (it is kept in
+  memory for that).
+- Text without right-to-left letters skips the bidi algorithm; numbers in content streams and paged HTML are
+  formatted by hand; a page of a document without pictures is no longer searched for them.
+- A 4,000-row table with "page x of y" went from 1.0 s to 0.54 s as PDF and from 1.14 s to 0.72 s as paged HTML.
+
+### Fixes
+
+- A lone surrogate (from a damaged source) next to East Asian text no longer stops the PDF writer with an exception.
+- A chart with very long category labels is drawn quickly: the labels were shortened one character at a time, which
+  took seconds per chart and, for a chart in a header, minutes for a long document.
 
 ## 1.13.0
 

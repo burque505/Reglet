@@ -8,7 +8,7 @@
          from .mcp/server.json (its version is kept by build/set-version.sh and checked by build/check-package.sh). -->
     <PackageType>DotnetTool;McpServer</PackageType>
     <PackageId>Reglet.Mcp</PackageId>
-    <Description>MCP server for Reglet: lets AI agents create, convert, read, fill and validate DOCX, ODT, PDF, HTML, XLSX and ODS files and merge or split PDFs, with no Office or LibreOffice installed.</Description>
+    <Description>MCP server for Reglet: lets AI agents create, convert, read, fill and validate DOCX, ODT, PDF, HTML, Markdown, RTF, XLSX and ODS files, lay out HTML as PDF with CSS, draw pages as images and merge or split PDFs, with no Office or LibreOffice installed.</Description>
     <PackageTags>mcp;model-context-protocol;ai;agents;docx;xlsx;ods;odt;pdf;validation</PackageTags>
     <!-- A tool, not a library: package validation and the zero-dependency rule do not apply (ADR-0045). -->
     <EnablePackageValidation>false</EnablePackageValidation>

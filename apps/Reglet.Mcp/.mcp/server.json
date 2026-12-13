@@ -2,15 +2,15 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.m-rehder/reglet",
   "title": "Reglet",
-  "description": "Create, convert, read, fill and validate DOCX, ODT, PDF, HTML, Markdown, XLSX and ODS files.",
+  "description": "Create, convert, read, fill and validate DOCX, ODT, PDF, HTML, Markdown, RTF, XLSX and ODS files.",
   "websiteUrl": "https://github.com/m-rehder/Reglet",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "packages": [
     {
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "Reglet.Mcp",
-      "version": "1.13.0",
+      "version": "1.14.0",
       "transport": {
         "type": "stdio"
       },
