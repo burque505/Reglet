@@ -34,7 +34,7 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>convert_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text (and reads Word 97–2003 .doc), or writes it as XPS laid out as its PDF; the formats come from the file extensions. HTML to PDF is laid out with CSS as a browser prints it (boxes, tables, floats, positioning, @page headers and footers, a tagged PDF); nothing is fetched, pictures come from data: URIs. Other conversions keep the content (text, formatting, tables, lists, pictures), not every layout detail.")]
+    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text (and reads Word 97–2003 .doc), or writes it as XPS laid out as its PDF (from the document model, also for HTML); the formats come from the file extensions. HTML to PDF is laid out with CSS as a browser prints it (boxes, tables, floats, positioning, @page headers and footers, a tagged PDF); nothing is fetched, pictures come from data: URIs. Other conversions keep the content (text, formatting, tables, lists, pictures), not every layout detail.")]
     public async Task<string> ConvertDocumentAsync(
         [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md, .txt, .rtf or .xps).")] string output_path,

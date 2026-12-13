@@ -131,8 +131,8 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
   and named pages (`page: chapter` starts a page whose margin boxes come from `@page chapter`).
 - A tagged PDF: headings, paragraphs, lists, tables, figures (with their `alt` text) and links in the order of the
   document, for screen readers and accessibility checks; headers and footers are artifacts.
-- The MCP server's `convert_document` lays HTML out this way when it writes PDF, and `render_page` draws HTML pages so.
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
+- The MCP server's `convert_document` lays HTML out this way when it writes PDF, and `render_page` draws HTML pages so.
 
 ### Word 97–2003 (DOC)
 

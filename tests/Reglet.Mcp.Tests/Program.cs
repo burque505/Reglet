@@ -67,11 +67,12 @@ try
 
     // HTML to PDF and its rendering go through the CSS layout: the page size of @page, a header from a margin box.
     File.WriteAllText(Path.Combine(root.FullName, "page.html"), "<html lang='en'><head><style>@page { size: 200pt 200pt; margin: 20pt; @top-center { content: 'Page ' counter(page) } } "
-        + ".box { float: right; width: 50pt; height: 50pt; background: #c00 }</style></head><body><div class='box'></div><p>Hello CSS</p></body></html>");
+        + ".box { float: right; width: 50pt; height: 50pt; background: #c00 }</style></head><body><div class='box'></div><p>Hello CSS</p><img src='file:///etc/hosts'></body></html>");
     var css = await tools.ConvertDocumentAsync("page.html", "page.pdf");
     var cssPdf = File.ReadAllBytes(Path.Combine(root.FullName, "page.pdf"));
     Check(css.Contains("laid out with CSS", StringComparison.Ordinal) && PdfInspection.Read(new MemoryStream(cssPdf)).Pages[0].Width == 200
-        && string.Join(" ", new PdfDocumentReader().ReadPageTexts(new MemoryStream(cssPdf))).Contains("Page 1", StringComparison.Ordinal), "convert_document HTML → PDF with the CSS layout: " + css);
+        && string.Join(" ", new PdfDocumentReader().ReadPageTexts(new MemoryStream(cssPdf))).Contains("Page 1", StringComparison.Ordinal)
+        && css.Contains("layout: HTML to PDF: an image that is not a data: URI is not loaded.", StringComparison.Ordinal), "convert_document HTML → PDF with the CSS layout: " + css);
     tools.RenderPage("page.html", "html.png", resolution: 72);
     var htmlPng = File.ReadAllBytes(Path.Combine(root.FullName, "html.png"));
     Check(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(htmlPng.AsSpan(16)) == 200, "render_page draws HTML with the CSS layout (200 pt page at 72 dpi).");
