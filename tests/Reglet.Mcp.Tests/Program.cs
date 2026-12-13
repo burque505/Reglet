@@ -64,6 +64,18 @@ try
     Check((await tools.ConvertDocumentAsync("report.docx", "converted.odt")).StartsWith("Wrote ", StringComparison.Ordinal), "convert_document DOCX → ODT.");
     Check((await tools.ConvertDocumentAsync("report.docx", "converted.xps")).StartsWith("Wrote ", StringComparison.Ordinal)
         && File.ReadAllBytes(Path.Combine(root.FullName, "converted.xps")).AsSpan(0, 2).SequenceEqual("PK"u8), "convert_document DOCX → XPS.");
+
+    // HTML to PDF and its rendering go through the CSS layout: the page size of @page, a header from a margin box.
+    File.WriteAllText(Path.Combine(root.FullName, "page.html"), "<html lang='en'><head><style>@page { size: 200pt 200pt; margin: 20pt; @top-center { content: 'Page ' counter(page) } } "
+        + ".box { float: right; width: 50pt; height: 50pt; background: #c00 }</style></head><body><div class='box'></div><p>Hello CSS</p></body></html>");
+    var css = await tools.ConvertDocumentAsync("page.html", "page.pdf");
+    var cssPdf = File.ReadAllBytes(Path.Combine(root.FullName, "page.pdf"));
+    Check(css.Contains("laid out with CSS", StringComparison.Ordinal) && PdfInspection.Read(new MemoryStream(cssPdf)).Pages[0].Width == 200
+        && string.Join(" ", new PdfDocumentReader().ReadPageTexts(new MemoryStream(cssPdf))).Contains("Page 1", StringComparison.Ordinal), "convert_document HTML → PDF with the CSS layout: " + css);
+    tools.RenderPage("page.html", "html.png", resolution: 72);
+    var htmlPng = File.ReadAllBytes(Path.Combine(root.FullName, "html.png"));
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(htmlPng.AsSpan(16)) == 200, "render_page draws HTML with the CSS layout (200 pt page at 72 dpi).");
+    Check((await tools.ConvertDocumentAsync("page.html", "page.docx")).StartsWith("Wrote ", StringComparison.Ordinal), "HTML to DOCX still reads into the model.");
     await tools.CreateDocumentAsync("template.docx", "Dear {{Name}},\n\nyour order {{Order}} ships today.");
     await tools.FillTemplateAsync("template.docx", "letter.docx", new() { ["Name"] = "Ms Jansen", ["Order"] = "A-1001" });
     Check(tools.ReadDocument("letter.docx").Contains("Dear Ms Jansen,", StringComparison.Ordinal) && tools.ReadDocument("letter.docx").Contains("A-1001", StringComparison.Ordinal), "fill_template fills the placeholders.");

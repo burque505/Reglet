@@ -1214,6 +1214,14 @@ model that is already there.
   one. Left as is: text runs on either side of an absolute box with nothing visible between them form one run, so the
   box reads after them.
 
+### MCP: HTML to PDF with the CSS layout (2026-12-13)
+
+- `convert_document` writes an `.html`/`.htm` file as PDF with `HtmlPdfWriter` (encoding from a byte order mark or
+  `<meta charset>`, the input size limit of the server), and `render_page` draws an HTML page from that PDF, so the
+  preview is the file. HTML to DOCX, ODT, RTF, Markdown, text or XPS still reads it into the model (XPS is laid out
+  from the model's PDF). The CSS layout is optional for applications, not for the server: the tool package references
+  `Reglet.Css`.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

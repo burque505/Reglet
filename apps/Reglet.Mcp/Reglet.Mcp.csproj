@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\Reglet.Ods\Reglet.Ods.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Validation\Reglet.Validation.csproj" />
     <ProjectReference Include="..\..\src\Reglet.Imaging\Reglet.Imaging.csproj" />
+    <ProjectReference Include="..\..\src\Reglet.Css\Reglet.Css.csproj" />
   </ItemGroup>
 
   <ItemGroup>

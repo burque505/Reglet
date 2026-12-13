@@ -24,7 +24,9 @@ backend for such a server. The library itself must stay free of dependencies.
   (rows of values; numbers parsed in the invariant culture, `=` starts a formula, optional bold header that repeats
   when printed), `read_workbook` (values as Excel shows them, formulas without a cached value as `=…`), `merge_pdfs`
   and `extract_pdf_pages`. Reading tools are marked read-only. A tenth, `render_pdf_page` (a PDF page as PNG), came
-  with ADR-0053 phase 7b; renamed `render_page` in phase 7c, when it took documents too.
+  with ADR-0053 phase 7b; renamed `render_page` in phase 7c, when it took documents too. Since ADR-0053 phase 10,
+  `convert_document` writes HTML as PDF with the CSS layout (`HtmlPdfWriter`), and `render_page` draws HTML so; HTML to
+  any other format is still read into the model.
 - **Files only inside roots**: `--root` (repeatable) or the working directory. Every path is made absolute against the
   first root and must lie inside a root after following symbolic links of the file and its folders; `..` and links do
   not lead out, a link whose target does not exist yet included. A link target is resolved again as a whole, so a chain

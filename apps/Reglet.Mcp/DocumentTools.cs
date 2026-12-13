@@ -34,7 +34,7 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>convert_document</c> tool; see its description.</summary>
-    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text (and reads Word 97–2003 .doc), or writes it as XPS laid out as its PDF; the formats come from the file extensions. Reading keeps the content (text, formatting, tables, lists, pictures), not every layout detail.")]
+    [McpServerTool(Name = "convert_document", OpenWorld = false), Description("Converts a document between DOCX, Word XML (.xml), ODT, PDF, HTML, Markdown, RTF and plain text (and reads Word 97–2003 .doc), or writes it as XPS laid out as its PDF; the formats come from the file extensions. HTML to PDF is laid out with CSS as a browser prints it (boxes, tables, floats, positioning, @page headers and footers, a tagged PDF); nothing is fetched, pictures come from data: URIs. Other conversions keep the content (text, formatting, tables, lists, pictures), not every layout detail.")]
     public async Task<string> ConvertDocumentAsync(
         [Description("The file to read (.docx, .xml, .odt, .pdf, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The file to write (.docx, .xml, .odt, .pdf, .html, .md, .txt, .rtf or .xps).")] string output_path,
@@ -43,6 +43,12 @@ public sealed class DocumentTools(PathPolicy paths)
     {
         var input = paths.Existing(input_path);
         var output = paths.Writable(output_path, overwrite);
+        if (IsHtml(input) && string.Equals(Path.GetExtension(output), ".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            var laidOut = await WriteFile(output, stream => HtmlToPdfAsync(input, stream, cancellationToken));
+            return $"Wrote {output} (HTML laid out with CSS)." + Notes([.. laidOut.Warnings.Select(warning => "layout: " + warning.Message)]);
+        }
+
         var read = Guard(() => DocumentReader.Read(input, cancellationToken));
         // XPS lies outside the facade's formats: it is written through the PDF layout (Reglet.Imaging).
         var xps = string.Equals(Path.GetExtension(output), ".xps", StringComparison.OrdinalIgnoreCase);
@@ -316,7 +322,7 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>render_page</c> tool; see its description.</summary>
-    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, DOC, ODT, HTML, Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
+    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, DOC, ODT, HTML (laid out with CSS), Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
     public string RenderPage(
         [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The PNG to write (.png).")] string output_path,
@@ -344,6 +350,15 @@ public sealed class DocumentTools(PathPolicy paths)
         {
             using var source = File.OpenRead(input);
             image = Guard(() => PdfRasterizer.RenderPage(source, page, options, cancellationToken));
+        }
+        else if (IsHtml(input))
+        {
+            // The page as convert_document writes it: the CSS layout.
+            using var pdf = new MemoryStream();
+            var laidOut = Guard(() => HtmlToPdfAsync(input, pdf, cancellationToken)).GetAwaiter().GetResult();
+            pdf.Position = 0;
+            image = Guard(() => PdfRasterizer.RenderPage(pdf, page, options, cancellationToken));
+            notes.AddRange(laidOut.Warnings.Select(warning => "layout: " + warning.Message));
         }
         else
         {
@@ -429,6 +444,20 @@ public sealed class DocumentTools(PathPolicy paths)
 
     private static string Written(string path, WriteResult result)
         => $"Wrote {path}." + Notes(result.Warnings.Select(warning => warning.Message).ToList());
+
+    private static bool IsHtml(string path) => Path.GetExtension(path).ToLowerInvariant() is ".html" or ".htm";
+
+    /// <summary>HTML as PDF with the CSS layout (ADR-0053 phase 10), its encoding from a byte order mark or <c>&lt;meta charset&gt;</c>.</summary>
+    private static async Task<WriteResult> HtmlToPdfAsync(string input, Stream output, CancellationToken cancellationToken)
+    {
+        if (new FileInfo(input).Length > MaxInputBytes)
+        {
+            throw new McpException($"The input is larger than {MaxInputBytes / (1024 * 1024)} MB.");
+        }
+
+        var html = await File.ReadAllBytesAsync(input, cancellationToken);
+        return await Guard(() => new HtmlPdfWriter().WriteAsync(html, output, cancellationToken: cancellationToken));
+    }
 
     private static string Notes(IReadOnlyList<string> notes)
         => notes.Count == 0 ? string.Empty : "\nNotes:\n" + string.Join('\n', notes.Take(50).Select(note => "- " + note)) + (notes.Count > 50 ? $"\n- … {notes.Count - 50} more" : string.Empty);

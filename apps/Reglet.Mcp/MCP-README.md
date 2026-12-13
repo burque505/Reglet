@@ -45,7 +45,7 @@ Claude Desktop and other clients (`mcpServers` in their JSON configuration):
 | Tool | What it does |
 | --- | --- |
 | `create_document` | Writes DOCX, ODT, PDF, HTML, Markdown, text or RTF from Markdown (CommonMark with GitHub tables: headings, emphasis, links, lists, quotes, code, tables, page breaks). |
-| `convert_document` | Converts between DOCX, ODT, PDF, HTML, Markdown, RTF and plain text, reads Word 97–2003 (.doc), writes XPS. |
+| `convert_document` | Converts between DOCX, ODT, PDF, HTML, Markdown, RTF and plain text, reads Word 97–2003 (.doc), writes XPS. HTML to PDF is laid out with CSS as a browser prints it. |
 | `read_document` | Returns a document's content as Markdown-like text. |
 | `fill_template` | Fills the `{{Name}}` placeholders of a DOCX or ODT template; its styles stay. |
 | `validate_file` | Checks DOCX, XLSX, ODT/ODS or PDF against the standards, with part and line of each finding. |
@@ -53,7 +53,7 @@ Claude Desktop and other clients (`mcpServers` in their JSON configuration):
 | `read_workbook` | Returns each sheet of an .xlsx or .ods as rows of the values the spreadsheet shows. |
 | `merge_pdfs` | Merges PDFs into one. |
 | `extract_pdf_pages` | Writes chosen pages of a PDF into a new one. |
-| `render_page` | Draws a page of a PDF, DOCX, DOC, ODT, HTML, Markdown, RTF or text file as a PNG image (shapes, text, images, shadings, patterns, transparency). |
+| `render_page` | Draws a page of a PDF, DOCX, DOC, ODT, HTML (laid out with CSS), Markdown, RTF or text file as a PNG image (shapes, text, images, shadings, patterns, transparency). |
 
 ## Safety
 
