@@ -2737,7 +2737,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### HtmlPdfWriter
 
-`sealed class HtmlPdfWriter` — Writes HTML as PDF with a CSS layout (ADR-0053, phase 10): the boxes of CSS 2.1 laid out on pages, not mapped to the document model as `HtmlDocumentReader` does. Step 10a lays out blocks and inline text with the box model (margins that collapse, padding, borders, backgrounds), lists, images from `data:` URIs and pages from `@page`; tables, floats and positioning are laid out as blocks in the flow and reported. Nothing is fetched: external style sheets and images are left out.
+`sealed class HtmlPdfWriter` — Writes HTML as PDF with a CSS layout (ADR-0053, phase 10): the boxes of CSS 2.1 laid out on pages, not mapped to the document model as `HtmlDocumentReader` does: blocks and inline text with the box model (margins that collapse, padding, borders, backgrounds), lists, tables, floats, positioned boxes, images from `data:` URIs and pages from `@page` with their margin boxes and named pages. Nothing is fetched: external style sheets and images are left out.
 
 - `new HtmlPdfWriter()`
 - `Task<WriteResult> WriteAsync(string html, Stream output, HtmlPdfOptions? options = null, CancellationToken cancellationToken = default)` — Writes the HTML as PDF.

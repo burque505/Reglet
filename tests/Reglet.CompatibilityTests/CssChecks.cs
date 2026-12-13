@@ -36,6 +36,10 @@ internal static class CssChecks
             KeepsPositioningAuditCases();
             ResistsHostilePositioning();
             ResistsHostileFloats();
+            DrawsMarginBoxes();
+            NamesPages();
+            ResistsHostileMarginBoxes();
+            KeepsMarginBoxAuditCases();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
             return 0;
         }
@@ -824,6 +828,123 @@ internal static class CssChecks
         watch.Restart();
         var blocks = string.Concat(Enumerable.Repeat("<i></i>", 1000)) + string.Concat(Enumerable.Repeat("<p style='clear: left'>x</p>", 5000));
         Require(Texts(Write("<style>i { float: left; width: 1px; height: 1px }</style>" + blocks).Pdf).Count > 1 && watch.Elapsed < TimeSpan.FromSeconds(15), $"blocks after floats: {watch.Elapsed}");
+    }
+
+    private const string Margined = "@page { size: 200pt 200pt; margin: 40pt } body { margin: 0 }";
+
+    private static bool Dark(Picture page, int x0, int x1, int y0, int y1)
+    {
+        for (var y = y0; y <= y1; y++)
+        {
+            for (var x = x0; x <= x1; x++)
+            {
+                if (page.Is(x, y, 0, 0, 0, 100))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static void DrawsMarginBoxes()
+    {
+        // A middle box alone takes the whole width between the corners; the corners keep theirs.
+        var middle = Page(Write($"<style>{Margined} @page {{ @top-center {{ content: ''; background: black }} @top-left-corner {{ content: ''; background: red }} }}</style><p>x</p>").Pdf);
+        Require(middle.Is(45, 20, 0, 0, 0) && middle.Is(155, 20, 0, 0, 0) && middle.Is(20, 20, 255, 0, 0) && middle.Is(180, 20, 255, 255, 255), "top-center fills the row, a corner its square");
+
+        // Without a middle box the two others share the row by their content; with one, the middle box is centred.
+        var shared = Page(Write($"<style>{Margined} @page {{ @bottom-left {{ content: 'aaaaaaaaaaaaaa'; background: red; font-size: 8pt }} @bottom-right {{ content: 'b'; background: blue; font-size: 8pt }} }}</style><p>x</p>").Pdf);
+        Require(shared.Is(130, 180, 255, 0, 0) && shared.Is(155, 180, 0, 0, 255), "shared by content");
+        var centred = Page(Write($"<style>{Margined} @page {{ @top-left {{ content: 'aaaaaaaaaaaa'; font-size: 8pt }} @top-center {{ content: 'c'; background: blue; font-size: 8pt }} }}</style><p>x</p>").Pdf);
+        Require(centred.Is(100, 20, 0, 0, 255) && !centred.Is(60, 20, 0, 0, 255) && !centred.Is(140, 20, 0, 0, 255), "the middle box is centred");
+
+        // Side boxes stand in the left and right margins; vertical-align places the content in the box's height.
+        var side = Page(Write($"<style>{Margined} @page {{ @left-middle {{ content: ''; background: lime }} @top-right {{ content: 'X'; vertical-align: top; font-size: 12pt }} @bottom-right {{ content: 'X'; vertical-align: bottom; font-size: 12pt }} }}</style><p>x</p>").Pdf);
+        Require(side.Is(20, 100, 0, 255, 0) && !side.Is(20, 30, 0, 255, 0), "left-middle in the left margin");
+        Require(Dark(side, 140, 160, 0, 12) && !Dark(side, 140, 160, 25, 39) && Dark(side, 140, 160, 188, 199) && !Dark(side, 140, 160, 160, 175), "vertical-align top and bottom");
+
+        // counter(page) and counter(pages) with list styles; :first and :left/:right select pages; the cascade by specificity.
+        var counted = Texts(Write($"<style>{Margined} @page {{ @top-center {{ content: 'Page ' counter(page) ' of ' counter(pages) }} @bottom-center {{ content: counter(page, upper-roman) '\\2014' counter(page, lower-alpha) }} }}"
+            + " @page :first { @top-center { content: none } } @page :left { @top-left { content: 'L' } } @page :right { @top-right { content: 'R' } }</style>"
+            + "<p>a</p><p style='break-before: page'>b</p><p style='break-before: page'>c</p>").Pdf);
+        Require(counted.Count == 3 && !counted[0].Contains("Page", StringComparison.Ordinal) && counted[1].Contains("Page 2 of 3", StringComparison.Ordinal)
+            && counted[2].Contains("III\u2014c", StringComparison.Ordinal) && counted[0].Contains('R') && counted[1].Contains('L') && !counted[1].Contains('R'), string.Join(" | ", counted));
+
+        // Declarations of the page context reach its margin boxes.
+        var context = Page(Write($"<style>{Margined} @page {{ color: red; @top-center {{ content: 'XXXX'; font-size: 20pt }} }}</style><p>x</p>").Pdf);
+        Require(Enumerable.Range(70, 60).Any(x => context.Is(x, 20, 255, 0, 0, 60)), "the page context's colour");
+    }
+
+    private static void NamesPages()
+    {
+        // A box with another page name starts a page, and so does the box after it; the name selects the margin boxes.
+        var named = Write($"<style>{Margined} @page {{ @top-center {{ content: 'plain' }} }} @page wide {{ @top-center {{ content: 'named' }} }} .w {{ page: wide }}</style>"
+            + "<p>one</p><div class='w'><p>two</p><p>three</p></div><p>four</p>").Pdf;
+        var texts = Texts(named);
+        Require(texts.Count == 3 && texts[0].Contains("plain", StringComparison.Ordinal) && texts[1].Contains("named", StringComparison.Ordinal) && texts[1].Contains("three", StringComparison.Ordinal)
+            && texts[2].Contains("plain", StringComparison.Ordinal) && texts[2].Contains("four", StringComparison.Ordinal), string.Join(" | ", texts));
+
+        // A named first box names the first page without an empty page before it; nested auto boxes keep the name; in a cell it does nothing.
+        var first = Texts(Write($"<style>{Margined} @page cover {{ @top-center {{ content: 'cover' }} }}</style><div style='page: cover'><p>a</p><div><p>b</p></div></div><table><tr><td><p style='page: cover'>c</p></td></tr></table>").Pdf);
+        Require(first.Count == 2 && first[0].Contains("cover", StringComparison.Ordinal) && first[0].Contains('b') && !first[1].Contains("cover", StringComparison.Ordinal), string.Join(" | ", first));
+
+        // A named box that avoids breaks inside and moves to the next page keeps its name there.
+        var moved = Texts(Write($"<style>{Margined} @page n {{ @top-center {{ content: 'named' }} }}</style><div style='height: 100pt'></div><div style='break-inside: avoid'><p style='page: n; height: 60pt'>x</p></div>").Pdf);
+        Require(moved.Count == 2 && moved[1].Contains("named", StringComparison.Ordinal) && !moved[0].Contains("named", StringComparison.Ordinal), string.Join(" | ", moved));
+
+        // A selector with size or margins is reported, not applied.
+        var (sized, result) = Write($"<style>{Margined} @page :first {{ size: A4; margin: 0 }}</style><p>x</p>");
+        Require(Page(sized).Image.Width == 200 && result.Warnings.Any(w => w.Message.Contains("with a selector", StringComparison.Ordinal)), "selector size reported");
+    }
+
+    private static void ResistsHostileMarginBoxes()
+    {
+        // Broken rules, unknown selectors and functions, bad escapes and unclosed blocks are reported or ignored.
+        foreach (var css in new[]
+        {
+            "@page { @top-center { content: 'a",
+            "@page :nth(2) { @top-center { content: 'x' } } @page ::first {} @page a b {} @page :left:right { @top-left { content: 'never' } }",
+            "@page { @top-center { content: counter(chapter) string(title) attr(x) counters(a, '.') '\\110000\\D800\\0' } @foo { content: 'x' } }",
+            "@page { @top-center { content: counter(page, unknown-style) counter(page, none) counter(page, lower-roman) } @page { } }",
+            "@page { background: red; @bottom-center { content: ''; margin: -500pt; padding: 1e9pt; border: 1e9pt solid red } }",
+            "@page { @left-top { content: 'x'; font-size: 1e9pt } @right-bottom { content: 'y'; line-height: 1e9 } }",
+        })
+        {
+            var (pdf, _) = Write($"<style>{Margined} {css}</style><p>x</p>");
+            Require(Texts(pdf).Count >= 1 && !Texts(pdf)[0].Contains("never", StringComparison.Ordinal), css);
+        }
+
+        // Many pages with a different counter on each, and many rules: bounded time.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var rules = string.Concat(Enumerable.Range(0, 2000).Select(i => $"@page p{i} {{ @top-left {{ content: '{i}' }} }} "));
+        var many = Write($"<style>{Margined} {rules} @page {{ @top-center {{ content: counter(page) ' / ' counter(pages) }} @bottom-center {{ content: 'static' }} }} p {{ break-after: page; margin: 0 }}</style>"
+            + string.Concat(Enumerable.Range(0, 1000).Select(i => $"<p style='page: p{i % 3000}'>{i}</p>"))).Pdf;
+        var all = Texts(many);
+        Require(all.Count == 1000 && all[999].Contains("1000 / 1000", StringComparison.Ordinal) && all[5].Contains('5'), "many pages");
+        Require(watch.Elapsed < TimeSpan.FromSeconds(30), $"many pages took {watch.Elapsed}");
+    }
+
+    private static void KeepsMarginBoxAuditCases()
+    {
+        // Border, padding and width of the page context belong to the page box, not to its margin boxes.
+        var context = Page(Write($"<style>{Margined} @page {{ border: 3pt solid red; padding: 20pt; width: 50pt; @top-center {{ content: 'X'; font-size: 10pt }} }}</style><p>x</p>").Pdf);
+        Require(!Enumerable.Range(0, 200).Any(x => context.Is(x, 1, 255, 0, 0, 60)) && Dark(context, 95, 105, 10, 30), "page-context border, padding and width stay off the margin boxes");
+
+        // A named first child inside a padded wrapper names the first page; no blank page before it.
+        var cover = Texts(Write($"<style>{Margined} body {{ padding: 20px; border-top: 2px solid }} @page cover {{ @top-center {{ content: 'cover' }} }} .c {{ page: cover }}</style><section class='c'><p>Cover</p></section><p>body</p>"
+            + "<table style='margin-top: 30pt'><caption style='page: cap'>Cap</caption><tr><td>t</td></tr></table>").Pdf);
+        Require(cover.Count == 3 && cover[0].Contains("cover", StringComparison.Ordinal) && cover[0].Contains("Cover", StringComparison.Ordinal) && cover[2].Contains("Cap", StringComparison.Ordinal) && cover[2].Contains('t'), string.Join(" | ", cover));
+
+        // An at-rule without a block ends at its semicolon; the margin box after it stays.
+        var recovered = Texts(Write($"<style>{Margined} @page {{ @top-left; @bottom-center {{ content: 'B' }} @top-center {{ content: 'T' }} }}</style><p>x</p>").Pdf);
+        Require(recovered[0].Contains('B') && recovered[0].Contains('T'), recovered[0]);
+
+        // !important wins over a more specific rule; a backslash at the end of the input is dropped.
+        var important = Write($"<style>{Margined} @page {{ @top-center {{ content: 'A' !important }} }} @page :first {{ @top-center {{ content: 'B' }} @bottom-center {{ content: 'q\\ }} }}</style><p>x</p>");
+        var texts = Texts(important.Pdf);
+        Require(texts[0].Contains('A') && !texts[0].Contains('B') && texts[0].Contains('q') && !texts[0].Contains('\\') && !important.Result.Warnings.Any(w => w.Message.Contains("important", StringComparison.Ordinal)), texts[0]);
     }
 
     private sealed class Picture(PdfPageImage image)

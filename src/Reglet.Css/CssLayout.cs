@@ -67,6 +67,17 @@ internal sealed partial class CssLayout
 
     public int PageCount => _lastPage + 1;
 
+    /// <summary>Where the flow ended: the height of what was laid out.</summary>
+    public double Height => _y;
+
+    /// <summary>The min-content and max-content widths of a box with its margins, borders and padding (a margin box's, step 10e).</summary>
+    public (double Min, double Max) Intrinsic(CssBlock box)
+    {
+        _inline.InlineBlockSize = InlineBlockSize;
+        _inline.OuterIntrinsic = OuterIntrinsic;
+        return OuterIntrinsic(box);
+    }
+
     /// <summary>A box whose top border edge is placed once the margins above it are resolved.</summary>
     private sealed class Frame
     {
@@ -75,10 +86,10 @@ internal sealed partial class CssLayout
 
     /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
     private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside,
-        int Floats, Container? Container, int Pending, int Fixed);
+        int Floats, Container? Container, int Pending, int Fixed, int PageNames, (int Page, string? Name) LastName, string? FlowName);
 
     private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count,
-        _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count);
+        _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count, _pageNames.Count, _pageNames.Count > 0 ? _pageNames[^1] : default, _flowName);
 
     private void Restore(Snapshot snapshot)
     {
@@ -93,6 +104,14 @@ internal sealed partial class CssLayout
         _floats.Truncate(snapshot.Floats);
         snapshot.Container?.Truncate(snapshot.Pending);
         _fixed.Truncate(snapshot.Fixed);
+        // Names are only added, or the last one replaced on the same page.
+        _pageNames.RemoveRange(snapshot.PageNames, _pageNames.Count - snapshot.PageNames);
+        if (snapshot.PageNames > 0)
+        {
+            _pageNames[^1] = snapshot.LastName;
+        }
+
+        _flowName = snapshot.FlowName;
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
@@ -113,6 +132,76 @@ internal sealed partial class CssLayout
         // Boxes positioned against the first page, then those fixed on every page.
         PopContainer(initial, (left, 0, width, _pageHeight));
         LayoutFixed();
+    }
+
+    /// <summary>The name of the page each named run of pages starts on (CSS Paged Media §7.1), in page order.</summary>
+    private readonly List<(int Page, string? Name)> _pageNames = [];
+
+    // The page name of the box being laid out (its own or its ancestor's), and that of the pages being filled.
+    private string? _pageName;
+    private string? _flowName;
+
+    /// <summary>The name of each page (lower case), null for an unnamed one.</summary>
+    public string?[] PageNames()
+    {
+        var names = new string?[PageCount];
+        var next = 0;
+        string? name = null;
+        for (var page = 0; page < names.Length; page++)
+        {
+            while (next < _pageNames.Count && _pageNames[next].Page <= page)
+            {
+                name = _pageNames[next++].Name;
+            }
+
+            names[page] = name;
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// The page name a box starts with (css-page-3 §7.1): its own, else that of its first child in the flow (a top caption
+    /// of a table), so a wrapper with padding around a named first child does not stay behind on the page before.
+    /// </summary>
+    private static string? StartName(CssBlock box)
+    {
+        for (var current = box; current is not null;)
+        {
+            if (current.Style.Page is { } name)
+            {
+                return name;
+            }
+
+            current = current.Table is { } table ? table.Captions.FirstOrDefault(caption => !caption.Style.CaptionBottom)
+                : current.Inlines is null ? current.Children.FirstOrDefault(child => !child.Style.OutOfFlow && child.Style.Float == "none") : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>A box in the flow whose page name differs from that of the pages being filled starts a page of that name.</summary>
+    /// <param name="name">The name the box starts with: its first page is named so.</param>
+    /// <param name="own">The name of the box itself, which the boxes in it take unless they have their own.</param>
+    private void NamePage(string? name, string? own)
+    {
+        _pageName = own;
+        if (name == _flowName)
+        {
+            return;
+        }
+
+        ForcedBreak();
+        _flowName = name;
+        var page = Page(_y);
+        if (_pageNames.Count > 0 && _pageNames[^1].Page >= page)
+        {
+            _pageNames[^1] = (page, name);
+        }
+        else
+        {
+            _pageNames.Add((page, name));
+        }
     }
 
     private int Page(double y) => Math.Max(0, (int)Math.Floor((y + Epsilon) / _pageHeight));

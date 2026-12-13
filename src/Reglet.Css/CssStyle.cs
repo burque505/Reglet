@@ -189,6 +189,9 @@ internal sealed class CssStyle
     /// <summary>none, left, right or both.</summary>
     public string Clear { get; set; } = "none";
 
+    /// <summary>The <c>page</c> of a box (CSS Paged Media §7.1): the name of the pages it goes on, lower case; null for auto.</summary>
+    public string? Page { get; set; }
+
     /// <summary>The keyword of <c>overflow</c>: anything but visible makes the box a block formatting context.</summary>
     public string Overflow { get; set; } = "visible";
 

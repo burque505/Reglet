@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a to 10d done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10d done, 10e in two parts: margin boxes and named pages done).
 
 ## Context
 
@@ -1124,6 +1124,58 @@ model that is already there.
   heights of absolute boxes were left out; auto margins did not centre an absolute box with both insets and a size
   (§10.3.7, §10.6.4); `sticky` was moved like relative; an absolute box in a repeated table header stood on the last
   page (a repeated header no longer notes its boxes again).
+
+### Step 10e, first part: margin boxes and named pages (2026-12-13)
+
+- **Two parts:** 10e is split in two commits: margin boxes, page selectors and named pages first, the tagged PDF
+  second (it needs a structure tree built in document order while the drawings come in painting order, a change of its
+  own in `Reglet.Pdf`).
+- **Page rules (css-page-3 §3):** every `@page` rule is read with its selector list: a page name, `:first`, `:left`,
+  `:right` and `:blank` (the first page is a right page; this layout leaves no page blank, so `:blank` matches none;
+  `:left:right` matches none). The rules that apply to a page cascade by specificity (a name over `:first` and
+  `:blank` over `:left` and `:right`) and then in document order. Shortcut: `size` and the margins of a rule with a
+  selector are not applied (reported): every page keeps the size and margins of the rules without one, so the flow
+  keeps one page area. The background of `@page` is not drawn (reported).
+- **Margin boxes (§5):** the sixteen boxes inside the rules. A box is generated when its `content` is neither `none` nor
+  `normal`; `content` takes strings (with CSS escapes), `counter(page)` and `counter(pages)` with a list style
+  (decimal, decimal-leading-zero, roman, alpha, none); `string()`, `attr()` and other counters are left out and
+  reported (shortcut: no running headers). The declarations of the page context (`font`, `color` and the others in the
+  rule itself) are inherited by its margin boxes; they do not inherit from the document's root element.
+- **Sizes (§5.3.2):** corners take the square of their two margins; the boxes of a row (top, bottom) share its width
+  by their min-content and max-content widths: without a middle box the two outer ones by their content (by max-content
+  when both fit, else by the room between min and max, else by min-content); with one, the middle box is resolved
+  against an imagined box twice as wide as the wider outer one and centred, and the outer boxes take what is left on
+  each side. The side columns (left, right) do the same with the heights of their content at the margin's width.
+  Shortcut: a margin box's own `width` and `height` are ignored, its auto margins are 0.
+- **Layout:** each margin box is a block of the CSS layout in a page context without margins, with the default
+  `text-align` and `vertical-align` of §5.3 (`top-left` left, `top-center` centre, the corners towards the page area,
+  the side boxes centred; `left-top` at the top, `left-bottom` at the bottom, the others in the middle), its height
+  filled (its background and borders reach over the whole box) and its content moved down by `vertical-align`. Boxes
+  with the same declarations, text and place are laid out once (a static footer on every page is laid out once; a page
+  number once per page). Their drawings are artifacts: a pagination of the page, not content of the document.
+- **Named pages (§7.1):** `page: name` on a box in the flow; `auto` takes the name of its parent. A box whose page name
+  differs from that of the pages being filled starts a page of that name (also the box after a named one, which goes
+  back to its parent's name); a named box that starts the document names the first page without an empty page before
+  it. Inside table cells, floats, inline-blocks and absolute boxes, and while measuring, names do nothing. A box laid
+  out again (`break-inside: avoid`) takes its names back with the rest. Names are compared in lower case.
+- **Checks:** a middle box alone fills the row and a corner its square; two boxes shared by their content; a centred
+  middle box; side boxes and `vertical-align` top and bottom; `counter(page)` and `counter(pages)` with roman and alpha
+  styles; `:first`, `:left`, `:right`; the page context's colour; named pages (a named box and the box after it each
+  start a page, a named first box, a name in a cell, a named box moved by `break-inside: avoid`); a selector with a size
+  reported; broken rules, unknown selectors and functions, bad escapes, unclosed blocks and huge values; 1,000 pages
+  with a page number and 2,000 named rules.
+- **Compared with Chrome** (a report with a header and page numbers on every page, a cover from `:first`, footers from
+  `:left` and `:right`, a chapter on a named page; and a page with all kinds of margin boxes: a long and a short box
+  sharing a row, corners, side boxes, `vertical-align`, borders and padding, printed by Chrome headless on the same
+  paper): the same pages and every word of the margin boxes and the content in the same place, across within 1.6 pt,
+  down within 1.1 pt.
+- **Audit** (an independent review, each finding shown with a probe and fixed with a check that fails without the fix;
+  documents without margin boxes or page names lay out as before): properties of the page context that do not inherit
+  (`border`, `padding`, `width`) were applied to every margin box (only inherited ones reach them now); a named first
+  child inside a wrapper with padding or a border (`body { padding }` around a cover) left an empty first page (a box
+  now starts with the name of its first child in the flow, or a top caption, §7.1); an at-rule without a block inside
+  `@page` swallowed the margin box after it (it ends at its semicolon); `!important` in margin boxes was not honoured
+  (those declarations now come after the others); a backslash at the end of a `content` string was kept.
 
 ## Consequences
 

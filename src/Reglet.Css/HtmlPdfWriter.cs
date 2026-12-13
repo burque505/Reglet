@@ -18,10 +18,10 @@ public sealed record HtmlPdfOptions
 
 /// <summary>
 /// Writes HTML as PDF with a CSS layout (ADR-0053, phase 10): the boxes of CSS 2.1 laid out on pages, not mapped to the
-/// document model as <see cref="HtmlDocumentReader"/> does. Step 10a lays out blocks and inline text with the box model
-/// (margins that collapse, padding, borders, backgrounds), lists, images from <c>data:</c> URIs and pages from
-/// <c>@page</c>; tables, floats and positioning are laid out as blocks in the flow and reported. Nothing is fetched:
-/// external style sheets and images are left out.
+/// document model as <see cref="HtmlDocumentReader"/> does: blocks and inline text with the box model (margins that
+/// collapse, padding, borders, backgrounds), lists, tables, floats, positioned boxes, images from <c>data:</c> URIs and
+/// pages from <c>@page</c> with their margin boxes and named pages. Nothing is fetched: external style sheets and images
+/// are left out.
 /// </summary>
 public sealed class HtmlPdfWriter
 {
@@ -71,7 +71,8 @@ public sealed class HtmlPdfWriter
     {
         var root = Normalize(HtmlParser.Parse(html));
         HtmlStylesheet.Apply(root, message => warn(message.Replace("HTML: ", "HTML to PDF: ", StringComparison.Ordinal)), cancellationToken);
-        var (paperWidth, paperHeight, top, right, bottom, left) = CssPage.Read(root, options.PageSize, options.Margins, warn);
+        var setup = CssPage.Read(root, options.PageSize, options.Margins, warn);
+        var (paperWidth, paperHeight, top, right, bottom, left) = (setup.Width, setup.Height, setup.Top, setup.Right, setup.Bottom, setup.Left);
 
         var canvas = new PdfCanvas(options.Pdf);
         var fonts = new CssFonts(canvas, options.Pdf.FontCollection);
@@ -92,7 +93,7 @@ public sealed class HtmlPdfWriter
             pages.Add(canvas.AddPage(size));
         }
 
-        foreach (var operation in layout.Operations)
+        foreach (var operation in layout.Operations.Concat(new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames())))
         {
             pages[operation.Page].Draw(operation.Draw);
         }

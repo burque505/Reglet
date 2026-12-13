@@ -2,22 +2,81 @@ using System.Text;
 
 namespace Reglet;
 
+/// <summary>An <c>@page</c> rule (CSS Paged Media §3): its selector, its page-context declarations and its margin boxes.</summary>
+/// <param name="Name">The page name it selects (lower case); null for any page.</param>
+/// <param name="First">Selects the first page only.</param>
+/// <param name="Side">Selects left pages (1) or right pages (2) only; 0 for both.</param>
+/// <param name="Blank">Selects blank pages only, which this layout does not make.</param>
+/// <param name="Context">The declarations of the page context other than size and margins, inherited by its margin boxes.</param>
+/// <param name="Boxes">The declarations of its margin boxes by name (<c>top-center</c> and the others).</param>
+internal sealed record CssPageRule(string? Name, bool First, int Side, bool Blank, string Context, IReadOnlyDictionary<string, string> Boxes)
+{
+    /// <summary>The specificity of §3.4: a page name over pseudo-classes, :first and :blank over :left and :right.</summary>
+    public int Specificity => (Name is null ? 0 : 100) + (First ? 10 : 0) + (Blank ? 10 : 0) + (Side != 0 ? 1 : 0);
+
+    /// <summary>Whether the rule applies to the page at <paramref name="index"/> (0 is the first, a right page) named <paramref name="name"/>.</summary>
+    public bool Matches(int index, string? name)
+        => !Blank && (Name is null || Name == name) && (!First || index == 0) && (Side == 0 || Side == (index % 2 == 0 ? 2 : 1));
+}
+
+/// <summary>The paper and its margins in points, and the <c>@page</c> rules in document order.</summary>
+internal sealed record CssPageSetup(double Width, double Height, double Top, double Right, double Bottom, double Left, IReadOnlyList<CssPageRule> Rules);
+
 /// <summary>
-/// The page box of step 10a (CSS Paged Media): <c>size</c> and <c>margin</c> of the <c>@page</c> rules of the document's
-/// style sheets for print. Rules with a page selector (<c>:first</c>, named pages) are left for step 10e.
+/// The page box (CSS Paged Media): <c>size</c> and <c>margin</c> of the <c>@page</c> rules without a selector in the
+/// document's style sheets for print (step 10a), and every rule with its selector and margin boxes (step 10e).
 /// </summary>
 internal static class CssPage
 {
-    /// <summary>The paper and its margins in points: <paramref name="size"/> and <paramref name="margins"/> unless an <c>@page</c> rule sets them.</summary>
-    public static (double Width, double Height, double Top, double Right, double Bottom, double Left) Read(
-        HtmlNode root, PageSize size, PageMargins margins, Action<string> warn)
+    /// <summary>The names of the sixteen margin boxes (§5.2).</summary>
+    public static readonly string[] MarginBoxes =
+    [
+        "top-left-corner", "top-left", "top-center", "top-right", "top-right-corner",
+        "bottom-left-corner", "bottom-left", "bottom-center", "bottom-right", "bottom-right-corner",
+        "left-top", "left-middle", "left-bottom", "right-top", "right-middle", "right-bottom",
+    ];
+
+    /// <summary>Whether a word is a CSS identifier that can name a page.</summary>
+    public static bool IsName(string word)
+        => word.Length is > 0 and <= 256 && (char.IsAsciiLetter(word[0]) || word[0] is '_' or '-') && word.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')
+            && word is not ("auto" or "inherit" or "initial" or "unset");
+
+    /// <summary>The paper and its margins: <paramref name="size"/> and <paramref name="margins"/> unless an <c>@page</c> rule without a selector sets them.</summary>
+    public static CssPageSetup Read(HtmlNode root, PageSize size, PageMargins margins, Action<string> warn)
     {
         var width = size.Width.Points;
         var height = size.Height.Points;
         var sides = new[] { margins.Top.Points, margins.Right.Points, margins.Bottom.Points, margins.Left.Points };
-        foreach (var body in Rules(root, warn))
+        var rules = new List<CssPageRule>();
+        foreach (var (selectors, body, boxes) in Rules(root, warn))
         {
-            foreach (var (property, value) in HtmlStyles.Declarations(body))
+            var declarations = HtmlStyles.Declarations(body);
+
+            // Margin boxes inherit from the page context; its other properties (border, padding, width) belong to the page box.
+            var context = string.Join(';', body.Split(';').Where(part => part.IndexOf(':', StringComparison.Ordinal) is > 0 and var colon
+                && CssCascade.IsInherited(part[..colon].Trim().ToLowerInvariant())));
+            if (declarations.Keys.Any(property => property.StartsWith("background", StringComparison.Ordinal)))
+            {
+                warn("HTML to PDF: the background of @page is not drawn.");
+            }
+
+            foreach (var selector in selectors)
+            {
+                rules.Add(selector with { Context = context, Boxes = boxes });
+            }
+
+            if (selectors.Any(selector => selector.Name is not null || selector.First || selector.Side != 0 || selector.Blank))
+            {
+                // shortcut: every page has the size and margins of the rules without a selector, the flow keeps one page area.
+                if (declarations.Keys.Any(IsPageBox))
+                {
+                    warn("HTML to PDF: size and margins of an @page rule with a selector are not applied; every page takes those of @page.");
+                }
+
+                continue;
+            }
+
+            foreach (var (property, value) in declarations)
             {
                 var words = CssValues.Words(value.ToLowerInvariant());
                 switch (property)
@@ -60,8 +119,10 @@ internal static class CssPage
             sides[0] = sides[2] = (height - 72) / 2;
         }
 
-        return (width, height, sides[0], sides[1], sides[2], sides[3]);
+        return new CssPageSetup(width, height, sides[0], sides[1], sides[2], sides[3], rules);
     }
+
+    private static bool IsPageBox(string property) => property is "size" or "marks" or "bleed" or "page-orientation" || property.StartsWith("margin", StringComparison.Ordinal);
 
     private static double? Length(string word, double reference)
         => CssValues.Length(word, 12, 12) is { } length && !length.IsAuto && !length.IsNone && length.Value >= 0 ? length.Resolve(reference) : null;
@@ -106,8 +167,8 @@ internal static class CssPage
         return (width, height);
     }
 
-    /// <summary>The bodies of the <c>@page</c> rules without a page selector, in document order.</summary>
-    private static List<string> Rules(HtmlNode root, Action<string> warn)
+    /// <summary>The <c>@page</c> rules in document order: their selectors, their declarations and the declarations of their margin boxes.</summary>
+    private static List<(List<CssPageRule> Selectors, string Body, Dictionary<string, string> Boxes)> Rules(HtmlNode root, Action<string> warn)
     {
         var css = new StringBuilder();
         var stack = new Stack<HtmlNode>();
@@ -136,7 +197,7 @@ internal static class CssPage
         }
 
         var text = ScreenOnlyRemoved(HtmlStylesheet.StripComments(css.ToString()));
-        var rules = new List<string>();
+        var rules = new List<(List<CssPageRule>, string, Dictionary<string, string>)>();
         var index = 0;
         while ((index = text.IndexOf("@page", index, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
@@ -146,30 +207,95 @@ internal static class CssPage
                 break;
             }
 
-            var selector = text[(index + 5)..open].Trim();
+            var selectorText = text[(index + 5)..open].Trim().ToLowerInvariant();
             var close = Close(text, open);
-            if (selector.Length == 0)
+            var selectors = new List<CssPageRule>();
+            foreach (var part in selectorText.Length == 0 ? [""] : selectorText.Split(','))
             {
-                // Margin boxes (@top-center and the others) inside the rule are step 10e.
-                var body = text[(open + 1)..close];
-                var nested = body.IndexOf('@', StringComparison.Ordinal);
-                if (nested >= 0)
+                if (Selector(part.Trim()) is { } selector)
                 {
-                    warn("HTML to PDF: margin boxes of @page are not drawn in this step.");
-                    body = RemoveBlocks(body);
+                    selectors.Add(selector);
+                }
+                else
+                {
+                    warn($"HTML to PDF: @page {part.Trim()} is not a page selector and is left out.");
+                }
+            }
+
+            var body = text[(open + 1)..Math.Min(close, text.Length)];
+            var boxes = new Dictionary<string, string>(StringComparer.Ordinal);
+            var declarations = new StringBuilder();
+            var i = 0;
+            while (i < body.Length)
+            {
+                var at = body.IndexOf('@', i);
+                var boxOpen = at < 0 ? -1 : body.IndexOf('{', at);
+                if (boxOpen < 0)
+                {
+                    declarations.Append(body, i, body.Length - i);
+                    break;
                 }
 
-                rules.Add(body);
+                declarations.Append(body, i, at - i);
+                var semicolon = body.IndexOf(';', at);
+                if (semicolon >= 0 && semicolon < boxOpen)
+                {
+                    // An at-rule without a block ends at its semicolon (CSS error recovery).
+                    warn($"HTML to PDF: {body[at..semicolon].Trim()} inside @page is not a margin box and is left out.");
+                    i = semicolon + 1;
+                    continue;
+                }
+
+                var name = body[(at + 1)..boxOpen].Trim().ToLowerInvariant();
+                var boxClose = Close(body, boxOpen);
+                if (MarginBoxes.Contains(name))
+                {
+                    boxes[name] = boxes.GetValueOrDefault(name, "") + body[(boxOpen + 1)..Math.Min(boxClose, body.Length)] + ";";
+                }
+                else
+                {
+                    warn($"HTML to PDF: @{name} inside @page is not a margin box and is left out.");
+                }
+
+                i = boxClose + 1;
             }
-            else
+
+            if (selectors.Count > 0)
             {
-                warn($"HTML to PDF: @page {selector} is not applied in this step.");
+                rules.Add((selectors, declarations.ToString(), boxes));
             }
 
             index = close;
         }
 
         return rules;
+    }
+
+    /// <summary>A page selector (§3.2): an optional name, then <c>:first</c>, <c>:left</c>, <c>:right</c> or <c>:blank</c>; null if it is none.</summary>
+    private static CssPageRule? Selector(string text)
+    {
+        var parts = text.Split(':');
+        var name = parts[0].Trim();
+        if (name.Length > 0 && !IsName(name))
+        {
+            return null;
+        }
+
+        var (first, side, blank) = (false, 0, false);
+        foreach (var pseudo in parts.Skip(1))
+        {
+            switch (pseudo.Trim())
+            {
+                case "first": first = true; break;
+                case "left": side = side == 2 ? -1 : 1; break;
+                case "right": side = side == 1 ? -1 : 2; break;
+                case "blank": blank = true; break;
+                default: return null;
+            }
+        }
+
+        // :left:right selects no page.
+        return new CssPageRule(name.Length > 0 ? name : null, first, side, blank || side < 0, "", new Dictionary<string, string>());
     }
 
     /// <summary>The style sheet without its <c>@media</c> blocks for other media than print and all.</summary>
@@ -209,32 +335,5 @@ internal static class CssPage
         }
 
         return text.Length;
-    }
-
-    /// <summary>The declarations of a rule body without its nested blocks.</summary>
-    private static string RemoveBlocks(string body)
-    {
-        var result = new StringBuilder();
-        var i = 0;
-        while (i < body.Length)
-        {
-            var at = body.IndexOf('@', i);
-            if (at < 0)
-            {
-                result.Append(body, i, body.Length - i);
-                break;
-            }
-
-            result.Append(body, i, at - i);
-            var open = body.IndexOf('{', at);
-            if (open < 0)
-            {
-                break;
-            }
-
-            i = Close(body, open) + 1;
-        }
-
-        return result.ToString();
     }
 }

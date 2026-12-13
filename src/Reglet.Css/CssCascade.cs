@@ -626,6 +626,17 @@ internal static class CssCascade
                 }
 
                 break;
+            case "page":
+                if (keyword == "auto")
+                {
+                    style.Page = null;
+                }
+                else if (CssPage.IsName(keyword))
+                {
+                    style.Page = keyword;
+                }
+
+                break;
             case "z-index":
                 if (keyword == "auto")
                 {
@@ -640,7 +651,7 @@ internal static class CssCascade
         }
     }
 
-    private static bool IsInherited(string property)
+    internal static bool IsInherited(string property)
         => property.StartsWith("font", StringComparison.Ordinal) || property.StartsWith("list-style", StringComparison.Ordinal)
             || property is "color" or "line-height" or "text-align" or "text-indent" or "text-transform" or "white-space"
                 or "letter-spacing" or "word-spacing" or "visibility" or "orphans" or "widows" or "border-collapse" or "border-spacing"
@@ -675,6 +686,7 @@ internal static class CssCascade
             case "top" or "right" or "bottom" or "left": style.Inset[Side("-" + property)] = source.Inset[Side("-" + property)]; break;
             case "z-index": style.ZIndex = source.ZIndex; break;
             case "clear": style.Clear = source.Clear; break;
+            case "page": style.Page = source.Page; break;
             case "overflow" or "overflow-x" or "overflow-y": style.Overflow = source.Overflow; break;
             case "visibility": style.Hidden = source.Hidden; break;
             case "text-transform": style.TextTransform = source.TextTransform; break;

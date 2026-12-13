@@ -126,6 +126,9 @@ var result = await new HtmlPdfWriter().WriteAsync(File.ReadAllText("note.html"),
   `<br clear>`), `inline-block` and `inline-table` on the line, and boxes that hold their floats (`overflow`,
   `display: flow-root`). Positioned boxes: `relative`, `absolute` (against the nearest positioned ancestor), `fixed`
   (on every page), `z-index`, and `overflow: hidden` clipping.
+- Pages: headers and footers from the `@page` margin boxes (`@top-center` and the others) with page numbers
+  (`counter(page)`, `counter(pages)`), different ones on the first, left and right pages (`:first`, `:left`, `:right`),
+  and named pages (`page: chapter` starts a page whose margin boxes come from `@page chapter`).
   Nothing is fetched: images come from `data:` URIs, fonts from `PdfWriteOptions.FontCollection`.
 
 ### Word 97–2003 (DOC)

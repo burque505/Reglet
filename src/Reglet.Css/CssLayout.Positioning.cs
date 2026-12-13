@@ -129,6 +129,24 @@ internal sealed partial class CssLayout
     /// </summary>
     private void Block(CssBlock box, double containingLeft, double containingWidth)
     {
+        var outerName = _pageName;
+        if (_cellDepth == 0 && _measuring == 0)
+        {
+            NamePage(StartName(box) ?? _pageName, box.Style.Page ?? _pageName);
+        }
+
+        try
+        {
+            PositionedBlock(box, containingLeft, containingWidth);
+        }
+        finally
+        {
+            _pageName = outerName;
+        }
+    }
+
+    private void PositionedBlock(CssBlock box, double containingLeft, double containingWidth)
+    {
         var style = box.Style;
         if (!style.Relative)
         {
