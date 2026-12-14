@@ -12,6 +12,8 @@ draw PDF pages and documents as **PNG images** and write **XPS** (`Reglet.Imagin
 needs nothing but the .NET base class library: no Office installation, no LibreOffice, no browser, no native
 libraries.
 
+**Guides with examples:** [m-rehder.github.io/Reglet](https://m-rehder.github.io/Reglet/) — HTML to PDF, Word, conversion to PDF, PDF forms, PDF/UA and Excel.
+
 *A reglet is the strip of wood a printer puts between paragraphs of metal type.*
 
 ## Install

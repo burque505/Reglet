@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Convert DOCX to PDF in C# without Word – Reglet</title>
+  <meta name="description" content="Convert Word DOCX, Word 97–2003 DOC, ODT, RTF, HTML and Markdown to PDF in C# and .NET without Microsoft Word or LibreOffice, and render pages as PNG images.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/convert-docx-to-pdf-csharp.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Convert DOCX to PDF in C# without Word – Reglet">
+  <meta property="og:description" content="Convert Word DOCX, Word 97–2003 DOC, ODT, RTF, HTML and Markdown to PDF in C# and .NET without Microsoft Word or LibreOffice, and render pages as PNG images.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/convert-docx-to-pdf-csharp.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html" aria-current="page">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Convert DOCX to PDF in C#</h1>
+    <p class="lead">Reglet reads Word (DOCX and Word 97–2003 DOC), LibreOffice (ODT), RTF, HTML and Markdown into one
+    document model and writes it as PDF with its own layout. No Word, no LibreOffice, no conversion server.</p>
+    <pre><code class="language-shell">dotnet add package Reglet</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var read = DocumentReader.Read("report.docx");   // also .doc, .odt, .rtf, .html, .md
+foreach (var warning in read.Warnings)
+{
+    Console.WriteLine(warning.Message);
+}
+
+var result = await DocumentWriter.WriteAsync(read.Document, "report-from-docx.pdf");
+foreach (var warning in result.Warnings)
+{
+    Console.WriteLine(warning.Message);
+}</code></pre>
+    <p>The reader reports what it could not take over, and the writer reports what the PDF could not show; both
+    lists are worth logging.</p>
+
+    <h2>Pages as images</h2>
+    <p>For previews and thumbnails, <code>Reglet.Imaging</code> draws the pages as PNG images:</p>
+    <pre><code class="language-shell">dotnet add package Reglet.Imaging</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var read = DocumentReader.Read("report.docx");
+var images = await DocumentRasterizer.RenderPagesAsync(read.Document, new PdfRasterOptions { Resolution = 96 });
+for (var i = 0; i &lt; images.Pages.Count; i++)
+{
+    File.WriteAllBytes($"report-page-{i + 1}.png", images.Pages[i].Png);
+}</code></pre>
+
+    <h2>Any direction</h2>
+    <p>Because every format goes through the same model, the same two calls convert DOCX to ODT, ODT to DOCX, HTML
+    to DOCX or DOCX to Markdown. Only the file extension of the target changes.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

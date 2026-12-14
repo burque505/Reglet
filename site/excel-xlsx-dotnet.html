@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create Excel files (XLSX) in C# without Excel – Reglet</title>
+  <meta name="description" content="Create and read Excel XLSX and LibreOffice Calc ODS workbooks in C# and .NET without Excel: values, formulas, number formats, styles. Free, MIT, no dependencies.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/excel-xlsx-dotnet.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Create Excel files (XLSX) in C# without Excel – Reglet">
+  <meta property="og:description" content="Create and read Excel XLSX and LibreOffice Calc ODS workbooks in C# and .NET without Excel: values, formulas, number formats, styles. Free, MIT, no dependencies.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/excel-xlsx-dotnet.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html" aria-current="page">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Create Excel workbooks in C#</h1>
+    <p class="lead"><code>Reglet.Xlsx</code> writes and reads Excel workbooks without Excel or the Open XML SDK;
+    <code>Reglet.Ods</code> does the same for LibreOffice Calc.</p>
+    <pre><code class="language-shell">dotnet add package Reglet.Xlsx</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var workbook = new Workbook();
+var sheet = workbook.AddWorksheet("Quotation");
+sheet.Cell("A1").Value = "Monitor arm";
+sheet.Cell("B1").Value = 4;
+sheet.Cell("C1").Value = 89.90;
+sheet.Cell("D1").Formula = "B1*C1";
+sheet.Cell("D1").Style = new CellStyle { NumberFormat = "#,##0.00", Font = new CellFont { Bold = true } };
+
+await using (var file = File.Create("quotation.xlsx"))
+{
+    await new XlsxWorkbookWriter().WriteAsync(workbook, file);
+}</code></pre>
+    <p>The same <code>Workbook</code> becomes an ODS file with <code>OdsWorkbookWriter</code>
+    (<code>dotnet add package Reglet.Ods</code>).</p>
+
+    <h2>Validate the files you write or receive</h2>
+    <p><code>Reglet.Validation</code> checks DOCX, XLSX, ODT, ODS and PDF files against their standards and lists
+    each problem with its location, so a broken file is caught before a user opens it.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Read, fill and flatten PDF forms in C# – Reglet</title>
+  <meta name="description" content="Read the fields of an existing PDF form, fill text fields, check boxes, radio buttons and lists, and flatten the form in C# and .NET. Free, MIT, no dependencies.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/fill-pdf-forms-csharp.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Read, fill and flatten PDF forms in C# – Reglet">
+  <meta property="og:description" content="Read the fields of an existing PDF form, fill text fields, check boxes, radio buttons and lists, and flatten the form in C# and .NET. Free, MIT, no dependencies.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/fill-pdf-forms-csharp.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html" aria-current="page">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Fill PDF forms in C#</h1>
+    <p class="lead"><code>PdfForm</code> reads the fields of an existing PDF form, fills them and flattens them,
+    as an incremental update that keeps the rest of the file as it was.</p>
+    <pre><code class="language-shell">dotnet add package Reglet</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+using var source = File.OpenRead("application.pdf");
+var form = PdfForm.Read(source);
+foreach (var field in form.Fields)
+{
+    Console.WriteLine($"{field.Name} ({field.Kind}): {field.Value}");
+}
+
+source.Position = 0;
+using (var filled = File.Create("application-filled.pdf"))
+{
+    var values = new Dictionary&lt;string, string&gt; { ["name"] = "Jane Doe", ["agree"] = "Yes" };
+    PdfForm.Fill(source, filled, values);
+}
+
+// Flatten: the values become part of the page, the fields are gone.
+using var input = File.OpenRead("application-filled.pdf");
+using var flat = File.Create("application-flat.pdf");
+PdfForm.Flatten(input, flat);</code></pre>
+
+    <h2>What it handles</h2>
+    <ul>
+      <li>Text fields (also multiline and with a maximum length), check boxes, radio groups, drop-down lists and list boxes</li>
+      <li>Values in other scripts: give fonts in <code>PdfFormFillOptions.Fonts</code> and they are embedded as subsets</li>
+      <li>Encrypted forms with a user or owner password (<code>PdfFormFillOptions.Password</code>)</li>
+      <li>Warnings for XFA forms and scripts, which a filled value does not run</li>
+    </ul>
+    <p>New forms come from the document model: form fields written to PDF, DOCX and ODT, or <code>&lt;input&gt;</code>
+    elements of an HTML page read into it.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

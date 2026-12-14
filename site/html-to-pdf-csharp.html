@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTML to PDF in C# with CSS – Reglet (.NET, no browser)</title>
+  <meta name="description" content="Convert HTML to PDF in C# and .NET with a real CSS layout: page sizes, margins, running headers, page numbers, tables and tagged PDF. No Chrome, no wkhtmltopdf, no native libraries.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/html-to-pdf-csharp.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="HTML to PDF in C# with CSS – Reglet (.NET, no browser)">
+  <meta property="og:description" content="Convert HTML to PDF in C# and .NET with a real CSS layout: page sizes, margins, running headers, page numbers, tables and tagged PDF. No Chrome, no wkhtmltopdf, no native libraries.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/html-to-pdf-csharp.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html" aria-current="page">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>HTML to PDF in C#</h1>
+    <p class="lead"><code>HtmlPdfWriter</code> lays out HTML with CSS as a browser prints it and writes the pages as
+    PDF. It runs in your process: no headless Chrome, no wkhtmltopdf, no native libraries.</p>
+    <pre><code class="language-shell">dotnet add package Reglet.Css</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var html = """
+    &lt;!DOCTYPE html&gt;
+    &lt;html lang="en"&gt;
+    &lt;title&gt;Invoice 2026-041&lt;/title&gt;
+    &lt;style&gt;
+      @page { size: A4; margin: 20mm; font: 9pt Helvetica, sans-serif;
+              @top-left { content: string(title) }
+              @bottom-right { content: "Page " counter(page) " of " counter(pages) } }
+      body { font-family: Helvetica, sans-serif; font-size: 10pt }
+      h1 { string-set: title content(); color: #1d4f91 }
+      table { width: 100%; border-collapse: collapse }
+      th, td { border: 1px solid #999; padding: 4pt 6pt; text-align: left }
+      td.amount { text-align: right }
+    &lt;/style&gt;
+    &lt;h1&gt;Invoice 2026-041&lt;/h1&gt;
+    &lt;p&gt;Example Ltd · 12 High Street · Springfield&lt;/p&gt;
+    &lt;table&gt;
+      &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Item&lt;/th&gt;&lt;th&gt;Qty&lt;/th&gt;&lt;th&gt;Amount&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+      &lt;tr&gt;&lt;td&gt;Monitor arm&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;td class="amount"&gt;359.60&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;td&gt;Docking station&lt;/td&gt;&lt;td&gt;2&lt;/td&gt;&lt;td class="amount"&gt;398.00&lt;/td&gt;&lt;/tr&gt;
+    &lt;/table&gt;
+    """;
+
+await using var output = File.Create("invoice.pdf");
+var result = await new HtmlPdfWriter().WriteAsync(html, output);
+foreach (var warning in result.Warnings)
+{
+    Console.WriteLine(warning.Message);
+}</code></pre>
+    <figure>
+      <img src="images/html-to-pdf-invoice.png" width="595" height="230" alt="The top of the invoice PDF: the running header 'Invoice 2026-041', the blue heading, the address line and a table with two rows">
+      <figcaption>The first page of <code>invoice.pdf</code>, drawn by Reglet's own rasterizer.</figcaption>
+    </figure>
+
+    <h2>What the CSS layout covers</h2>
+    <ul>
+      <li>Blocks and inline text: margins that collapse, padding, borders, backgrounds, rounded corners, alignment and justification, line height, lists</li>
+      <li>Tables: column and row spans, automatic and fixed column widths, separated or collapsed borders, the header repeated on every page</li>
+      <li>Floats with text around them, <code>inline-block</code>, relative, absolute and fixed positioning with <code>z-index</code></li>
+      <li>Paged media: <code>@page</code> size and margins, page breaks with orphans and widows, the sixteen margin boxes with <code>counter(page)</code> and <code>counter(pages)</code></li>
+      <li>Running headers with <code>string-set</code> and <code>string()</code></li>
+      <li>Own size and margins for <code>:first</code>, <code>:left</code>, <code>:right</code> and named pages, for example a landscape page for a wide table</li>
+      <li>A tagged PDF (headings, paragraphs, lists, tables, figures, links) and <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA on request</a></li>
+      <li>Images from <code>data:</code> URIs (PNG, JPEG, SVG). Nothing is fetched from the network.</li>
+    </ul>
+    <p>Flex and grid containers are laid out as blocks, and form controls are not drawn; the writer's warnings name
+    everything it left out or laid out otherwise.</p>
+
+    <h2>A landscape page for a wide table</h2>
+    <pre><code class="language-css">@page wide { size: A4 landscape }
+.wide-table { page: wide }</code></pre>
+    <p>The table starts a page of that name and is laid out in the width of the landscape page; the pages after it
+    are portrait again.</p>
+
+    <h2>Fonts</h2>
+    <p>Without fonts the PDF uses the standard PDF fonts (Helvetica, Times, Courier). For other scripts, or to embed
+    the fonts, pass TrueType files in <code>HtmlPdfOptions.Pdf.FontCollection</code> under the family names your CSS
+    uses.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>
