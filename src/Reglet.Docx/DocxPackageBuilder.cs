@@ -4004,13 +4004,19 @@ internal static class DocxPackageBuilder
             WriteWAttribute(writer, "ilvl", level.ToString(CultureInfo.InvariantCulture));
             WriteValElement(writer, "start", isBullet ? "1" : spec.Start.ToString(CultureInfo.InvariantCulture));
             WriteValElement(writer, "numFmt", isBullet ? "bullet" : NumberFormatName(spec.Format));
+            if (spec.LegalNumbering && !isBullet)
+            {
+                // CT_Lvl: w:isLgl comes before w:suff and w:lvlText.
+                WriteEmptyElement(writer, "isLgl");
+            }
+
             if (spec.Suffix != ListSuffix.Tab)
             {
                 // CT_Lvl: w:suff comes before w:lvlText.
                 WriteValElement(writer, "suff", spec.Suffix == ListSuffix.Space ? "space" : "nothing");
             }
 
-            WriteValElement(writer, "lvlText", isBullet ? BulletText(level) : $"%{level + 1}.");
+            WriteValElement(writer, "lvlText", spec.Label ?? (isBullet ? BulletText(level) : ListNumbers.DefaultPattern(level)));
             WriteValElement(writer, "lvlJc", "left");
 
             writer.WriteStartElement("w", "pPr", DocxConstants.WordprocessingML);
@@ -4049,6 +4055,7 @@ internal static class DocxPackageBuilder
         ListNumberFormat.UpperRoman => "upperRoman",
         ListNumberFormat.LowerLetter => "lowerLetter",
         ListNumberFormat.UpperLetter => "upperLetter",
+        ListNumberFormat.DecimalZero => "decimalZero",
         _ => "decimal",
     };
 

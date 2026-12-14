@@ -78,4 +78,19 @@ public sealed record NumberingLevel
     /// text at the item indent.
     /// </summary>
     public ListSuffix Suffix { get; init; }
+
+    /// <summary>
+    /// the marker's text. For a numbered level a pattern in which <c>%1</c> to <c>%9</c> stand for the current numbers
+    /// of levels 1 to 9, each in its own level's format: <c>"%1.%2"</c>, <c>"(%3)"</c>, <c>"Section %1.%2"</c>,
+    /// <c>"ARTICLE %1."</c>. For a bullet level the bullet character. Null (default) means the level's number with a
+    /// dot (<c>"%N."</c>), or the writer's own bullet. DOCX (<c>w:lvlText</c>) and RTF (<c>\leveltext</c>) keep any
+    /// pattern; ODT keeps the text before and after the numbers and how many levels are shown.
+    /// </summary>
+    public string? Label { get; init; }
+
+    /// <summary>
+    /// the numbers of the levels in <see cref="Label"/> are all written as Arabic numerals, whatever their own format
+    /// (Word's legal numbering, <c>w:isLgl</c>: "Section 1.01" under "ARTICLE I"). False (default) uses each level's format.
+    /// </summary>
+    public bool LegalNumbering { get; init; }
 }

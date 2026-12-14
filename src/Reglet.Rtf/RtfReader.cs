@@ -546,6 +546,7 @@ internal sealed class RtfReader
             case Destination.ListLevel when _list is not null && _level is not null:
                 _level.Bold = closing.Char.Bold;
                 _level.Color = closing.Char.Color;
+                _level.Font = closing.Char.Font;
                 _list.Levels.Add(_level);
                 _level = null;
                 break;
@@ -766,6 +767,9 @@ internal sealed class RtfReader
                 break;
             case "levelfollow" when _level is not null:
                 _level.Follow = value;
+                break;
+            case "levellegal" when _level is not null:
+                _level.Legal = value != 0;
                 break;
             case "pnlvlblt": _oldList = _oldList with { Active = true, Bullet = true }; break;
             case "pnlvlbody": _oldList = _oldList with { Active = true, Bullet = false }; break;
@@ -1798,9 +1802,10 @@ internal sealed class RtfReader
             return definition;
         }
 
-        var levels = entry.Levels.Take(NumberingDefinition.MaxLevels).Select(level =>
+        var levels = entry.Levels.Take(NumberingDefinition.MaxLevels).Select((level, index) =>
         {
             var bullet = level.Format is 23 or 255 || !level.Text.Any(character => character < '\u0009');
+            var text = LevelText(level.Text);
             return new NumberingLevel
             {
                 Kind = bullet ? ListKind.Bullet : ListKind.Number,
@@ -1810,8 +1815,14 @@ internal sealed class RtfReader
                     2 => ListNumberFormat.LowerRoman,
                     3 => ListNumberFormat.UpperLetter,
                     4 => ListNumberFormat.LowerLetter,
+                    22 => ListNumberFormat.DecimalZero,
                     _ => ListNumberFormat.Decimal,
                 },
+                // \leveltext: the marker's text, its numbers as \'00 to \'08 (the model's %1 to %9); a bullet in its font.
+                Label = bullet
+                    ? ListNumbers.BulletOrNull(text, _fonts.TryGetValue(level.Font < 0 ? _defaultFont : level.Font, out var font) ? font.Name : null, index)
+                    : ListNumbers.PatternOrNull(text, index),
+                LegalNumbering = !bullet && level.Legal,
                 Start = Math.Max(1, level.Start),
                 Suffix = level.Follow switch
                 {
@@ -1829,6 +1840,34 @@ internal sealed class RtfReader
         }
 
         return _definitions[name] = new NumberingDefinition(name, levels);
+    }
+
+    /// <summary>
+    /// the marker text of a \leveltext as the model writes it: the first character is the length, then the text in
+    /// which the characters 0 to 8 stand for the numbers of levels 1 to 9 (%1 to %9); the closing ; is not part of it.
+    /// </summary>
+    private static string LevelText(string text)
+    {
+        if (text.Length < 2)
+        {
+            return string.Empty;
+        }
+
+        var length = Math.Min(text[0], text.Length - 1);
+        var pattern = new StringBuilder(length + 4);
+        foreach (var character in text.AsSpan(1, length))
+        {
+            if (character < '\u0009')
+            {
+                pattern.Append('%').Append((char)('1' + character));
+            }
+            else
+            {
+                pattern.Append(character);
+            }
+        }
+
+        return pattern.ToString();
     }
 
     private NumberingDefinition OldListDefinition()
@@ -2798,6 +2837,10 @@ internal sealed class RtfReader
         public bool Bold { get; set; }
 
         public int Color { get; set; }
+
+        public int Font { get; set; } = -1;
+
+        public bool Legal { get; set; }
     }
 
     private sealed class RowDefinition

@@ -1699,6 +1699,8 @@ internal sealed class PdfBlockRenderer
         var number = spec.Kind == ListKind.Number
             ? _listNumbers.TryGetValue(counter, out var previous) ? previous : spec.Start - 1
             : 0;
+        var definition = _numbering.Definition(list);
+        var levelIndex = Math.Clamp(level, 1, NumberingDefinition.MaxLevels) - 1;
         foreach (var item in list.Items)
         {
             if (pause is not null)
@@ -1706,16 +1708,38 @@ internal sealed class PdfBlockRenderer
                 await pause.PauseIfDueAsync().ConfigureAwait(false);
             }
 
+            // An item that only holds a nested list (as Word writes deeper ODT levels) has no number or marker of its
+            // own: its lists are drawn at their own level, as DOCX writes them.
+            if (item.Blocks.Count > 0 && item.Blocks.All(block => block is ListBlock))
+            {
+                foreach (var nested in item.Blocks)
+                {
+                    RenderBlock(nested, contentIndent, level, next: null);
+                }
+
+                continue;
+            }
+
             number++;
 
-            // A new item restarts the deeper levels, as Word and LibreOffice count them.
+            // A new item restarts the deeper levels, as Word and LibreOffice count them; its own number is known to the
+            // lists inside it (a label such as "%1.%2" shows it).
             for (var deeper = level + 1; deeper <= NumberingDefinition.MaxLevels; deeper++)
             {
                 _listNumbers.Remove((list.NumberingName, deeper));
             }
 
+            if (spec.Kind == ListKind.Number)
+            {
+                _listNumbers[counter] = number;
+            }
+
             ListMarker? marker = new ListMarker(
-                spec.Kind == ListKind.Number ? ListNumbers.Format(number, spec.Format) + "." : Bullet(level),
+                spec.Kind == ListKind.Number
+                    ? ListNumbers.Label(definition, levelIndex, at => at == levelIndex
+                        ? number
+                        : _listNumbers.TryGetValue((list.NumberingName, at + 1), out var above) ? above : definition.Levels[at].Start)
+                    : BulletOf(spec, level),
                 markerX,
                 spec.NumberColor,
                 spec.NumberBold);
@@ -4527,6 +4551,10 @@ internal sealed class PdfBlockRenderer
     /// The bullet of a list level as in DOCX and ODT (•, ◦, ▪); a font that cannot encode it (the
     /// WinAnsi standard fonts lack ◦ and ▪) keeps •.
     /// </summary>
+    /// <summary>A bullet level's own character when the font can draw it, else the default bullet of the level.</summary>
+    private string BulletOf(NumberingLevel spec, int level)
+        => spec.Label is { } own && _page.Fonts.GetFont(null, bold: false, italic: false).CanEncode(own) ? own : Bullet(level);
+
     private string Bullet(int level)
     {
         var symbol = ((level - 1) % 3) switch
@@ -4572,10 +4600,16 @@ internal sealed class PdfBlockRenderer
             // The level follows the actual nesting; NestingLevel can increase it (as in RenderList).
             var level = Math.Max(list.NestingLevel, parentLevel + 1);
             var spec = numbering.Level(list, level);
+            var definition = numbering.Definition(list);
+            var levelIndex = Math.Clamp(level, 1, NumberingDefinition.MaxLevels) - 1;
             var number = spec.Start;
             foreach (var item in list.Items)
             {
-                var marker = new TextRun((spec.Kind == ListKind.Number ? ListNumbers.Format(number, spec.Format) + "." : bullet(level)) + "\t")
+                // (the levels above count as their start here: the cell's lists are drawn one by one)
+                var current = number;
+                var marker = new TextRun((spec.Kind == ListKind.Number
+                    ? ListNumbers.Label(definition, levelIndex, at => at == levelIndex ? current : definition.Levels[at].Start)
+                    : spec.Label is null ? bullet(level) : BulletOf(spec, level)) + "\t")
                 {
                     Bold = spec.NumberBold,
                     Color = spec.NumberColor,

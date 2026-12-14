@@ -1015,6 +1015,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `UpperRoman = 2` — Uppercase Roman numerals: I, II, III.
 - `LowerLetter = 3` — Lowercase letters: a, b, c.
 - `UpperLetter = 4` — Uppercase letters: A, B, C.
+- `DecimalZero = 5` — Arabic numerals, below 10 with a leading zero: 01, 02, 10 (Word's decimalZero, ODT's "01, 02, 03, ...").
 
 #### ListSuffix
 
@@ -1134,6 +1135,8 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Color? NumberColor { get; init; }` — the color of the number or of the bullet (phase AJ, AJ04); null means the color of the text. The formats that have no list styles per list (ODT) report the value.
 - `bool NumberBold { get; init; }` — the number or the bullet is written in bold (phase AJ, AJ04); false means normal.
 - `ListSuffix Suffix { get; init; }` — what follows the marker before the text: a tab (default), a space or nothing. DOCX (`w:suff`) and ODT (`text:label-followed-by`) keep it; the PDF always starts the text at the item indent.
+- `string? Label { get; init; }` — the marker's text. For a numbered level a pattern in which `%1` to `%9` stand for the current numbers of levels 1 to 9, each in its own level's format: `"%1.%2"`, `"(%3)"`, `"Section %1.%2"`, `"ARTICLE %1."`. For a bullet level the bullet character. Null (default) means the level's number with a dot (`"%N."`), or the writer's own bullet. DOCX (`w:lvlText`) and RTF (`\leveltext`) keep any pattern; ODT keeps the text before and after the numbers and how many levels are shown.
+- `bool LegalNumbering { get; init; }` — the numbers of the levels in `NumberingLevel.Label` are all written as Arabic numerals, whatever their own format (Word's legal numbering, `w:isLgl`: "Section 1.01" under "ARTICLE I"). False (default) uses each level's format.
 
 #### PageBorders
 
