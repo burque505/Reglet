@@ -126,6 +126,10 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             rtf.Append(@"\htmautsp");
         }
 
+        // The tab after a list number goes to the item's hanging indent, as Word lays out a DOCX (and writes this word
+        // for it); without it Word takes the next tab stop, a right-aligned one at the end of a contents line included.
+        rtf.Append(@"\noindnmbrts");
+
         if (_evenAndOdd)
         {
             rtf.Append(@"\facingp");
@@ -347,6 +351,15 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         {
             _out.Append(@"\pgnrestart\pgnstarts").Append(start);
         }
+
+        _out.Append(section.PageNumberFormat switch
+        {
+            ListNumberFormat.LowerRoman => @"\pgnlcrm",
+            ListNumberFormat.UpperRoman => @"\pgnucrm",
+            ListNumberFormat.LowerLetter => @"\pgnlcltr",
+            ListNumberFormat.UpperLetter => @"\pgnucltr",
+            _ => string.Empty,
+        });
 
         if (section.TextColumns is > 1 and var columns)
         {

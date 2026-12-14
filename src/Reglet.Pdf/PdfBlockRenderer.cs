@@ -3107,7 +3107,7 @@ internal sealed class PdfBlockRenderer
             {
                 // The page number follows the section's numbering (PageNumberStart), as in the
                 // header/footer; the font follows the paragraph values.
-                atoms.Add(FieldAtom(_page.DisplayPageNumber.ToString(CultureInfo.InvariantCulture), headingSize, paragraphStyle));
+                atoms.Add(FieldAtom(_page.DisplayPageNumberText, headingSize, paragraphStyle));
                 continue;
             }
 

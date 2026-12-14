@@ -1269,6 +1269,11 @@ internal sealed class RtfReader
             case "lndscpsxn": _section = _section with { Landscape = true }; return true;
             case "pgnrestart": _section = _section with { PageRestart = true }; return true;
             case "pgnstarts": _section = _section with { PageStart = value }; return true;
+            case "pgndec": _section = _section with { PageFormat = null }; return true;
+            case "pgnlcrm": _section = _section with { PageFormat = ListNumberFormat.LowerRoman }; return true;
+            case "pgnucrm": _section = _section with { PageFormat = ListNumberFormat.UpperRoman }; return true;
+            case "pgnlcltr": _section = _section with { PageFormat = ListNumberFormat.LowerLetter }; return true;
+            case "pgnucltr": _section = _section with { PageFormat = ListNumberFormat.UpperLetter }; return true;
             case "cols": _section = _section with { Columns = value }; return true;
             case "linemod": _section = _section with { LineCountBy = value }; return true;
             case "linex": _section = _section with { LineDistance = value }; return true;
@@ -2474,6 +2479,7 @@ internal sealed class RtfReader
             FooterDistance = setup.FooterDistance > 0 ? Twips(setup.FooterDistance) : null,
             StartType = setup.Start,
             PageNumberStart = setup.PageRestart ? Math.Max(1, setup.PageStart) : null,
+            PageNumberFormat = setup.PageFormat,
             TextColumns = setup.Columns > 1 ? Math.Min(setup.Columns, 12) : null,
             LineNumbering = setup.LineCountBy > 0
                 ? new LineNumbering
@@ -2761,6 +2767,9 @@ internal sealed class RtfReader
         LineNumberRestart LineRestart,
         bool TitlePage)
     {
+        /// <summary>How the page numbers are shown (<c>\pgnlcrm</c> …); null for Arabic numerals.</summary>
+        public ListNumberFormat? PageFormat { get; init; }
+
         /// <summary>The page RTF assumes when the file names none: Letter with Word's margins.</summary>
         public static PageSetup Default { get; } = new() { Width = 12240, Height = 15840, Left = 1800, Right = 1800, Top = 1440, Bottom = 1440, LineRestart = LineNumberRestart.NewPage };
     }

@@ -50,6 +50,7 @@ internal sealed class PdfPageRenderer
     private HeaderFooter? _evenHeader;
     private HeaderFooter? _evenFooter;
     private int? _pageNumberStart;
+    private ListNumberFormat? _pageNumberFormat;
     private int _sectionStartPage;
     private PdfContentWriter _content = new();
     private int _pageObject;
@@ -175,6 +176,9 @@ internal sealed class PdfPageRenderer
     /// <summary>Displayed page number of the section (with <c>PageNumberStart</c>).</summary>
     public int DisplayPageNumber => (_pageNumberStart ?? _sectionStartPage) + (_pageNumber - _sectionStartPage);
 
+    /// <summary>The displayed page number as the section shows it (<c>PageNumberFormat</c>: iii, C …).</summary>
+    public string DisplayPageNumberText => ListNumbers.Format(DisplayPageNumber, _pageNumberFormat ?? ListNumberFormat.Decimal);
+
     /// <summary>Object number of the page currently being written.</summary>
     public int CurrentPageObject => _pageObject;
 
@@ -267,6 +271,7 @@ internal sealed class PdfPageRenderer
         _evenHeader = section.EvenHeader;
         _evenFooter = section.EvenFooter;
         _pageNumberStart = section.PageNumberStart;
+        _pageNumberFormat = section.PageNumberFormat;
         _sectionStartPage = _pageNumber + 1;
         _lineNumbering = section.LineNumbering;
         if (section.LineNumbering is { Restart: LineNumberRestart.NewSection })

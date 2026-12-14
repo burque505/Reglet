@@ -141,7 +141,9 @@ public sealed class DocxDocumentReader : IDocumentReader
         return new PortableDocument(metadata, sections)
         {
             Defaults = ReadDocumentDefaults(stylesPart) with { AddParagraphSpacing = AddsParagraphSpacing(ReadXml(zip, DocxConstants.SettingsPart)) },
-            Numbering = numbering.Values.ToList(),
+            // Level indents that are both the defaults are left unset in the model (null means the default; our
+            // writer always states them). The items were read against the levels as written (ItemStyle).
+            Numbering = numbering.Values.Select(WithoutDefaultIndents).ToList(),
             Styles = namedStyles,
             SourceStyles = namedStyles,
             CharacterStyles = namedCharacterStyles,
@@ -1004,6 +1006,8 @@ public sealed class DocxDocumentReader : IDocumentReader
                 PageBorders = p.PageBorders,
                 HeaderDistance = p.HeaderDistance,
                 FooterDistance = p.FooterDistance,
+                PageNumberStart = p.PageNumberStart,
+                PageNumberFormat = p.PageNumberFormat,
             };
         }
 
@@ -1340,6 +1344,18 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             var style = RunFormatOf(styleName, resources)?.ApplyTo(ReadParagraphStyle(effective))
                 ?? ReadParagraphStyle(effective);
+            if (styleName is not null && resources.HeadingStyles.ContainsKey(styleName))
+            {
+                // The document defines its heading style: what it leaves unset is off or zero, as in Word, not the
+                // writers' heading defaults (bold, space before, kept with the next paragraph).
+                style = style with
+                {
+                    Bold = style.Bold ?? false,
+                    SpaceBefore = style.SpaceBefore ?? Length.Zero,
+                    KeepWithNext = style.KeepWithNext ?? false,
+                };
+            }
+
             blocks.Add(new Heading((HeadingLevel)level, Merge(segments, warnings))
             {
                 Style = style with { StyleName = styleName },
@@ -1479,7 +1495,7 @@ public sealed class DocxDocumentReader : IDocumentReader
     /// own <c>w:ind</c> over the numbering level's over the paragraph style's, attribute by attribute (ISO/IEC 29500-1,
     /// 17.9.23). The model states it against the level's indent (<see cref="ListIndents"/>): the left indent as what the
     /// item adds to the level's, the first-line indent only when it differs from the level's. Spacing that the style's
-    /// <c>w:contextualSpacing</c> takes away between list paragraphs is left to the writers' list spacing.
+    /// <c>w:contextualSpacing</c> takes away between list paragraphs is left to the writers' list spacing; a zero stays.
     /// </summary>
     private static ParagraphStyle ItemStyle(XElement? pPr, string? styleName, XElement? effective, NumberingLevel level, int index, DocxResources resources)
     {
@@ -1500,7 +1516,13 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         if (effective?.Element(W + "contextualSpacing") is { } contextual && IsOn(contextual))
         {
-            style = style with { SpaceBefore = null, SpaceAfter = null };
+            // A zero stays: there is nothing for the contextual spacing to take away, and unset would let a writer
+            // put its default spacing there.
+            style = style with
+            {
+                SpaceBefore = style.SpaceBefore is { Points: 0 } ? style.SpaceBefore : null,
+                SpaceAfter = style.SpaceAfter is { Points: 0 } ? style.SpaceAfter : null,
+            };
         }
 
         return style;
@@ -3806,8 +3828,9 @@ public sealed class DocxDocumentReader : IDocumentReader
         var fonts = levelProperties?.Element(W + "rFonts");
         var (left, firstLine) = IndentOf(level.Element(W + "pPr")?.Element(W + "ind"));
 
-        // Word 6's numbering (w:legacy, kept by documents made from old ones): a tab follows the number, also with no
-        // legacy indent or space (Word's ListLevel.TrailingCharacter); only a legacySpace without an indent is a space. Word
+        // Word 6's numbering (w:legacy, kept by documents made from old ones): with a legacyIndent the text starts at
+        // the paragraph's indent as after a tab; without one it follows the number after legacySpace, with no tab, as
+        // Word lays it out (though its ListLevel.TrailingCharacter reports a tab). Word
         // takes the indents from the paragraph and its style, not from legacyIndent.
         var suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
         {
@@ -3819,13 +3842,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             TryPoints(legacy.Attribute(W + "legacyIndent")?.Value, out var legacyIndent);
             TryPoints(legacy.Attribute(W + "legacySpace")?.Value, out var legacySpace);
-            suffix = legacyIndent <= 0 && legacySpace > 0 ? ListSuffix.Space : ListSuffix.Tab;
-        }
-
-        // Indents that are both the defaults stay null (null means the default; our writer always states them).
-        if (ListIndents.AreDefault(left, firstLine, index))
-        {
-            (left, firstLine) = (null, null);
+            suffix = legacyIndent > 0 ? ListSuffix.Tab : legacySpace > 0 ? ListSuffix.Space : ListSuffix.Nothing;
         }
 
         return new NumberingLevel
@@ -3934,8 +3951,40 @@ public sealed class DocxDocumentReader : IDocumentReader
             ReadStartType(sectPr),
             ReadPageBorders(sectPr),
             BandDistance(pgMar, "header"),
-            BandDistance(pgMar, "footer"));
+            BandDistance(pgMar, "footer"),
+            PageNumberStartOf(sectPr),
+            PageNumberFormatOf(sectPr));
     }
+
+    /// <summary>A numbering definition whose levels state the default indents (36 pt a level, hanging 18 pt) as unset.</summary>
+    private static NumberingDefinition WithoutDefaultIndents(NumberingDefinition definition)
+    {
+        var levels = definition.Levels
+            .Select((level, index) => ListIndents.AreDefault(level.LeftIndent?.Points, level.FirstLineIndent?.Points, index)
+                ? level with { LeftIndent = null, FirstLineIndent = null }
+                : level)
+            .ToList();
+        return levels.SequenceEqual(definition.Levels) ? definition : new NumberingDefinition(definition.Name, levels);
+    }
+
+    /// <summary>The first page number of a section (<c>w:pgNumType w:start</c>); null continues the numbering.</summary>
+    private static int? PageNumberStartOf(XElement sectPr)
+        => sectPr.Element(W + "pgNumType")?.Attribute(W + "start")?.Value is { } value
+            && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var start)
+                ? start
+                : null;
+
+    /// <summary>How a section shows its page numbers (<c>w:pgNumType w:fmt</c>); null for Arabic numerals or a format the model lacks.</summary>
+    private static ListNumberFormat? PageNumberFormatOf(XElement sectPr)
+        => sectPr.Element(W + "pgNumType")?.Attribute(W + "fmt")?.Value switch
+        {
+            "lowerRoman" => ListNumberFormat.LowerRoman,
+            "upperRoman" => ListNumberFormat.UpperRoman,
+            "lowerLetter" => ListNumberFormat.LowerLetter,
+            "upperLetter" => ListNumberFormat.UpperLetter,
+            "decimalZero" => ListNumberFormat.DecimalZero,
+            _ => null,
+        };
 
     /// <summary>The header or footer distance of <c>w:pgMar</c>; null for a missing value or Word's default 0.5 in.</summary>
     private static Length? BandDistance(XElement? pgMar, string name)
@@ -4076,5 +4125,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         SectionStartType StartType,
         PageBorders? PageBorders = null,
         Length? HeaderDistance = null,
-        Length? FooterDistance = null);
+        Length? FooterDistance = null,
+        int? PageNumberStart = null,
+        ListNumberFormat? PageNumberFormat = null);
 }

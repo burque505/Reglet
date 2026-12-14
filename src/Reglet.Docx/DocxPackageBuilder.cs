@@ -3913,10 +3913,27 @@ internal static class DocxPackageBuilder
             writer.WriteEndElement();
         }
 
-        if (section.PageNumberStart is { } pageNumberStart)
+        if (section.PageNumberStart is not null || section.PageNumberFormat is not null)
         {
             writer.WriteStartElement("w", "pgNumType", DocxConstants.WordprocessingML);
-            WriteWAttribute(writer, "start", pageNumberStart.ToString(CultureInfo.InvariantCulture));
+            if (section.PageNumberFormat is { } pageNumberFormat)
+            {
+                WriteWAttribute(writer, "fmt", pageNumberFormat switch
+                {
+                    ListNumberFormat.LowerRoman => "lowerRoman",
+                    ListNumberFormat.UpperRoman => "upperRoman",
+                    ListNumberFormat.LowerLetter => "lowerLetter",
+                    ListNumberFormat.UpperLetter => "upperLetter",
+                    ListNumberFormat.DecimalZero => "decimalZero",
+                    _ => "decimal",
+                });
+            }
+
+            if (section.PageNumberStart is { } pageNumberStart)
+            {
+                WriteWAttribute(writer, "start", pageNumberStart.ToString(CultureInfo.InvariantCulture));
+            }
+
             writer.WriteEndElement();
         }
 
