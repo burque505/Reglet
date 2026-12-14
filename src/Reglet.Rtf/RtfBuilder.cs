@@ -440,7 +440,27 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Paragraph(ParagraphStyle.Default with { Bold = true, FontSize = Typography.HeadingSize(HeadingLevel.Level1) }, [new TextRun(title)], compact: false, null);
                 }
 
-                Paragraph(ParagraphStyle.Default, [new Field($"TOC \\o \"1-{contents.MaxLevel}\" \\h \\z \\u", string.Empty)], compact: false, null);
+                var tocCode = $"TOC \\o \"1-{contents.MaxLevel}\" \\h \\z \\u";
+                if (contents.Entries is { Count: > 0 } entries)
+                {
+                    // The entries the source showed are the field's result, as Word writes it: the field opens in the
+                    // first entry and closes after the last.
+                    for (var index = 0; index < entries.Count; index++)
+                    {
+                        var entry = entries[index];
+                        Paragraph(
+                            StyleOf(entry),
+                            entry.Inlines,
+                            _spacing.IsCompact(entry),
+                            null,
+                            before: index == 0 ? @"{\field{\*\fldinst " + Escape(tocCode) + @"}{\fldrslt " : null,
+                            after: index == entries.Count - 1 ? "}}" : null);
+                    }
+
+                    break;
+                }
+
+                Paragraph(ParagraphStyle.Default, [new Field(tocCode, string.Empty)], compact: false, null);
                 Notice("a table of contents is written as a field without entries; Word fills it when the fields are updated.");
                 break;
             case PageBreak:
@@ -488,7 +508,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     };
 
     /// <summary>A paragraph; <c>marker</c> holds the list (table index, level) and marker text of a list item's first paragraph.</summary>
-    private void Paragraph(ParagraphStyle style, IReadOnlyList<Inline> inlines, bool compact, (int List, int Level, string Text, NumberingLevel Spec)? marker, int? outline = null)
+    private void Paragraph(ParagraphStyle style, IReadOnlyList<Inline> inlines, bool compact, (int List, int Level, string Text, NumberingLevel Spec)? marker, int? outline = null, string? before = null, string? after = null)
     {
         _afterTable = false;
         _out.Append(@"\pard\plain");
@@ -546,7 +566,10 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             _pendingBreak = null;
         }
 
+        // (before and after: the start and end of a field whose result runs over several paragraphs)
+        _out.Append(before);
         Inlines(inlines, style);
+        _out.Append(after);
 
         // A tracked change without an end ends with its paragraph.
         _openRevisions.RemoveAll(open => !_revisions.EndedIds.Contains(open.Id));
@@ -787,7 +810,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     var instruction = target.StartsWith('#')
                         ? "HYPERLINK \\l \"" + FieldText(target[1..]) + "\""
                         : "HYPERLINK \"" + FieldText(target) + "\"";
-                    _out.Append(@"{\field{\*\fldinst ").Append(Escape(instruction)).Append(@"}{\fldrslt ");
+                    // A link to a bookmark carries an empty data field, as Word writes it: without one, Word rebuilds
+                    // the field while it reads the file, and a page reference inside it (a table of contents entry)
+                    // is calculated before there are pages and shows 1.
+                    _out.Append(@"{\field{\*\fldinst ").Append(Escape(instruction))
+                        .Append(target.StartsWith('#') ? @"{\*\datafield }" : string.Empty).Append(@"}{\fldrslt ");
                     Inlines(link.Inlines, style);
                     _out.Append("}}");
                     break;

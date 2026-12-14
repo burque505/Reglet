@@ -919,7 +919,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         // Only the last element before the body's sectPr can be the closing paragraph; checking every child was quadratic.
         var closing = body.Elements().LastOrDefault(element => element.Name != W + "sectPr") is { } last && IsBodyClosingParagraph(last) ? last : null;
 
-        foreach (var child in body.Elements())
+        foreach (var child in WithTablesOfContents(body.Elements()))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1079,10 +1079,14 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
         else if (element.Name == W + "sdt" && element.Element(W + "sdtContent") is { } content)
         {
-            foreach (var child in content.Elements())
+            foreach (var child in WithTablesOfContents(content.Elements()))
             {
                 ParseBodyElement(child, blocks, numbering, resources, warnings);
             }
+        }
+        else if (element.Name == TocGroup)
+        {
+            ReadTableOfContents(element, blocks, numbering, resources, warnings);
         }
         else if (element.Name == W + "customXml")
         {
@@ -1091,6 +1095,152 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ParseBodyElement(child, blocks, numbering, resources, warnings);
             }
         }
+    }
+
+    /// <summary>The element that holds the paragraphs of a table of contents field (<see cref="WithTablesOfContents"/>).</summary>
+    private static readonly XName TocGroup = XName.Get("table-of-contents", "urn:reglet:docx-reader");
+
+    /// <summary>
+    /// The elements with the paragraphs of a <c>TOC</c> field that runs over several paragraphs (as Word writes one: it
+    /// begins in the first entry and ends in the last) held together in one <see cref="TocGroup"/> element, so they
+    /// become one <see cref="TableOfContents"/> with its entries. A field that ends in its own paragraph, or one with a
+    /// section break or something other than paragraphs inside, stays as it is.
+    /// </summary>
+    private static IEnumerable<XElement> WithTablesOfContents(IEnumerable<XElement> elements)
+    {
+        var list = elements.ToList();
+        for (var index = 0; index < list.Count; index++)
+        {
+            var element = list[index];
+            if (element.Name == W + "p" && OpenTocBegin(element) is not null)
+            {
+                var depth = 1;
+                var end = index + 1;
+                for (; end < list.Count && depth > 0; end++)
+                {
+                    var next = list[end];
+                    if (next.Name != W + "p" || next.Element(W + "pPr")?.Element(W + "sectPr") is not null)
+                    {
+                        break;
+                    }
+
+                    depth += FieldDepthChange(next);
+                    if (depth <= 0)
+                    {
+                        break;
+                    }
+                }
+
+                if (depth <= 0 && end < list.Count)
+                {
+                    yield return new XElement(TocGroup, list.Skip(index).Take(end - index + 1));
+                    index = end;
+                    continue;
+                }
+            }
+
+            yield return element;
+        }
+    }
+
+    /// <summary>
+    /// The run (a child of the paragraph) that begins a <c>TOC</c> field the paragraph leaves open, when that is the
+    /// only field it leaves open; otherwise null.
+    /// </summary>
+    private static XElement? OpenTocBegin(XElement paragraph)
+    {
+        var open = new List<(XElement Run, StringBuilder Code)>();
+        foreach (var node in paragraph.Descendants())
+        {
+            if (node.Name == W + "fldChar")
+            {
+                switch ((string?)node.Attribute(W + "fldCharType"))
+                {
+                    case "begin":
+                        open.Add((node.Parent!, new StringBuilder()));
+                        break;
+                    case "end" when open.Count > 0:
+                        open.RemoveAt(open.Count - 1);
+                        break;
+                }
+            }
+            else if (node.Name == W + "instrText" && open.Count > 0)
+            {
+                open[^1].Code.Append(node.Value);
+            }
+        }
+
+        return open.Count == 1 && open[0].Run.Parent == paragraph && open[0].Run.Name == W + "r"
+            && open[0].Code.ToString().TrimStart().StartsWith("TOC", StringComparison.OrdinalIgnoreCase)
+                ? open[0].Run
+                : null;
+    }
+
+    /// <summary>The fields a paragraph begins less the fields it ends.</summary>
+    private static int FieldDepthChange(XElement paragraph)
+        => paragraph.Descendants(W + "fldChar").Sum(node => (string?)node.Attribute(W + "fldCharType") switch
+        {
+            "begin" => 1,
+            "end" => -1,
+            _ => 0,
+        });
+
+    /// <summary>
+    /// A <c>TOC</c> field over several paragraphs: its entries as the document shows them, without the field's begin,
+    /// code and separator (first paragraph) and its end (last paragraph), each read as a paragraph.
+    /// </summary>
+    private static void ReadTableOfContents(
+        XElement group,
+        BlockCollector blocks,
+        IReadOnlyDictionary<string, NumberingDefinition> numbering,
+        DocxResources resources,
+        List<ReadWarning> warnings)
+    {
+        var paragraphs = group.Elements().Select(paragraph => new XElement(paragraph)).ToList();
+        var first = paragraphs[0];
+        var runs = first.Elements(W + "r").ToList();
+        var begin = runs.IndexOf(OpenTocBegin(first)!);
+        var separate = runs.FindIndex(begin, run => (string?)run.Element(W + "fldChar")?.Attribute(W + "fldCharType") == "separate");
+        var code = string.Concat(runs.Skip(begin).Take(separate < 0 ? runs.Count : separate - begin).Select(run => string.Concat(run.Elements(W + "instrText").Select(text => text.Value))));
+        var fieldRuns = separate < 0 ? runs.Skip(begin) : runs.Skip(begin).Take(separate - begin + 1);
+        foreach (var run in fieldRuns.ToList())
+        {
+            run.Remove();
+        }
+
+        // The field's end: the last end in the last paragraph.
+        paragraphs[^1].Descendants(W + "fldChar").LastOrDefault(node => (string?)node.Attribute(W + "fldCharType") == "end")?.Parent?.Remove();
+
+        var collected = new BlockCollector();
+        foreach (var paragraph in paragraphs)
+        {
+            ParseParagraph(paragraph, collected, numbering, resources, warnings);
+        }
+
+        var read = collected.ToList();
+        if (separate < 0 || read.Any(block => block is not Paragraph))
+        {
+            // Not entries a table of contents can hold (no result, or a list or heading inside): the paragraphs as
+            // they are, without the field.
+            foreach (var block in read)
+            {
+                blocks.Add(block);
+            }
+
+            return;
+        }
+
+        var entries = read.Cast<Paragraph>().Where(entry => entry.Inlines.Count > 0).ToList();
+        blocks.Add(new TableOfContents { MaxLevel = TocLevels(code), Entries = entries.Count > 0 ? entries : null });
+    }
+
+    /// <summary>The deepest level of a TOC field code's <c>\o "1-3"</c> switch (1–6), or 3.</summary>
+    private static int TocLevels(string code)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(code, @"\\o\s*""?\s*\d+\s*-\s*(\d+)");
+        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+            ? Math.Clamp(level, 1, 6)
+            : 3;
     }
 
     /// <summary>
