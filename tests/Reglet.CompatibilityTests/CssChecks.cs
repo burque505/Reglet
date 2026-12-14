@@ -41,6 +41,7 @@ internal static class CssChecks
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
+            ClaimsPdfUA();
             ResistsHostileTagging();
             KeepsTaggingAuditCases();
             Console.WriteLine("HTML to PDF (CSS): all checks passed.");
@@ -1078,6 +1079,23 @@ internal static class CssChecks
         var root = file.Dictionary(catalog.Get("StructTreeRoot"))!;
         Element(file.Array(root.Get("K"))!.Items[0], 0);
         return (System.Text.RegularExpressions.Regex.Replace(tree.ToString(), @" \]", "]"), untagged);
+    }
+
+    /// <summary>Phase 11a: the PDF/UA claim of the PDF options reaches the CSS layout, with its checks.</summary>
+    private static void ClaimsPdfUA()
+    {
+        const string Png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        var options = new HtmlPdfOptions { Pdf = new PdfWriteOptions { PdfUA = true, Fonts = new Dictionary<string, byte[]> { ["Times New Roman"] = PdfAChecks.Font() } } };
+        string[] Warnings(WriteResult result) => result.Warnings.Select(warning => warning.Message).Where(message => message.StartsWith("PDF/UA", StringComparison.Ordinal)).ToArray();
+
+        var (pdf, result) = Write($"<html lang='en'><template><title>T</title></template><svg><title>Icon</title></svg><math><title>M</title></math><title>Report</title><p>Hello</p><img alt='dot' src='{Png}'><img alt='' src='{Png}'>", options);
+        Require(System.Text.Encoding.Latin1.GetString(pdf).Contains("<pdfuaid:part>1</pdfuaid:part>", StringComparison.Ordinal), "the CSS layout claims PDF/UA.");
+        Require(System.Text.Encoding.Latin1.GetString(pdf).Contains("(Report)", StringComparison.Ordinal), "the title without <head> is the document title, not one of SVG, MathML or a template.");
+        Require(System.Text.Encoding.Latin1.GetString(Write("<body><p>Hello</p><title>Late</title></body>", options).Pdf).Contains("(Late)", StringComparison.Ordinal), "a title in the body counts.");
+        Require(Warnings(result).Length == 0, "a title, alternative text and a decorative image give no warning: " + string.Join(" | ", Warnings(result)));
+
+        var (_, missing) = Write($"<p>Hello</p><img src='{Png}'>", options);
+        Require(Warnings(missing).Any(warning => warning.Contains("no title", StringComparison.Ordinal)) && Warnings(missing).Any(warning => warning.Contains("alternative text", StringComparison.Ordinal)) && Warnings(missing).Any(warning => warning.Contains("no language", StringComparison.Ordinal)), "a missing title, language and alt are reported: " + string.Join(" | ", Warnings(missing)));
     }
 
     private static void TagsThePdf()

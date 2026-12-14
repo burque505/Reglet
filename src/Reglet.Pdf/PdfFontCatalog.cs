@@ -88,7 +88,7 @@ internal sealed class PdfFontCatalog
         if (_requireEmbeddedFonts)
         {
             throw new UnsupportedFeatureException(
-                "PDF/A: text without an embedded font is not supported; provide the font family in PdfWriteOptions.Fonts or PdfWriteOptions.FontCollection (empty key for the default font).");
+                "PDF/A and PDF/UA: text without an embedded font is not supported; provide the font family in PdfWriteOptions.Fonts or PdfWriteOptions.FontCollection (empty key for the default font).");
         }
 
         var baseFont = PdfStandardFonts.Resolve(string.IsNullOrEmpty(family) ? _defaultFamily : family, bold, italic);

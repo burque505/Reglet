@@ -24,6 +24,7 @@ internal static class PdfAChecks
             KeepsConformanceInPageOperations();
             RejectsUnusableIccProfile();
             KeepsXmpWellFormedWithControlCharacters();
+            ClaimsPdfUAOnRequest();
             ValidatesWithVeraPdfWhenConfigured();
             Console.WriteLine("PDF/A (R01–R05): all checks passed.");
             return 0;
@@ -146,12 +147,20 @@ internal static class PdfAChecks
         try
         {
             var sample = 0;
-            foreach (var pdf in ValidatorSamples())
+            // The PDF/UA-only sample is checked against PDF/UA-1 instead of the claimed PDF/A part.
+            foreach (var (pdf, flavour) in ValidatorSamples().Select(pdf => (pdf, (string?)null))
+                .Append((UaDocument(new PdfWriteOptions { PdfUA = true }, "Report", out _), "ua1")))
             {
                 sample++;
                 File.WriteAllBytes(path, pdf);
 
                 var startInfo = new ProcessStartInfo(verapdf) { RedirectStandardOutput = true, RedirectStandardError = true };
+                if (flavour is not null)
+                {
+                    startInfo.ArgumentList.Add("--flavour");
+                    startInfo.ArgumentList.Add(flavour);
+                }
+
                 startInfo.ArgumentList.Add("--format");
                 startInfo.ArgumentList.Add("text");
                 startInfo.ArgumentList.Add("--verbose");
@@ -203,6 +212,94 @@ internal static class PdfAChecks
         }
     }
 
+    /// <summary>Phase 11a: PDF/UA-1 is claimed only on request, needs embedded fonts and warns about gaps.</summary>
+    private static void ClaimsPdfUAOnRequest()
+    {
+        Require(!Latin(WriteOptions(new PdfWriteOptions())).Contains("pdfuaid", StringComparison.Ordinal), "no PDF/UA claim by default.");
+
+        var ua = UaDocument(new PdfWriteOptions { PdfUA = true }, "Report", out var warnings);
+        var text = Latin(ua);
+        AssertContains(text, "<pdfuaid:part>1</pdfuaid:part>");
+        Require(!text.Contains("pdfaExtension", StringComparison.Ordinal), "without PDF/A no extension schema.");
+        Require(warnings.Count == 0, "a titled document without images has no warnings: " + string.Join(" | ", warnings));
+
+        // With PDF/A the pdfuaid schema must be described (PDF/A-2, 6.6.2.3).
+        var both = Latin(UaDocument(new PdfWriteOptions { PdfUA = true, PdfA = PdfAConformance.PdfA2b }, "Report", out _));
+        AssertContains(both, "<pdfaid:part>2</pdfaid:part>");
+        AssertContains(both, "<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>");
+
+        UaDocument(new PdfWriteOptions { PdfUA = true }, title: null, out warnings, image: true);
+        Require(warnings.Any(warning => warning.Contains("no title", StringComparison.Ordinal)), "a missing title is reported.");
+        Require(warnings.Any(warning => warning.Contains("alternative text", StringComparison.Ordinal)), "an image without alternative text is reported.");
+
+        var document = PortableDocument.Create().Paragraph("Hello").Build();
+        using (var buffer = new MemoryStream())
+        {
+            Throws<UnsupportedFeatureException>(() => new PdfDocumentWriter()
+                .WriteAsync(document, buffer, new PdfWriteOptions { PdfUA = true })
+                .GetAwaiter().GetResult());
+        }
+
+        // A metadata edit keeps the claim; copied pages lose the structure tree and with it the claim.
+        Require(Latin(Rewritten(ua, new DocumentMetadata { Title = "New" })).Contains("<pdfuaid:part>1</pdfuaid:part>", StringComparison.Ordinal), "a rewrite keeps the PDF/UA claim.");
+        foreach (var copied in new[] { Extracted(ua), Merged(ua, ua) })
+        {
+            var copy = Latin(copied);
+            Require(!copy.Contains("pdfuaid:part", StringComparison.Ordinal) && copy.Contains("<x:xmpmeta", StringComparison.Ordinal), "copied pages keep the XMP without the PDF/UA claim.");
+        }
+
+        // A compressed XMP (other producers) is decoded to find and drop the claim.
+        var compressed = WithCompressedXmp(ua);
+        // Plain "<x:xmpmeta" in the copy shows it was decoded (a raw copy would stay compressed).
+        var merged = Latin(Merged(compressed));
+        Require(!merged.Contains("pdfuaid:part", StringComparison.Ordinal) && merged.Contains("<x:xmpmeta", StringComparison.Ordinal), "a compressed XMP loses the claim when pages are copied.");
+        Require(Latin(Rewritten(compressed, new DocumentMetadata { Title = "New" })).Contains("<pdfuaid:part>1</pdfuaid:part>", StringComparison.Ordinal), "a rewrite finds the claim in a compressed XMP.");
+    }
+
+    /// <summary>The PDF with its XMP replaced, in an incremental update, by a Flate-compressed copy.</summary>
+    private static byte[] WithCompressedXmp(byte[] pdf)
+    {
+        var text = Latin(pdf);
+        var header = System.Text.RegularExpressions.Regex.Match(text, @"(\d+) 0 obj\n<< /Length (\d+) /Type /Metadata /Subtype /XML >>\nstream\n");
+        var xmp = pdf.AsSpan(header.Index + header.Length, int.Parse(header.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        using var packed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(xmp);
+        }
+
+        var number = header.Groups[1].Value;
+        var size = System.Text.RegularExpressions.Regex.Match(text, @"/Size (\d+)").Groups[1].Value;
+        var root = System.Text.RegularExpressions.Regex.Match(text, @"/Root (\d+ 0 R)").Groups[1].Value;
+        var previous = System.Text.RegularExpressions.Regex.Matches(text, @"startxref\s+(\d+)")[^1].Groups[1].Value;
+        using var output = new MemoryStream();
+        output.Write(pdf);
+        var offset = output.Length;
+        output.Write(Encoding.Latin1.GetBytes($"\n{number} 0 obj\n<< /Length {packed.Length} /Type /Metadata /Subtype /XML /Filter /FlateDecode >>\nstream\n"));
+        offset++;
+        output.Write(packed.ToArray());
+        var xref = output.Length + "\nendstream\nendobj\n".Length;
+        output.Write(Encoding.Latin1.GetBytes($"\nendstream\nendobj\nxref\n{number} 1\n{offset:D10} 00000 n \ntrailer\n<< /Size {size} /Root {root} /Prev {previous} >>\nstartxref\n{xref}\n%%EOF\n"));
+        return output.ToArray();
+    }
+
+    private static byte[] UaDocument(PdfWriteOptions options, string? title, out List<string> warnings, bool image = false)
+    {
+        var builder = PortableDocument.Create().Metadata(title: title, language: "en").Paragraph("Hello");
+        if (image)
+        {
+            builder = builder.Image(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), ImageMediaType.Png);
+        }
+
+        using var buffer = new MemoryStream();
+        var result = new PdfDocumentWriter().WriteAsync(
+            builder.Build(),
+            buffer,
+            options with { Fonts = new Dictionary<string, byte[]> { [""] = Font() } }).GetAwaiter().GetResult();
+        warnings = result.Warnings.Select(warning => warning.Message).ToList();
+        return buffer.ToArray();
+    }
+
     private static IEnumerable<byte[]> ValidatorSamples()
     {
         yield return Write(PdfAConformance.PdfA2b, attachments: null);
@@ -212,6 +309,7 @@ internal static class PdfAChecks
         yield return Merged(source, source);
         yield return Rewritten(source, new DocumentMetadata { Title = "New" });
         yield return WithControlCharacters(PdfAConformance.PdfA2b);
+        yield return UaDocument(new PdfWriteOptions { PdfA = PdfAConformance.PdfA2b, PdfUA = true }, "Report", out _);
 
         PdfAttachment[] attachments = [new() { Name = "data.txt", Data = Encoding.UTF8.GetBytes("Appendix"), MimeType = "text/plain", Relationship = "Data" }];
         var source3 = Write(PdfAConformance.PdfA3b, attachments);

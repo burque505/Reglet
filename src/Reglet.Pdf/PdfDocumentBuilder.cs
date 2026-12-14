@@ -323,7 +323,7 @@ internal static class PdfDocumentBuilder
             standardFonts,
             embeddedFonts,
             allFonts?.Where(face => face.CanEmbed),
-            requireEmbeddedFonts: options.PdfA != PdfAConformance.None,
+            requireEmbeddedFonts: options.PdfA != PdfAConformance.None || options.PdfUA,
             defaultFamily: document.Defaults.FontFamily,
             restrictedFonts: allFonts?.Where(face => !face.CanEmbed),
             handler: handler);
@@ -432,6 +432,24 @@ internal static class PdfDocumentBuilder
         foreach (var message in pageWarnings.Select(warning => warning.Message).Distinct(StringComparer.Ordinal))
         {
             handler.Report(message);
+        }
+
+        if (options.PdfUA)
+        {
+            if (string.IsNullOrEmpty(document.Metadata.Title))
+            {
+                handler.Report("PDF/UA: the document has no title; set DocumentMetadata.Title.");
+            }
+
+            if (string.IsNullOrEmpty(document.Metadata.Language))
+            {
+                handler.Report("PDF/UA: the document has no language; set DocumentMetadata.Language.");
+            }
+
+            if (structure.HasFigureWithoutAlt)
+            {
+                handler.Report("PDF/UA: an image has no alternative text.");
+            }
         }
 
         structure.Write();
@@ -643,7 +661,7 @@ internal static class PdfDocumentBuilder
 
         file.WriteObject(infoObject, tokens => WriteInfo(tokens, document.Metadata));
 
-        WriteXmpMetadata(file, metadataObject, document.Metadata, options.PdfA);
+        WriteXmpMetadata(file, metadataObject, document.Metadata, options.PdfA, options.PdfUA);
 
         // The embedded fonts are written last: only now the drawn glyphs are known.
         embeddedFonts.Finish();
@@ -811,11 +829,27 @@ internal static class PdfDocumentBuilder
     }
 
     /// <summary>Writes an XMP metadata package (title, language, author, producer) for PDF/UA (Q02) and PDF/A (R04).</summary>
-    private static void WriteXmpMetadata(PdfFileWriter file, int objectNumber, DocumentMetadata metadata, PdfAConformance pdfA)
-        => file.WriteStreamObject(objectNumber, BuildXmp(metadata, pdfA), "/Type /Metadata /Subtype /XML");
+    private static void WriteXmpMetadata(PdfFileWriter file, int objectNumber, DocumentMetadata metadata, PdfAConformance pdfA, bool pdfUA)
+        => file.WriteStreamObject(objectNumber, BuildXmp(metadata, pdfA, pdfUA), "/Type /Metadata /Subtype /XML");
+
+    /// <summary>The PDF/A extension schema that describes the <c>pdfuaid</c> namespace (ISO 14289-1, 5).</summary>
+    private const string PdfUaExtensionSchema =
+        "<rdf:Description rdf:about=\"\" xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n"
+        + "<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n"
+        + "<pdfaSchema:schema>PDF/UA Universal Accessibility Schema</pdfaSchema:schema>\n"
+        + "<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>\n"
+        + "<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>\n"
+        + "<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">\n"
+        + "<pdfaProperty:name>part</pdfaProperty:name>\n"
+        + "<pdfaProperty:valueType>Integer</pdfaProperty:valueType>\n"
+        + "<pdfaProperty:category>internal</pdfaProperty:category>\n"
+        + "<pdfaProperty:description>Indicates, which part of ISO 14289 standard is followed</pdfaProperty:description>\n"
+        + "</rdf:li></rdf:Seq></pdfaSchema:property>\n"
+        + "</rdf:li></rdf:Bag></pdfaExtension:schemas>\n"
+        + "</rdf:Description>\n";
 
     /// <summary>Builds an XMP metadata package (phase AF16 reuses it for a metadata edit).</summary>
-    internal static byte[] BuildXmp(DocumentMetadata metadata, PdfAConformance pdfA)
+    internal static byte[] BuildXmp(DocumentMetadata metadata, PdfAConformance pdfA, bool pdfUA)
     {
         var builder = new StringBuilder();
         builder.Append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
@@ -827,6 +861,11 @@ internal static class PdfDocumentBuilder
             builder.Append(" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"");
         }
 
+        if (pdfUA)
+        {
+            builder.Append(" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"");
+        }
+
         builder.Append(">\n");
         builder.Append("<pdf:Producer>Reglet</pdf:Producer>\n");
 
@@ -834,6 +873,11 @@ internal static class PdfDocumentBuilder
         {
             builder.Append("<pdfaid:part>").Append(pdfA == PdfAConformance.PdfA3b ? "3" : "2").Append("</pdfaid:part>\n");
             builder.Append("<pdfaid:conformance>B</pdfaid:conformance>\n");
+        }
+
+        if (pdfUA)
+        {
+            builder.Append("<pdfuaid:part>1</pdfuaid:part>\n");
         }
 
         if (!string.IsNullOrEmpty(metadata.Title))
@@ -859,7 +903,14 @@ internal static class PdfDocumentBuilder
                 .Append(EscapeXml(metadata.Language)).Append("</rdf:li></rdf:Bag></dc:language>\n");
         }
 
-        builder.Append("</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n");
+        builder.Append("</rdf:Description>\n");
+        if (pdfUA && pdfA != PdfAConformance.None)
+        {
+            // PDF/A-2 and -3 accept only predefined XMP schemas or described ones; pdfuaid is not predefined.
+            builder.Append(PdfUaExtensionSchema);
+        }
+
+        builder.Append("</rdf:RDF>\n</x:xmpmeta>\n");
         builder.Append("<?xpacket end=\"w\"?>");
 
         return Encoding.UTF8.GetBytes(builder.ToString());

@@ -246,6 +246,9 @@ internal sealed class PdfStructureTree
         }
     }
 
+    /// <summary>Whether an image (a <c>Figure</c>) has no alternative text, which PDF/UA forbids.</summary>
+    public bool HasFigureWithoutAlt => _elements.Values.Any(element => element.Role == "Figure" && string.IsNullOrEmpty(element.Alt));
+
     /// <summary>Writes structure elements, parent tree and root.</summary>
     public void Write()
     {

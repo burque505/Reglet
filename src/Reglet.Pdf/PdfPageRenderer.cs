@@ -1309,6 +1309,12 @@ internal sealed class PdfPageRenderer
 
     private void ReservePendingFootnotes()
     {
+        // Without pending notes the footnote font is not needed (PDF/A and PDF/UA may have no default font).
+        if (_pendingFootnotes.Count == 0)
+        {
+            return;
+        }
+
         var remaining = Math.Max(0, MaxFootnoteLines - (int)Math.Round(_footnoteHeight / FootnoteLineHeight));
         while (remaining > 0 && _pendingFootnotes.First is { } first)
         {

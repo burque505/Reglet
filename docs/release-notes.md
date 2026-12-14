@@ -1,5 +1,23 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### PDF/UA
+
+`PdfWriteOptions.PdfUA = true` claims PDF/UA-1 in the XMP metadata (`pdfuaid:part`; with PDF/A also the extension
+schema PDF/A asks for). Every font must then be embedded, as for PDF/A; a missing title or language and images without
+alternative text are reported. It works for the document writer, `PdfCanvas` and `HtmlPdfWriter`
+(`HtmlPdfOptions.Pdf`). A metadata edit with `PdfRewriter` keeps the claim; merged or extracted pages drop it,
+because they lose the structure tree. With `HtmlPdfWriter` register the fonts under the CSS family names
+(`Times New Roman` for the default style sheet).
+
+### Fixes
+
+- PDF/A (and now PDF/UA) with fonts only for named families no longer fails at every page start: the footnote font is
+  looked up only when there are footnotes.
+- `HtmlPdfWriter` takes the first `<title>` in tree order as the document title, also one the parser put into the
+  body (a document without `<head>`), and no longer one inside SVG, MathML or a template; `HtmlDocumentReader` skips those too.
+
 ## 1.14.0
 
 ### Markdown and plain text

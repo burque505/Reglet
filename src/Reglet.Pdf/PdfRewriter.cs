@@ -129,7 +129,7 @@ public static class PdfRewriter
             {
                 writer.WriteStreamObject(
                     newNumber,
-                    PdfDocumentBuilder.BuildXmp(metadata, PdfAIdentity.Conformance(file)),
+                    PdfDocumentBuilder.BuildXmp(metadata, PdfAIdentity.Conformance(file), PdfAIdentity.ClaimsPdfUA(file)),
                     "/Type /Metadata /Subtype /XML");
                 continue;
             }

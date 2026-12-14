@@ -27,6 +27,13 @@ public sealed record PdfWriteOptions : WriteOptions
     public PdfAConformance PdfA { get; init; }
 
     /// <summary>
+    /// Claims PDF/UA-1 (ISO 14289-1) in the XMP metadata. The writer then embeds every font
+    /// (text without an embedded font is unsupported, as for PDF/A) and warns about a missing
+    /// title and images without alternative text. Default: <c>false</c>.
+    /// </summary>
+    public bool PdfUA { get; init; }
+
+    /// <summary>
     /// optional attachments (phase R, R03). Require PDF/A-3 (or no PDF/A); with PDF/A-2
     /// the writer raises an <see cref="ArgumentException"/>.
     /// </summary>

@@ -194,16 +194,17 @@ public sealed class HtmlPdfWriter
                 return title.Length > 0 ? title : null;
             }
 
-            if (node.Name is "body")
+            // The first title in tree order, also one the parser put into the body; titles of SVG, MathML and templates are no document title.
+            if (node.Name is "svg" or "math" or "template")
             {
                 continue;
             }
 
-            foreach (var child in node.Children)
+            for (var i = node.Children.Count - 1; i >= 0; i--)
             {
-                if (!child.IsText)
+                if (!node.Children[i].IsText)
                 {
-                    stack.Push(child);
+                    stack.Push(node.Children[i]);
                 }
             }
         }

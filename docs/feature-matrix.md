@@ -373,8 +373,12 @@ Tagged PDF as well as style and language information in DOCX and ODT.
 | Headers/footers | `/Artifact` | – | – |
 
 **PDF/UA (Q02):** display title, language, alternative texts, reading order and tagged PDF
-structure are set. Full PDF/UA conformance (e.g. `pdfuaid:part`, `Table` `/Headers`) is not
-assured; the audit (Q05) checks the structure offline, not with an external PDF/UA validator.
+structure are set. `PdfWriteOptions.PdfUA` claims PDF/UA-1 (`pdfuaid:part` in the XMP, with the
+PDF/A extension schema when PDF/A is set too): every font must then be embedded, as for PDF/A, and
+a missing title or language and an image without alternative text are reported. veraPDF (PDF/UA-1) passes a
+simple titled document with an embedded font; full conformance of every document (e.g. `Table`
+`/Headers`) is not assured. Merging or extracting pages drops the claim, since the copied pages
+lose the structure tree; a metadata edit keeps it.
 
 ## PDF/A archive formats (phase R)
 
