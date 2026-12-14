@@ -60,6 +60,7 @@ internal sealed class RtfReader
     private int _defaultSize = RtfDefaultSize;
     private int _language;
     private bool _facing;
+    private bool _htmlAutoSpacing;
 
     // Document properties.
     private readonly Dictionary<string, string> _info = new(StringComparer.Ordinal);
@@ -994,6 +995,9 @@ internal sealed class RtfReader
                 return true;
             case "facingp":
                 _facing = true;
+                return true;
+            case "htmautsp":
+                _htmlAutoSpacing = true;
                 return true;
             case "paperw": _document = _document with { Width = value }; _section = _section with { Width = value }; return true;
             case "paperh": _document = _document with { Height = value }; _section = _section with { Height = value }; return true;
@@ -2485,7 +2489,8 @@ internal sealed class RtfReader
             Variables = _variables.Count > 0 ? _variables : null,
         };
 
-        var defaults = new DocumentDefaults { FontSize = Length.FromPoints(_defaultSize / 2.0) };
+        // Without \htmautsp Word adds the space after a paragraph and the space before the next.
+        var defaults = new DocumentDefaults { FontSize = Length.FromPoints(_defaultSize / 2.0), AddParagraphSpacing = !_htmlAutoSpacing };
         if (_fonts.TryGetValue(_defaultFont, out var font) && font.Name.Length > 0)
         {
             defaults = defaults with { FontFamily = font.Name };
