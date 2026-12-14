@@ -43,6 +43,8 @@ internal sealed class RtfReader
     private int _blue;
     private bool _colorSet;
     private readonly Dictionary<int, (string Name, int Outline)> _styles = [];
+    // The formatting a paragraph style of the style sheet gives (Word writes each style's whole formatting there).
+    private readonly Dictionary<int, (ParaFormat Para, CharFormat Char)> _styleFormats = [];
     private int _styleNumber;
     private bool _styleIsParagraph;
     private readonly Dictionary<int, ListEntry> _lists = [];
@@ -512,6 +514,7 @@ internal sealed class RtfReader
                 if (_styleIsParagraph && name.Length > 0)
                 {
                     _styles[_styleNumber] = (name, closing.Para.Outline);
+                    _styleFormats[_styleNumber] = (closing.Para, closing.Char);
                 }
 
                 break;
@@ -1405,13 +1408,45 @@ internal sealed class RtfReader
         return output.ToString();
     }
 
-    private TextRun MakeRun(string text, CharFormat format)
+    private TextRun MakeRun(string text, CharFormat format, bool relative = true)
     {
         var font = format.Font < 0 ? _defaultFont : format.Font;
         var family = _fonts.TryGetValue(font, out var entry) ? entry.Name : null;
         var defaultFamily = _fonts.TryGetValue(_defaultFont, out var standard) ? standard.Name : null;
         var size = format.Size == 0 ? _defaultSize : format.Size;
         var color = ColorAt(format.Color);
+
+        // In a paragraph of a named style, the run carries only what differs from the style's own run formatting, and
+        // that even where it is the default (not bold in a bold heading), so the text is not given the style's.
+        if (relative && _state?.Destination != Destination.StyleSheet && StyleFormatOf(_state?.Para.Style ?? 0) is { Char: var basis })
+        {
+            var basisFont = basis.Font < 0 ? _defaultFont : basis.Font;
+            var basisSize = basis.Size == 0 ? _defaultSize : basis.Size;
+            return new TextRun(text)
+            {
+                Bold = format.Bold == basis.Bold ? null : format.Bold,
+                Italic = format.Italic == basis.Italic ? null : format.Italic,
+                UnderlineStyle = format.Underline == basis.Underline ? null : format.Underline,
+                UnderlineColor = format.Underline != TextUnderlineStyle.None ? ColorAt(format.UnderlineColor) : null,
+                Strikethrough = format.Strike == basis.Strike ? null : format.Strike,
+                Baseline = format.Baseline != TextBaseline.Normal ? format.Baseline : null,
+                AllCaps = format.Caps == basis.Caps ? null : format.Caps,
+                SmallCaps = format.SmallCaps == basis.SmallCaps ? null : format.SmallCaps,
+                Hidden = format.Hidden == basis.Hidden ? null : format.Hidden,
+                Effects = format.Effects != TextEffects.None ? format.Effects : null,
+                Color = format.Color == basis.Color ? null : color ?? Color.Black,
+                Background = ColorAt(format.Background),
+                Highlight = ColorAt(format.Highlight),
+                FontFamily = font == basisFont ? null : family,
+                FontSize = size == basisSize ? null : Length.FromPoints(size / 2.0),
+                CharacterSpacing = format.Spacing == basis.Spacing ? null : Twips(format.Spacing),
+                HorizontalScaling = format.Scale != 0 ? format.Scale : null,
+                Position = format.Position != 0 ? Length.FromPoints(format.Position / 2.0) : null,
+                Kerning = format.Kerning > 0 ? Length.FromPoints(format.Kerning / 2.0) : null,
+                Border = format.Border is { Style: not BorderStyle.None } relativeBorder ? BorderOf(relativeBorder) : null,
+            };
+        }
+
         return new TextRun(text)
         {
             Bold = format.Bold ? true : null,
@@ -1474,7 +1509,7 @@ internal sealed class RtfReader
         var format = _state.Para;
         var level = depth ?? (format.InTable ? Math.Clamp(format.Depth == 0 ? 1 : format.Depth, 1, MaxTableDepth) : 0);
         var target = Align(context, level);
-        var style = Style(format);
+        var style = NamedStyle(format);
         if (format.List > 0 && Definition(format.List) is { } definition)
         {
             target.AddListItem(definition, format.Level, new ListItem(new Paragraph(inlines) { Style = ItemStyle(style) }));
@@ -1491,7 +1526,8 @@ internal sealed class RtfReader
 
         if (inlines.Count > 0 && HeadingOf(format) is { } heading)
         {
-            target.Add(new Heading((HeadingLevel)heading, inlines) { Style = style });
+            // (a heading the outline level alone makes keeps its formatting as it is: no heading style of the file stands behind it)
+            target.Add(new Heading((HeadingLevel)heading, inlines) { Style = style.StyleName is null ? style : style with { StyleName = Heading.StyleNameFor((HeadingLevel)heading) } });
             context.ListIndent = null;
             return;
         }
@@ -1515,6 +1551,116 @@ internal sealed class RtfReader
     }
 
     private static ParagraphStyle ItemStyle(ParagraphStyle style) => style with { LeftIndent = null, FirstLineIndent = null };
+
+    /// <summary>
+    /// The style id a paragraph style of the style sheet takes in the model, as Word gives one: "heading 1" to "heading 6"
+    /// are the heading styles; any other name keeps its letters and digits ("Body Text 2" is BodyText2). Null for Normal
+    /// (\s0, or a style named so), for a number the style sheet does not have, and for a name with no letter or digit.
+    /// </summary>
+    private string? StyleIdOf(int number)
+    {
+        if (!_styles.TryGetValue(number, out var entry) || number == 0)
+        {
+            return null;
+        }
+
+        if (HeadingNumber(entry.Name) is { } level)
+        {
+            return Heading.StyleNameFor((HeadingLevel)level);
+        }
+
+        var id = new StringBuilder(entry.Name.Length);
+        foreach (var character in entry.Name)
+        {
+            if (char.IsLetterOrDigit(character))
+            {
+                id.Append(character);
+            }
+        }
+
+        return id.Length == 0 || id.ToString() == "Normal" ? null : id.ToString();
+    }
+
+    private static int? HeadingNumber(string name)
+        => name.StartsWith("heading ", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(name.AsSpan(8), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 6
+            ? number
+            : null;
+
+    /// <summary>The formatting of the paragraph style `number` names, when it is one the model names (see StyleIdOf).</summary>
+    private (ParaFormat Para, CharFormat Char)? StyleFormatOf(int number)
+        => StyleIdOf(number) is not null && _styleFormats.TryGetValue(number, out var formats) ? formats : null;
+
+    /// <summary>
+    /// A paragraph's style: the paragraph style of the style sheet it names, and as its own formatting only what differs
+    /// from that style. A value that differs is written even where it is the default (left alignment, no indent), so it is
+    /// not taken from the style.
+    /// </summary>
+    private ParagraphStyle NamedStyle(ParaFormat format)
+    {
+        var style = Style(format);
+        if (StyleFormatOf(format.Style) is not { Para: var basis })
+        {
+            return style;
+        }
+
+        return style with
+        {
+            StyleName = StyleIdOf(format.Style),
+            Alignment = format.Alignment == basis.Alignment ? null : format.Alignment,
+            LeftIndent = format.Left == basis.Left ? null : Twips(format.Left),
+            RightIndent = format.Right == basis.Right ? null : Twips(format.Right),
+            FirstLineIndent = format.First == basis.First ? null : Twips(format.First),
+            SpaceBefore = format.Before == basis.Before ? null : Twips(Math.Max(0, format.Before)),
+            SpaceAfter = format.After == basis.After ? null : Twips(Math.Max(0, format.After)),
+            LineSpacing = format.Line == basis.Line && format.LineMultiple == basis.LineMultiple ? null : style.LineSpacing ?? LineSpacing.Multiple(1),
+            KeepWithNext = format.KeepNext == basis.KeepNext ? null : format.KeepNext,
+            KeepTogether = format.Keep == basis.Keep ? null : format.Keep,
+            PageBreakBefore = format.PageBreakBefore == basis.PageBreakBefore ? null : format.PageBreakBefore,
+            WidowControl = format.Widows == basis.Widows ? null : style.WidowControl,
+            TabStops = SameTabs(format.Tabs, basis.Tabs) ? null : format.Tabs,
+            Borders = format.Top == basis.Top && format.LeftBorder == basis.LeftBorder && format.Bottom == basis.Bottom && format.RightBorder == basis.RightBorder
+                ? null : style.Borders,
+            Background = format.Background == basis.Background ? null : ColorAt(format.Background),
+            RightToLeft = format.RightToLeft == basis.RightToLeft ? null : format.RightToLeft,
+        };
+    }
+
+    private static bool SameTabs(IReadOnlyList<TabStop>? a, IReadOnlyList<TabStop>? b)
+        => (a is null || a.Count == 0) ? (b is null || b.Count == 0) : b is not null && a.SequenceEqual(b);
+
+    /// <summary>The paragraph styles of the style sheet the model names, each with its whole formatting (Normal stays the default).</summary>
+    private List<ParagraphStyle> StyleSheetStyles()
+    {
+        var styles = new List<ParagraphStyle>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var number in _styles.Keys.Order())
+        {
+            if (StyleIdOf(number) is not { } id || !ids.Add(id) || !_styleFormats.TryGetValue(number, out var formats))
+            {
+                continue;
+            }
+
+            var run = MakeRun(string.Empty, formats.Char, relative: false);
+            styles.Add(Style(formats.Para with { Style = 0 }) with
+            {
+                StyleName = id,
+                Bold = run.Bold,
+                Italic = run.Italic,
+                UnderlineStyle = run.UnderlineStyle,
+                Strikethrough = run.Strikethrough,
+                AllCaps = run.AllCaps,
+                SmallCaps = run.SmallCaps,
+                Hidden = run.Hidden,
+                TextColor = run.Color,
+                FontFamily = run.FontFamily,
+                FontSize = run.FontSize,
+                CharacterSpacing = run.CharacterSpacing,
+            });
+        }
+
+        return styles;
+    }
 
     private int? HeadingOf(ParaFormat format)
     {
@@ -2309,6 +2455,7 @@ internal sealed class RtfReader
         var document = new PortableDocument(metadata, _sections)
         {
             Defaults = defaults,
+            Styles = StyleSheetStyles(),
             Numbering = [.. _definitions.Values],
         };
         return new ReadResult(document, _warnings);
