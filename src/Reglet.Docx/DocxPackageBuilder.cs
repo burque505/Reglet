@@ -1967,7 +1967,9 @@ internal static class DocxPackageBuilder
                 }
             }
 
-            if (!wroteContent)
+            // An item that only carries a nested list (ODT writes deeper levels so: a text:list-item holding a text:list) has
+            // no paragraph and no number of its own; an empty numbered paragraph after the nested list would be one more item.
+            if (!wroteContent && !(item.Blocks.Count > 0 && item.Blocks.All(block => block is ListBlock)))
             {
                 WriteParagraph(writer, ParagraphStyle.Default, Array.Empty<Inline>(), context, (ilvl, numId), compact: true);
             }
@@ -2689,8 +2691,15 @@ internal static class DocxPackageBuilder
             WriteParagraphShading(writer, background);
         }
 
+        // w:tabs needs at least one w:tab: an explicit empty list clears the stops it would inherit (from the source base,
+        // else from its named style), and with none to clear nothing is written.
+        var clearBasis = inheritedBase?.TabStops
+            ?? (string.IsNullOrEmpty(style.StyleName) || markContext is null
+                ? null
+                : markContext.Styles.FirstOrDefault(item => item.StyleName == style.StyleName)?.TabStops);
         if (style.TabStops is { } tabStops
-            && (inheritedBase is null || !ParagraphStyleResolver.SameTabStops(style.TabStops, inheritedBase.TabStops)))
+            && (inheritedBase is null || !ParagraphStyleResolver.SameTabStops(style.TabStops, inheritedBase.TabStops))
+            && (tabStops.Count > 0 || clearBasis?.Any(tab => !ContainsTabStopAt(tabStops, tab.Position)) == true))
         {
             writer.WriteStartElement("w", "tabs", DocxConstants.WordprocessingML);
             foreach (var tab in tabStops)
@@ -2702,7 +2711,7 @@ internal static class DocxPackageBuilder
                 writer.WriteEndElement();
             }
 
-            ClearInheritedTabStops(writer, tabStops, inheritedBase?.TabStops);
+            ClearInheritedTabStops(writer, tabStops, clearBasis);
             writer.WriteEndElement();
         }
 
