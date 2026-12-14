@@ -12,6 +12,8 @@ namespace Reglet;
 /// </summary>
 public static class DocxFlatOpc
 {
+    private static readonly DateTimeOffset FixedTimestamp = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     private static readonly XNamespace Pkg = "http://schemas.microsoft.com/office/2006/xmlPackage";
     private static readonly XNamespace ContentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
     private const string ContentTypesPart = "[Content_Types].xml";
@@ -266,6 +268,9 @@ public static class DocxFlatOpc
     private static void Add(ZipArchive zip, string name, byte[] data)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+
+        // A fixed time, as the other package writers: the same Flat OPC file always gives the same DOCX bytes.
+        entry.LastWriteTime = FixedTimestamp;
         using var stream = entry.Open();
         stream.Write(data);
     }

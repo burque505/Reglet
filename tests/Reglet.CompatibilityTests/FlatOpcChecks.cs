@@ -18,6 +18,7 @@ internal static class FlatOpcChecks
             RejectsWhatItCannotWrite();
             RejectsMalformedPackages();
             KeepsAuditCases();
+            ConvertsToTheSameBytes();
             Console.WriteLine("Flat OPC: all checks passed.");
             return 0;
         }
@@ -26,6 +27,20 @@ internal static class FlatOpcChecks
             Console.Error.WriteLine("Flat OPC: " + exception);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Flat OPC to DOCX stamps its zip entries with a fixed time, as the package writers do: the same file always gives
+    /// the same bytes (with the time of day, a conversion either side of a two-second step differed).
+    /// </summary>
+    private static void ConvertsToTheSameBytes()
+    {
+        var flat = Write(Sample(), DocumentFormat.FlatOpc);
+        using var docx = new MemoryStream();
+        DocxFlatOpc.ToDocx(new MemoryStream(flat), docx);
+        using var zip = new ZipArchive(new MemoryStream(docx.ToArray()), ZipArchiveMode.Read);
+        var stamped = zip.Entries.Where(entry => entry.LastWriteTime.Year != 1980).Select(entry => entry.FullName + " " + entry.LastWriteTime).ToList();
+        Require(zip.Entries.Count > 0 && stamped.Count == 0, "Every entry has the fixed time: " + string.Join(", ", stamped));
     }
 
     private static void Require(bool condition, string message)
