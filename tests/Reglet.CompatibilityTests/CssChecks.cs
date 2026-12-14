@@ -39,6 +39,7 @@ internal static class CssChecks
             DrawsMarginBoxes();
             RunsHeaders();
             NamesPages();
+            SizesPages();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
@@ -953,9 +954,49 @@ internal static class CssChecks
         var moved = Texts(Write($"<style>{Margined} @page n {{ @top-center {{ content: 'named' }} }}</style><div style='height: 100pt'></div><div style='break-inside: avoid'><p style='page: n; height: 60pt'>x</p></div>").Pdf);
         Require(moved.Count == 2 && moved[1].Contains("named", StringComparison.Ordinal) && !moved[0].Contains("named", StringComparison.Ordinal), string.Join(" | ", moved));
 
-        // A selector with size or margins is reported, not applied.
-        var (sized, result) = Write($"<style>{Margined} @page :first {{ size: A4; margin: 0 }}</style><p>x</p>");
-        Require(Page(sized).Image.Width == 200 && result.Warnings.Any(w => w.Message.Contains("with a selector", StringComparison.Ordinal)), "selector size reported");
+    }
+
+    private static void SizesPages()
+    {
+        const string Red = "background: #f00";
+        bool RedAt(byte[] pdf, int page, int x, int y) => Page(pdf, page).Is(x, y, 255, 0, 0);
+        int PageCount(byte[] pdf) => Texts(pdf).Count;
+
+        // :first has its own paper and top margin; each page holds the height of its own page area (140pt, then 120pt each).
+        var (first, firstResult) = Write($"<style>{Margined} @page :first {{ size: 300pt 200pt; margin-top: 20pt }}</style><div style='height: 300pt; {Red}'></div>");
+        var one = Page(first);
+        Require(one.Image.Width == 300 && one.Image.Height == 200 && Page(first, 2).Image.Width == 200, "paper per page");
+        Require(PageCount(first) == 3 && RedAt(first, 1, 45, 25) && !RedAt(first, 1, 45, 15) && RedAt(first, 1, 45, 155) && !RedAt(first, 1, 45, 165)
+            && RedAt(first, 2, 45, 45) && RedAt(first, 2, 45, 155) && !RedAt(first, 2, 45, 165) && RedAt(first, 3, 45, 75) && !RedAt(first, 3, 45, 85), "page areas of their own height");
+        Require(firstResult.Warnings.Any(w => w.Message.Contains("wider or narrower", StringComparison.Ordinal)), "another area width is reported");
+
+        // Mirrored margins: the flow keeps its width and moves to each page's left margin; nothing reported.
+        // The page background covers the whole paper all the same.
+        var (mirrored, mirroredResult) = Write($"<style>{Margined} @page :right {{ margin: 40pt 20pt 40pt 60pt }} @page :left {{ margin: 40pt 60pt 40pt 20pt }}"
+            + $" html {{ background: #00f }} .bar {{ height: 10pt; {Red} }}</style><div class='bar'></div><div class='bar' style='break-before: page'></div>");
+        Require(Page(mirrored).Is(5, 100, 0, 0, 255) && Page(mirrored).Is(195, 100, 0, 0, 255) && Page(mirrored, 2).Is(5, 100, 0, 0, 255) && Page(mirrored, 2).Is(195, 100, 0, 0, 255),
+            "background over the whole paper");
+        Require(RedAt(mirrored, 1, 62, 45) && RedAt(mirrored, 1, 178, 45) && !RedAt(mirrored, 1, 58, 45) && !RedAt(mirrored, 1, 182, 45), "right page: left margin 60pt");
+        Require(RedAt(mirrored, 2, 22, 45) && RedAt(mirrored, 2, 138, 45) && !RedAt(mirrored, 2, 18, 45) && !RedAt(mirrored, 2, 142, 45), "left page: left margin 20pt");
+        Require(!mirroredResult.Warnings.Any(w => w.Message.Contains("wider or narrower", StringComparison.Ordinal)), "same width, no warning");
+
+        // A named page has the paper of its rule, the page after it that of the rules without a name; the margin boxes follow the paper.
+        var named = Write($"<style>{Margined} @page wide {{ size: 300pt 150pt }} @page {{ @top-right-corner {{ content: ''; {Red} }} }} .w {{ page: wide }}</style>"
+            + "<p>one</p><p class='w'>two</p><p>three</p>").Pdf;
+        Require(PageCount(named) == 3 && Page(named, 2).Image.Width == 300 && Page(named, 2).Image.Height == 150 && Page(named, 3).Image.Width == 200, "named paper");
+        Require(RedAt(named, 1, 180, 20) && RedAt(named, 2, 280, 20) && !RedAt(named, 2, 180, 20) && RedAt(named, 3, 180, 20), "margin boxes on each paper");
+
+        // A float that reaches onto the next page keeps that page's paper: the named page starts after it.
+        var floated = Write($"<style>{Margined} @page wide {{ size: 300pt 150pt }} .w {{ page: wide }}</style>"
+            + $"<div style='float: left; width: 10pt; height: 200pt; {Red}'></div><p>one</p><p class='w'>two</p>").Pdf;
+        var floatedTexts = Texts(floated);
+        Require(floatedTexts.Count == 3 && Page(floated, 2).Image.Width == 200 && RedAt(floated, 2, 45, 45) && floatedTexts[2].Contains("two", StringComparison.Ordinal)
+            && Page(floated, 3).Image.Width == 300, string.Join(" | ", floatedTexts));
+
+        // A fixed box keeps its place to the top of each page's area.
+        var fixedBox = Write($"<style>{Margined} @page :first {{ margin-top: 20pt }} .f {{ position: fixed; top: 0; left: 0; width: 10pt; height: 10pt; {Red} }}</style>"
+            + "<div class='f'></div><p>a</p><p style='break-before: page'>b</p>").Pdf;
+        Require(RedAt(fixedBox, 1, 45, 25) && !RedAt(fixedBox, 1, 45, 45) && RedAt(fixedBox, 2, 45, 45) && !RedAt(fixedBox, 2, 45, 25), "fixed box on pages with other margins");
     }
 
     private static void ResistsHostileMarginBoxes()

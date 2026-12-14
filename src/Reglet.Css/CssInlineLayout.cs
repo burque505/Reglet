@@ -106,7 +106,7 @@ internal sealed class CssLine
 }
 
 /// <summary>Breaks the inline content of a block into lines (CSS 2.1 §9.4.2, §10.8, §16).</summary>
-internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
+internal sealed class CssInlineLayout(CssFonts fonts, Func<double> pageHeight)
 {
     private const double BulletSize = 0.35;
 
@@ -440,7 +440,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                     atoms.Add(new CssAtom { Kind = CssAtomKind.Anchor, Style = anchor.Style, Span = anchor.Span, Text = anchor.Name, Set = anchor.Set });
                     break;
                 case CssImageInline image:
-                    var (imageWidth, imageHeight) = CssImageSize.Resolve(image.Image, image.Style, width, pageHeight);
+                    var (imageWidth, imageHeight) = CssImageSize.Resolve(image.Image, image.Style, width, pageHeight());
                     atoms.Add(new CssAtom
                     {
                         Kind = CssAtomKind.Image,

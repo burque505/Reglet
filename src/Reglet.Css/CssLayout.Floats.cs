@@ -165,7 +165,7 @@ internal sealed partial class CssLayout
         var edges = EdgesOf(style, containingWidth);
         if (box.Image is { } image)
         {
-            return CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Width + edges.Horizontal + edges.Margins;
+            return CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Width + edges.Horizontal + edges.Margins;
         }
 
         if (!style.Width.IsAuto && !style.Width.IsNone)
@@ -253,7 +253,7 @@ internal sealed partial class CssLayout
         var style = box.Style;
         if (box.Image is { } image)
         {
-            return CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Height;
+            return CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Height;
         }
 
         var height = style.Height.Kind == CssLengthKind.Points
@@ -310,7 +310,7 @@ internal sealed partial class CssLayout
         double height;
         if (box.Image is { } image)
         {
-            height = CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Height;
+            height = CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Height;
             var page = Page(contentTop);
             if (!style.Hidden)
             {
@@ -376,7 +376,7 @@ internal sealed partial class CssLayout
     {
         var style = box.Style;
         var edges = EdgesOf(style, width);
-        var contentWidth = box.Image is { } image ? CssImageSize.Resolve(image, style, width, _pageHeight).Width : ShrinkWidth(box, width, edges);
+        var contentWidth = box.Image is { } image ? CssImageSize.Resolve(image, style, width, PageHeight(Page(_y))).Width : ShrinkWidth(box, width, edges);
         var outerWidth = contentWidth + edges.Horizontal + edges.Margins;
         var outerHeight = ContentHeight(box, contentWidth, width, edges) + edges.Vertical + edges.MarginTop + edges.MarginBottom;
         var onLeft = style.Float == "left";
@@ -391,7 +391,7 @@ internal sealed partial class CssLayout
         double x;
         while (true)
         {
-            if (outerHeight <= _pageHeight && Page(y) != EndPage(y + outerHeight) && !AtPageStart(y))
+            if (FitsNextPage(outerHeight, y) && Page(y) != EndPage(y + outerHeight) && !AtPageStart(y))
             {
                 y = NextPageStart(y);
                 continue;
@@ -544,7 +544,7 @@ internal sealed partial class CssLayout
                 line.Top = line.Bottom = 0;
             }
 
-            if (line.Height <= _pageHeight && Page(y) != EndPage(y + line.Height) && !AtPageStart(y))
+            if (FitsNextPage(line.Height, y) && Page(y) != EndPage(y + line.Height) && !AtPageStart(y))
             {
                 index = save;
                 y = NextPageStart(y);

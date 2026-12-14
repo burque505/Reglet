@@ -6,7 +6,7 @@ internal readonly record struct CssOperation(int Page, Action<PdfPageRenderer, P
 
 /// <summary>
 /// The block layout of step 10a (CSS 2.1 §8, §9.4.1, §10.3.3, §10.6.3, §13.3): boxes stacked in one flow whose y runs
-/// through the pages, each page holding <see cref="_pageHeight"/> of it. Margins collapse (siblings, parent and first or
+/// through the pages, each page holding the height of its page area (step 11c: per page, from its <c>@page</c> rules). Margins collapse (siblings, parent and first or
 /// last child, empty boxes); a margin that reaches over a page break is cut there; forced breaks, <c>break-inside: avoid</c>,
 /// orphans and widows move content to the next page. Backgrounds and borders are drawn on every page a box covers,
 /// its top border on the first and its bottom border on the last.
@@ -17,9 +17,10 @@ internal sealed partial class CssLayout
 
     private readonly CssFonts _fonts;
     private readonly CssInlineLayout _inline;
-    private readonly double _pageHeight;
-    private readonly double _top;
-    private readonly double _paperHeight;
+    private readonly Func<int, string?, CssPageBox> _pageBox;
+    // The pages laid out so far: where each starts in the flow and its paper. Only added, or the last one replaced when
+    // a named box starts it (the pages after it are then dropped and come again with the new name).
+    private readonly List<(double Start, CssPageBox Box)> _pages = [];
     private readonly Action<string> _warn;
     private readonly CancellationToken _cancellationToken;
     // CSS 2.1 Appendix E without positioned boxes: the page background, then the backgrounds and borders of all blocks
@@ -44,19 +45,16 @@ internal sealed partial class CssLayout
     private int _cellDepth;
 
     /// <param name="fonts">The fonts.</param>
-    /// <param name="pageHeight">The height of the page area (the paper less its top and bottom margins).</param>
-    /// <param name="top">The top margin of the page.</param>
-    /// <param name="paperHeight">The height of the paper.</param>
+    /// <param name="pageBox">The paper and margins of the page at an index with a name.</param>
     /// <param name="warn">Collects the warnings.</param>
     /// <param name="cancellationToken">Cancels the layout.</param>
-    public CssLayout(CssFonts fonts, double pageHeight, double top, double paperHeight, Action<string> warn, CancellationToken cancellationToken)
+    public CssLayout(CssFonts fonts, Func<int, string?, CssPageBox> pageBox, Action<string> warn, CancellationToken cancellationToken)
     {
         _fonts = fonts;
-        _inline = new CssInlineLayout(fonts, pageHeight);
+        _pageBox = pageBox;
+        _pages.Add((0, pageBox(0, null)));
+        _inline = new CssInlineLayout(fonts, () => PageHeight(Page(_y)));
         _sizing = new CssTableSizing(_inline);
-        _pageHeight = pageHeight;
-        _top = top;
-        _paperHeight = paperHeight;
         _warn = warn;
         _cancellationToken = cancellationToken;
     }
@@ -69,8 +67,8 @@ internal sealed partial class CssLayout
     /// <summary>The string-set assignments with their page and y on the paper.</summary>
     public IEnumerable<(int Page, double Y, CssStringSet Set)> Strings => _bookmarks.Where(place => place.Set is not null).Select(place => (place.Page, place.Y, place.Set!));
 
-    /// <summary>The top of the page area on the paper: an assignment there stands at the start of its page.</summary>
-    public double PageAreaTop => _top;
+    /// <summary>The paper and margins of a laid out page.</summary>
+    public CssPageBox PageBox(int page) => PageAt(page).Box;
 
     public int PageCount => _lastPage + 1;
 
@@ -93,10 +91,12 @@ internal sealed partial class CssLayout
 
     /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
     private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside,
-        int Floats, Container? Container, int Pending, int Fixed, int PageNames, (int Page, string? Name) LastName, string? FlowName);
+        int Floats, Container? Container, int Pending, int Fixed, int PageNames, (int Page, string? Name) LastName, string? FlowName,
+        int CurrentPage, (double Start, CssPageBox Box) Current);
 
     private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count,
-        _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count, _pageNames.Count, _pageNames.Count > 0 ? _pageNames[^1] : default, _flowName);
+        _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count, _pageNames.Count, _pageNames.Count > 0 ? _pageNames[^1] : default, _flowName,
+        Page(_y), PageAt(Page(_y)));
 
     private void Restore(Snapshot snapshot)
     {
@@ -119,6 +119,12 @@ internal sealed partial class CssLayout
         }
 
         _flowName = snapshot.FlowName;
+        // Only the page being filled can have been named since; the pages after it come again with the restored name.
+        if (snapshot.CurrentPage < _pages.Count)
+        {
+            _pages.RemoveRange(snapshot.CurrentPage + 1, _pages.Count - snapshot.CurrentPage - 1);
+            _pages[snapshot.CurrentPage] = snapshot.Current;
+        }
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
@@ -137,7 +143,7 @@ internal sealed partial class CssLayout
         Use(EndPage(_y));
 
         // Boxes positioned against the first page, then those fixed on every page.
-        PopContainer(initial, (left, 0, width, _pageHeight));
+        PopContainer(initial, (left, 0, width, PageHeight(0)));
         LayoutFixed();
     }
 
@@ -171,7 +177,7 @@ internal sealed partial class CssLayout
     /// The page name a box starts with (css-page-3 §7.1): its own, else that of its first child in the flow (a top caption
     /// of a table), so a wrapper with padding around a named first child does not stay behind on the page before.
     /// </summary>
-    private static string? StartName(CssBlock box)
+    internal static string? StartName(CssBlock box)
     {
         for (var current = box; current is not null;)
         {
@@ -199,6 +205,13 @@ internal sealed partial class CssLayout
         }
 
         ForcedBreak();
+
+        // A float or absolute box from before may already reach onto the next page: the named page starts after it.
+        while (_y > Epsilon && Page(_y) <= _lastPage)
+        {
+            _y = NextPageStart(_y);
+        }
+
         _flowName = name;
         var page = Page(_y);
         if (_pageNames.Count > 0 && _pageNames[^1].Page >= page)
@@ -208,6 +221,13 @@ internal sealed partial class CssLayout
         else
         {
             _pageNames.Add((page, name));
+        }
+
+        // The page takes the paper of its name; the pages after it, looked at ahead, come again.
+        if (EnsurePage(page) < _pages.Count)
+        {
+            _pages.RemoveRange(page + 1, _pages.Count - page - 1);
+            _pages[page] = (_pages[page].Start, _pageBox(page, name));
         }
     }
 
@@ -233,25 +253,92 @@ internal sealed partial class CssLayout
         {
             foreach (var set in box.Strings ?? [])
             {
-                _bookmarks.Add((page, set.Name, startsPage ?? AtPageStart(top) ? _top : PaperY(top, page), set));
+                _bookmarks.Add((page, set.Name, startsPage ?? AtPageStart(top) ? PageBox(page).Top : PaperY(top, page), set));
             }
         }
     }
 
-    private int Page(double y) => Math.Max(0, (int)Math.Floor((y + Epsilon) / _pageHeight));
+    /// <summary>
+    /// The index of a page, its pages before it laid out (with the name of the pages being filled) when they are not yet.
+    /// Beyond the page limit no page is kept: those after it repeat the last one, and placing anything there fails (<see cref="Use"/>).
+    /// </summary>
+    private int EnsurePage(int page)
+    {
+        while (_pages.Count <= page && _pages.Count <= ResourceLimits.Default.MaxPages)
+        {
+            var (start, box) = _pages[^1];
+            _pages.Add((start + box.AreaHeight, _pageBox(_pages.Count, _flowName)));
+        }
+
+        return page;
+    }
+
+    private (double Start, CssPageBox Box) PageAt(int page)
+    {
+        if (EnsurePage(page) < _pages.Count)
+        {
+            return _pages[page];
+        }
+
+        var (start, box) = _pages[^1];
+        return (start + (page - _pages.Count + 1) * box.AreaHeight, box);
+    }
+
+    private double PageStart(int page) => PageAt(page).Start;
+
+    private double PageHeight(int page) => PageAt(page).Box.AreaHeight;
+
+    /// <summary>The page a flow position is on: the last one starting at or before it.</summary>
+    private int Page(double y)
+    {
+        if (!(y + Epsilon >= 0))
+        {
+            return 0;
+        }
+
+        while (_pages.Count <= ResourceLimits.Default.MaxPages && _pages[^1].Start + _pages[^1].Box.AreaHeight <= y + Epsilon)
+        {
+            EnsurePage(_pages.Count);
+        }
+
+        var (lastStart, lastBox) = _pages[^1];
+        if (lastStart + lastBox.AreaHeight <= y + Epsilon)
+        {
+            return _pages.Count - 1 + (int)Math.Min(int.MaxValue / 2, Math.Floor((y + Epsilon - lastStart) / lastBox.AreaHeight));
+        }
+
+        var (low, high) = (0, _pages.Count - 1);
+        while (low < high)
+        {
+            var middle = (low + high + 1) / 2;
+            if (_pages[middle].Start <= y + Epsilon)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return low;
+    }
 
     /// <summary>The page an end position belongs to: one that falls on a page break ends the page before it.</summary>
-    private int EndPage(double y) => Math.Max(0, (int)Math.Ceiling((y - Epsilon) / _pageHeight) - 1);
+    private int EndPage(double y) => Page(y - 2 * Epsilon);
 
-    private bool AtPageStart(double y) => y - Page(y) * _pageHeight < Epsilon;
+    private bool AtPageStart(double y) => y - PageStart(Page(y)) < Epsilon;
 
-    private double NextPageStart(double y) => (Page(y) + 1) * _pageHeight;
+    private double NextPageStart(double y) => PageStart(Page(y) + 1);
+
+    /// <summary>Whether a height fits on the page after the one a flow position is on (where it moves to).</summary>
+    private bool FitsNextPage(double height, double y) => height <= PageHeight(Page(y) + 1);
 
     /// <summary>The height on the paper (from its top) of a flow position on its page.</summary>
-    private double PaperY(double y, int page) => _top + (y - page * _pageHeight);
+    private double PaperY(double y, int page) => PageBox(page).Top + (y - PageStart(page));
 
     /// <summary>The PDF y (from the bottom of the paper) of a flow position on its page.</summary>
-    private double PdfY(double y, int page) => _paperHeight - PaperY(y, page);
+    private double PdfY(double y, int page) => PageBox(page).Height - PaperY(y, page);
 
     private void Use(int page)
     {
@@ -311,7 +398,7 @@ internal sealed partial class CssLayout
     {
         var before = _y;
         var after = before + _positive + _negative;
-        var pageStart = Page(before) * _pageHeight;
+        var pageStart = PageStart(Page(before));
         if (after < pageStart)
         {
             after = pageStart;
@@ -390,7 +477,7 @@ internal sealed partial class CssLayout
         var paddingRight = style.Padding[1].Resolve(containingWidth);
         var paddingTop = style.Padding[0].Resolve(containingWidth);
         var paddingBottom = style.Padding[2].Resolve(containingWidth);
-        var frame = Horizontal(box, containingWidth, _pageHeight - borderTop - borderBottom - paddingTop - paddingBottom, borderLeft + borderRight + paddingLeft + paddingRight, out var marginLeft, out var contentWidth, out var imageHeight);
+        var frame = Horizontal(box, containingWidth, PageHeight(Page(_y)) - borderTop - borderBottom - paddingTop - paddingBottom, borderLeft + borderRight + paddingLeft + paddingRight, out var marginLeft, out var contentWidth, out var imageHeight);
         var borderBoxLeft = containingLeft + marginLeft;
         var contentLeft = borderBoxLeft + borderLeft + paddingLeft;
         var borderBoxWidth = contentWidth + borderLeft + borderRight + paddingLeft + paddingRight;
@@ -404,7 +491,7 @@ internal sealed partial class CssLayout
             // A replaced box does not break: it moves to the next page whole.
             Resolve();
             var total = borderTop + paddingTop + imageHeight + paddingBottom + borderBottom;
-            if (total <= _pageHeight && Page(_y) != EndPage(_y + total) && !AtPageStart(_y))
+            if (FitsNextPage(total, _y) && Page(_y) != EndPage(_y + total) && !AtPageStart(_y))
             {
                 _y = NextPageStart(_y);
             }
@@ -438,7 +525,7 @@ internal sealed partial class CssLayout
         BoxContent(box, contentLeft, contentWidth, imageHeight, hasTopEdge ? borderTop + paddingTop : 0);
         var bottom = Close(box, frame, hasTopEdge, borderTop + paddingTop, borderBottom + paddingBottom, containingWidth);
 
-        if (style.AvoidBreakInside && frame.Top is { } top && Page(top) != EndPage(bottom) && bottom - top <= _pageHeight && !AtPageStart(top))
+        if (style.AvoidBreakInside && frame.Top is { } top && Page(top) != EndPage(bottom) && FitsNextPage(bottom - top, top) && !AtPageStart(top))
         {
             // Laid out again from the top of the next page.
             Restore(start);
@@ -700,7 +787,7 @@ internal sealed partial class CssLayout
         while (i < lines.Count)
         {
             var height = lines[i].Height;
-            var moves = height <= _pageHeight && Page(y) != EndPage(y + height) && !AtPageStart(y);
+            var moves = FitsNextPage(height, y) && Page(y) != EndPage(y + height) && !AtPageStart(y);
 
             // A line that starts a page exactly where the one before ended is a break as well.
             var falls = !moves && i > firstOnPage && AtPageStart(y) && Page(y) > Page(positions[i - 1]);
@@ -813,7 +900,7 @@ internal sealed partial class CssLayout
         {
             if (atom.Kind == CssAtomKind.Anchor && (atom.Set is null || _repeating == 0))
             {
-                _bookmarks.Add((page, atom.Text, _paperHeight - pdfBaseline - line.Top, atom.Set));
+                _bookmarks.Add((page, atom.Text, PageBox(page).Height - pdfBaseline - line.Top, atom.Set));
             }
             else if (atom.Kind == CssAtomKind.Image && !atom.Style.Hidden)
             {
@@ -1047,8 +1134,8 @@ internal sealed partial class CssLayout
         for (var page = first; page <= last; page++)
         {
             Use(page);
-            var sliceTop = Math.Max(top, page * _pageHeight);
-            var sliceBottom = Math.Min(bottom, (page + 1) * _pageHeight);
+            var sliceTop = Math.Max(top, PageStart(page));
+            var sliceBottom = Math.Min(bottom, PageStart(page + 1));
             var (pdfTop, pdfBottom) = (PdfY(sliceTop, page), PdfY(sliceBottom, page));
             var whole = first == last;
             var radius = whole ? style.BorderRadius : 0;
@@ -1135,15 +1222,18 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>The background of the root or body element covers every page (CSS 2.1 §14.2, as a PDF converter prints backgrounds).</summary>
-    public void PaintCanvas(Color background, double paperWidth)
+    public void PaintCanvas(Color background)
     {
         var slot = new List<CssOperation>();
         for (var page = 0; page <= _lastPage; page++)
         {
+            // The whole paper, against the move of the page's drawings to its left margin.
+            var paper = PageBox(page);
+            var x = _pageLeft - paper.Left;
             slot.Add(new CssOperation(page, (renderer, _) =>
             {
                 renderer.BeginArtifact();
-                renderer.FillRectangle(0, 0, paperWidth, _paperHeight, background);
+                renderer.FillRectangle(x, 0, paper.Width, paper.Height, background);
                 renderer.EndArtifact();
             }));
         }

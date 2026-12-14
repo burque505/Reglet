@@ -21,8 +21,8 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
     /// <summary>The drawings of the margin boxes of every page.</summary>
     /// <param name="names">The name of each page.</param>
     /// <param name="strings">The string-set assignments with their page and y on the paper.</param>
-    /// <param name="areaTop">The top of the page area on the paper: an assignment there starts its page.</param>
-    public List<CssOperation> Draw(string?[] names, IEnumerable<(int Page, double Y, CssStringSet Set)> strings, double areaTop)
+    /// <param name="pageBox">The paper and margins of each page.</param>
+    public List<CssOperation> Draw(string?[] names, IEnumerable<(int Page, double Y, CssStringSet Set)> strings, Func<int, CssPageBox> pageBox)
     {
         var result = new List<CssOperation>();
         if (!setup.Rules.Any(rule => rule.Boxes.Count > 0))
@@ -33,10 +33,11 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         // Per page the assignments in document order; the entry value of a name is its last value on the pages before.
         var byPage = strings.ToLookup(item => item.Page);
         var entry = new Dictionary<string, string>(StringComparer.Ordinal);
-        var (width, height, top, right, bottom, left) = (setup.Width, setup.Height, setup.Top, setup.Right, setup.Bottom, setup.Left);
         for (var page = 0; page < names.Length; page++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var (width, height, top, right, bottom, left) = pageBox(page);
+            var areaTop = top;
             var onPage = byPage[page].OrderBy(item => item.Set.Order).ToList();
             var span = new Dictionary<string, (int First, int Last)>(StringComparer.Ordinal);
             for (var i = 0; i < onPage.Count; i++)
@@ -116,7 +117,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
             {
                 if (w > 0 && h > 0)
                 {
-                    foreach (var operation in LayOut(box, x, y, w, h))
+                    foreach (var operation in LayOut(box, x, y, w, h, height))
                     {
                         result.Add(operation with { Page = page });
                     }
@@ -529,7 +530,8 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         }
     }
 
-    private CssLayout NewLayout(double top) => new(fonts, 1_000_000, top, setup.Height, warn, cancellationToken);
+    private CssLayout NewLayout(double top, double paperHeight)
+        => new(fonts, (_, _) => new CssPageBox(1, paperHeight, top, 0, paperHeight - top - 1_000_000, 0), warn, cancellationToken);
 
     /// <summary>The min-content and max-content widths of a margin box with its margins, borders and padding.</summary>
     private (double Min, double Max) Intrinsic(Box box)
@@ -537,7 +539,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         var key = $"{box.Name}\n{box.Context}\n{box.Declarations}\n{box.Text}";
         if (!_intrinsic.TryGetValue(key, out var widths))
         {
-            widths = NewLayout(0).Intrinsic(Build(box).Box);
+            widths = NewLayout(0, 0).Intrinsic(Build(box).Box);
             _intrinsic[key] = widths;
         }
 
@@ -550,7 +552,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         var key = $"{box.Name}\n{box.Context}\n{box.Declarations}\n{box.Text}\n{width}";
         if (!_heights.TryGetValue(key, out var height))
         {
-            var layout = NewLayout(0);
+            var layout = NewLayout(0, 0);
             layout.Layout(Build(box).Root, 0, width);
             height = layout.Height;
             _heights[key] = height;
@@ -560,9 +562,9 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
     }
 
     /// <summary>The drawings of a margin box in its place: its height filled, its content aligned by <c>vertical-align</c>.</summary>
-    private List<CssOperation> LayOut(Box box, double x, double y, double width, double height)
+    private List<CssOperation> LayOut(Box box, double x, double y, double width, double height, double paperHeight)
     {
-        var key = $"{box.Name}\n{box.Context}\n{box.Declarations}\n{box.Text}\n{x},{y},{width},{height}";
+        var key = $"{box.Name}\n{box.Context}\n{box.Declarations}\n{box.Text}\n{x},{y},{width},{height},{paperHeight}";
         if (_laidOut.TryGetValue(key, out var known))
         {
             return known;
@@ -590,7 +592,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         style.BorderBox = false;
         style.Padding[0] = CssLength.Points(style.Padding[0].Resolve(width) + offset);
         style.Height = CssLength.Points(Math.Max(0, inner - offset));
-        var layout = NewLayout(y);
+        var layout = NewLayout(y, paperHeight);
         layout.Layout(root, x, width);
         var operations = layout.Operations.Select(operation => operation.Page == 0 ? operation with
         {

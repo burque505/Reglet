@@ -224,7 +224,7 @@ internal sealed partial class CssLayout
         double contentWidth;
         if (box.Image is { } image)
         {
-            contentWidth = CssImageSize.Resolve(image, style, block.Width, _pageHeight).Width;
+            contentWidth = CssImageSize.Resolve(image, style, block.Width, PageHeight(Page(_y))).Width;
         }
         else if (style.Width.IsAuto && !left.IsAuto && !right.IsAuto)
         {
@@ -309,7 +309,7 @@ internal sealed partial class CssLayout
         for (var i = 0; i < _fixed.Pending.Count; i++)
         {
             var (box, x, y, stack) = _fixed.Pending[i];
-            LayoutAbsolute(box, (_pageLeft, 0, _pageWidth, _pageHeight), x, y - Page(y) * _pageHeight, stack, 0);
+            LayoutAbsolute(box, (_pageLeft, 0, _pageWidth, PageHeight(0)), x, y - PageStart(Page(y)), stack, 0);
         }
 
         _lastPage = lastPage;
@@ -321,20 +321,33 @@ internal sealed partial class CssLayout
             {
                 result.Add(operation);
 
-                // The copies are pagination artifacts: the box's content is tagged once, on the first page.
+                // The copies are pagination artifacts: the box's content is tagged once, on the first page. On a page with
+                // other paper they keep their place to the top of the page area.
                 var draw = operation.Draw;
-                var copy = operation with
-                {
-                    Draw = (renderer, images) =>
-                    {
-                        renderer.BeginArtifact();
-                        draw(renderer, images);
-                        renderer.EndArtifact();
-                    },
-                };
+                var areaTop = PageBox(0).Height - PageBox(0).Top;
                 for (var page = 1; page <= lastPage && copies < MaxFixedCopies; page++, copies++)
                 {
-                    result.Add(copy with { Page = page });
+                    var shift = PageBox(page).Height - PageBox(page).Top - areaTop;
+                    result.Add(operation with
+                    {
+                        Page = page,
+                        Draw = (renderer, images) =>
+                        {
+                            renderer.BeginArtifact();
+                            if (shift != 0)
+                            {
+                                renderer.BeginTranslation(0, shift);
+                            }
+
+                            draw(renderer, images);
+                            if (shift != 0)
+                            {
+                                renderer.EndTranslation();
+                            }
+
+                            renderer.EndArtifact();
+                        },
+                    });
                 }
             }
 
@@ -441,8 +454,8 @@ internal sealed partial class CssLayout
             // The clip's padding box on this page, moved with its own box.
             var area = _clips[c];
             var page = operation.Page;
-            var top = Math.Max(area.Box.Top, page * _pageHeight);
-            var bottom = Math.Min(area.Box.Bottom, (page + 1) * _pageHeight);
+            var top = Math.Max(area.Box.Top, PageStart(page));
+            var bottom = Math.Min(area.Box.Bottom, PageStart(page + 1));
             var rect = (Left: area.Box.Left + dx[area.Stack], Bottom: PdfY(Math.Max(top, bottom), page) - dy[area.Stack],
                 Right: area.Box.Left + area.Box.Width + dx[area.Stack], Top: PdfY(top, page) - dy[area.Stack]);
             clip = clip is { } known

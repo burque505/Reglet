@@ -25,6 +25,19 @@ h1 { string-set: chapter content() }
 @page { @top-center { content: string(chapter) } @bottom-right { content: counter(page) } }
 ```
 
+### Page size and margins per page in HTML to PDF
+
+An `@page` rule with a selector now gives its pages their own `size` and margins: `@page :first`, `:left`, `:right`
+and named pages (`@page wide { size: A4 landscape }` with `page: wide` on an element), by specificity and then in
+document order. Each page holds the height of its own page area, so a first page with a taller top margin holds less;
+mirrored margins for binding move the flow to each page's left margin. The flow keeps the width of the first page's
+area: a page whose area is wider or narrower gets that width and a warning.
+
+```css
+@page :right { margin: 20mm 15mm 20mm 25mm }
+@page :left { margin: 20mm 25mm 20mm 15mm }
+```
+
 ### Fixes
 
 - PDF/A (and now PDF/UA) with fonts only for named families no longer fails at every page start: the footnote font is

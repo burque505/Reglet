@@ -72,30 +72,50 @@ public sealed class HtmlPdfWriter
         var root = Normalize(HtmlParser.Parse(html));
         HtmlStylesheet.Apply(root, message => warn(message.Replace("HTML: ", "HTML to PDF: ", StringComparison.Ordinal)), cancellationToken);
         var setup = CssPage.Read(root, options.PageSize, options.Margins, warn);
-        var (paperWidth, paperHeight, top, right, bottom, left) = (setup.Width, setup.Height, setup.Top, setup.Right, setup.Bottom, setup.Left);
 
         var canvas = new PdfCanvas(options.Pdf);
         var fonts = new CssFonts(canvas, options.Pdf.FontCollection);
         var builder = new CssBoxBuilder(warn, cancellationToken);
         var boxes = builder.Build(root);
-        var layout = new CssLayout(fonts, paperHeight - top - bottom, top, paperHeight, warn, cancellationToken);
-        layout.Layout(boxes, left, paperWidth - left - right);
+        var layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
+
+        // shortcut: the flow has the width of the first page's area, placed at each page's left margin; a page whose area is
+        // wider or narrower gets it too (another width would mean laying the flow out again from that page on).
+        var first = setup.Box(0, CssLayout.StartName(boxes));
+        layout.Layout(boxes, first.Left, first.AreaWidth);
         if ((builder.RootStyle?.Background ?? builder.BodyStyle?.Background) is { } background)
         {
-            layout.PaintCanvas(background, paperWidth);
+            layout.PaintCanvas(background);
         }
 
         // The language of the document (the tagged PDF's /Lang) from <html lang>.
         var language = root.Children.FirstOrDefault(child => child.Name == "html")?.Attribute("lang")?.Trim();
         canvas.Metadata = new DocumentMetadata { Title = Title(root), Language = string.IsNullOrEmpty(language) ? null : language };
-        var size = new PageSize(Length.FromPoints(paperWidth), Length.FromPoints(paperHeight));
         var pages = new List<PdfCanvasPage>();
+        var shifts = new double[layout.PageCount];
         for (var i = 0; i < layout.PageCount; i++)
         {
-            pages.Add(canvas.AddPage(size));
+            var paper = layout.PageBox(i);
+            pages.Add(canvas.AddPage(new PageSize(Length.FromPoints(paper.Width), Length.FromPoints(paper.Height))));
+            shifts[i] = paper.Left - first.Left;
+            if (Math.Abs(paper.AreaWidth - first.AreaWidth) > 0.01)
+            {
+                warn("HTML to PDF: a page whose area is wider or narrower than the first page's is laid out at the width of the first page.");
+            }
         }
 
-        foreach (var operation in layout.Operations.Concat(new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames(), layout.Strings, layout.PageAreaTop)))
+        foreach (var operation in layout.Operations)
+        {
+            var shift = shifts[operation.Page];
+            pages[operation.Page].Draw(shift == 0 ? operation.Draw : (renderer, images) =>
+            {
+                renderer.BeginTranslation(shift, 0);
+                operation.Draw(renderer, images);
+                renderer.EndTranslation();
+            });
+        }
+
+        foreach (var operation in new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames(), layout.Strings, layout.PageBox))
         {
             pages[operation.Page].Draw(operation.Draw);
         }
