@@ -2280,7 +2280,7 @@ internal static class OdtContentWriter
                     writer.WriteAttributeString(
                         "text", "date-value", OdtNamespaces.Text,
                         dateValue.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture));
-                    writer.WriteString(dateValue.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    writer.WriteString(DatePicture.Format(dateValue, dateField.Format));
                     writer.WriteEndElement();
                     break;
                 case DocPropertyField docProperty:
@@ -2322,6 +2322,11 @@ internal static class OdtContentWriter
                     writer.WriteStartElement("text", "bookmark-ref", OdtNamespaces.Text);
                     writer.WriteAttributeString("text", "ref-name", OdtNamespaces.Text, pageRef.BookmarkName);
                     writer.WriteAttributeString("text", "reference-format", OdtNamespaces.Text, "page");
+                    if (pageRef.Result is { } shownPage)
+                    {
+                        writer.WriteString(XmlText.Clean(shownPage, xmlBehavior));
+                    }
+
                     writer.WriteEndElement();
                     break;
                 case Field field:

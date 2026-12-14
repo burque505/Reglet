@@ -359,6 +359,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new DateField(DateTimeOffset? value = null)` — Creates a date field.
 - `DateTimeOffset? Value { get; }` — The value of the field; `null` means the current date.
+- `string? Format { get; init; }` — How the date is shown, as a Word date picture (`M/d/yy`, `MMMM d, yyyy`, `dddd`, `h:mm am/pm`; text in single quotes). Null: `yyyy-MM-dd`, and an application that updates the field shows its own default.
 
 #### Diagram
 
@@ -1202,6 +1203,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new PageRefField(string bookmarkName)` — Creates a page reference field.
 - `string BookmarkName { get; }` — Name of the referenced bookmark.
+- `string? Result { get; init; }` — The page number the source document showed (the field's cached result), kept until the application updates the field. Null: no cached result.
 
 #### PageSize
 
@@ -1624,6 +1626,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new TableOfContents()`
 - `string? Title { get; init; }` — Optional title above the entries.
+- `IReadOnlyList<Paragraph>? Entries { get; init; }` — The entries as the source document showed them (the field's last result: entry text, page numbers, links to the headings). Null: a writer makes the entries from the headings.
 - `int MaxLevel { get; init; }` — Deepest heading level that appears (1–6; default 3).
 
 #### TableOfFigures

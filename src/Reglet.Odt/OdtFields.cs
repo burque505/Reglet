@@ -4,7 +4,7 @@ namespace Reglet;
 
 /// <summary>
 /// general fields that ODF can express (OF-C02): <c>SEQ</c> → <c>text:sequence</c>,
-/// <c>REF</c> → <c>text:bookmark-ref</c> (text), <c>TITLE</c>/<c>SUBJECT</c>/<c>AUTHOR</c>/
+/// <c>REF</c> → <c>text:bookmark-ref</c> (text, paragraph number, above/below), <c>TITLE</c>/<c>SUBJECT</c>/<c>AUTHOR</c>/
 /// <c>KEYWORDS</c>/<c>FILENAME</c> → the document information fields, <c>PAGE</c>/<c>NUMPAGES</c>
 /// → page number and count. Other fields (<c>IF</c>, <c>MERGEFIELD</c>, …) and switches ODF
 /// cannot express keep only their result as text; the writer reports that.
@@ -13,6 +13,15 @@ internal static class OdtFields
 {
     /// <summary>An ODF field element: local name in the text namespace, attributes, sequence name.</summary>
     internal sealed record Mapping(string LocalName, IReadOnlyList<(XNamespace Namespace, string Prefix, string Name, string Value)> Attributes, string? Sequence = null);
+
+    /// <summary>
+    /// The REF switches ODF expresses as a reference format: the paragraph number in relative
+    /// context (\r), without its superior levels (\n), in full context (\w), and above/below (\p).
+    /// </summary>
+    private static readonly (string Switch, string Format)[] ReferenceFormats =
+    [
+        ("\\r", "number"), ("\\n", "number-no-superior"), ("\\w", "number-all-superior"), ("\\p", "direction"),
+    ];
 
     private static readonly XNamespace Text = OdtNamespaces.Text;
     private static readonly XNamespace Style = OdtNamespaces.Style;
@@ -71,9 +80,20 @@ internal static class OdtFields
             };
         }
 
-        if (command == "REF" && tokens.Count >= 2 && tokens.Skip(2).All(token => token == "\\h"))
+        if (command == "REF" && tokens.Count >= 2)
         {
-            return new Mapping("bookmark-ref", [(Text, "text", "reference-format", "text"), (Text, "text", "ref-name", tokens[1])]);
+            // At most one switch that names what is shown (the paragraph number, above/below); \h is the link.
+            var shown = tokens.Skip(2).Where(token => token != "\\h").ToList();
+            var referenceFormat = shown switch
+            {
+                [] => "text",
+                [var only] => ReferenceFormats.FirstOrDefault(pair => pair.Switch == only).Format,
+                _ => null,
+            };
+            if (referenceFormat is not null)
+            {
+                return new Mapping("bookmark-ref", [(Text, "text", "reference-format", referenceFormat), (Text, "text", "ref-name", tokens[1])]);
+            }
         }
 
         if (command == "SEQ" && tokens.Count >= 2 && IsSequenceName(tokens[1]))
@@ -132,9 +152,17 @@ internal static class OdtFields
                     _ => "ARABIC",
                 };
                 return $"SEQ {name} \\* {picture}";
-            case "bookmark-ref" when element.Attribute(Text + "reference-format")?.Value == "text"
-                && element.Attribute(Text + "ref-name")?.Value is { Length: > 0 } reference:
-                return $"REF {reference} \\h";
+            case "bookmark-ref" when element.Attribute(Text + "ref-name")?.Value is { Length: > 0 } reference:
+                var format = element.Attribute(Text + "reference-format")?.Value;
+                if (format == "text")
+                {
+                    return $"REF {reference} \\h";
+                }
+
+                // (the page format is a PageRefField; chapter, caption and value have no Word switch)
+                return ReferenceFormats.FirstOrDefault(pair => pair.Format == format).Switch is { } option
+                    ? $"REF {reference} {option} \\h"
+                    : null;
             case "title":
                 return "TITLE";
             case "subject":

@@ -112,6 +112,8 @@ public sealed class OdtDocumentReader : IDocumentReader
         {
             Formats = new ParagraphFormatResolver(paragraphStyles, paragraphDefaults),
             Controls = OdtForms.ReadControls(content),
+            BookmarkNames = BookmarkNamesOf(content),
+            DatePictures = OdtDates.Read(content, styles),
             Comments = OdtComments.Read(content, message => Warn(warnings, message)),
             Revisions = OdtRevisions.Read(content),
             CellStyles = ReadCellStyles(content, styles, warnings),
@@ -929,11 +931,14 @@ public sealed class OdtDocumentReader : IDocumentReader
                 continue;
             }
 
-            var number = int.TryParse(
-                level.Attribute(Text + "level")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
-                && parsed is >= 1 and <= NumberingDefinition.MaxLevels
-                    ? parsed
-                    : 1;
+            var levelText = level.Attribute(Text + "level")?.Value;
+            var number = levelText is null ? 1 : int.TryParse(levelText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+            if (number is < 1 or > NumberingDefinition.MaxLevels)
+            {
+                // A level the model has no room for (LibreOffice writes ten) is left out; it must not replace level 1.
+                continue;
+            }
+
             var properties = level.Element(Style + "text-properties");
             var color = properties?.Attribute(Fo + "color")?.Value;
             var start = int.TryParse(
@@ -1814,10 +1819,27 @@ public sealed class OdtDocumentReader : IDocumentReader
             ? RunFormatOf(named)
             : RunFormatOf(context.ParagraphRunDefault);
 
-    private static ParagraphStyle ResolveParagraphStyleBase(XElement element, ReadContext context)
-        => element.Attribute(Text + "style-name")?.Value is { } name
-            ? ResolveParagraphStyle(name, context)
-            : context.ParagraphDefaults.ToStyle();
+    /// <summary>
+    /// The named style a paragraph's style stands for: the style itself when it is a named one, else the named style
+    /// its automatic style is made from (Word and LibreOffice give most paragraphs an automatic style, P1, whose
+    /// parent is the style the user chose). Null when neither is a named style the model keeps (Standard, say).
+    /// </summary>
+    private static string? NamedStyleOf(string? name, ReadContext context)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+
+        if (context.NamedStyleNames.Contains(name))
+        {
+            return name;
+        }
+
+        return context.ParagraphStyles.TryGetValue(name, out var link) && link.Parent is { } parent && context.NamedStyleNames.Contains(parent)
+            ? parent
+            : null;
+    }
 
     /// <summary>
     /// The paragraph formats of all styles along their <c>style:parent-style-name</c> chain over the
@@ -1976,15 +1998,14 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
             else if (inlines.Count > 0)
             {
-                var keepsReference = paragraphStyleName is not null
-                    && context.NamedStyleNames.Contains(paragraphStyleName);
+                var namedStyleName = NamedStyleOf(paragraphStyleName, context);
                 blocks.Add(new Paragraph(inlines)
                 {
-                    Style = keepsReference ? paragraphStyle with { StyleName = paragraphStyleName } : paragraphStyle,
+                    Style = namedStyleName is not null ? paragraphStyle with { StyleName = namedStyleName } : paragraphStyle,
                     // ADR-0011: the formatting of the named style is kept apart, so a later edit
                     // of the style reaches this paragraph and the writer writes a reference.
-                    SourceStyleBase = keepsReference
-                        ? WithoutBreak(ResolveParagraphStyleBase(element, context))
+                    SourceStyleBase = namedStyleName is not null
+                        ? WithoutBreak(ResolveParagraphStyle(namedStyleName, context))
                         : null,
                 });
             }
@@ -1994,6 +2015,23 @@ public sealed class OdtDocumentReader : IDocumentReader
         else if (element.Name == Text + "list")
         {
             blocks.Add(ReadList(context, element, listStyle));
+        }
+        else if (element.Name == Text + "table-of-content")
+        {
+            blocks.Add(ReadTableOfContents(context, element));
+        }
+        else if (element.Name == Text + "section")
+        {
+            // A section inside another one, a list or a table cell: its content in place (the page
+            // layout belongs to the outer section).
+            blocks.AddRange(ReadBlocks(context, element.Elements(), listStyle));
+        }
+        else if (element.Name.Namespace == Text && OtherIndexes.Contains(element.Name.LocalName))
+        {
+            // An index the model keeps no field for: its title and entries as the document showed them.
+            Warn(context.Warnings, $"ODT: the index 'text:{element.Name.LocalName}' is read as its entries; the index itself is not kept.");
+            var body = element.Element(Text + "index-body")?.Elements() ?? [];
+            blocks.AddRange(ReadBlocks(context, body.SelectMany(child => child.Name == Text + "index-title" ? child.Elements() : [child]), listStyle));
         }
         else if (element.Name == Table + "table")
         {
@@ -2007,6 +2045,129 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
         }
     }
+
+    /// <summary>
+    /// A table of contents: the levels its source names, its title and its entries as the document
+    /// showed them. The page number of an entry linked to a heading's bookmark becomes a page
+    /// reference to it, as Word writes its own entries, so an update keeps it right.
+    /// </summary>
+    private static TableOfContents ReadTableOfContents(ReadContext context, XElement toc)
+    {
+        var levels = toc.Element(Text + "table-of-content-source")?.Attribute(Text + "outline-level")?.Value;
+        var maxLevel = int.TryParse(levels, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+            ? Math.Clamp(level, 1, 6)
+            : 3;
+        var body = toc.Element(Text + "index-body");
+        if (body is null)
+        {
+            return new TableOfContents { MaxLevel = maxLevel };
+        }
+
+        // The title is in text:index-title, or (as Reglet writes it) a first paragraph in the
+        // contents heading style.
+        var titleElements = body.Elements(Text + "index-title").Elements().ToList();
+        var first = body.Elements().FirstOrDefault();
+        if (titleElements.Count == 0 && first?.Name == Text + "p"
+            && (NamedStyleOf(first.Attribute(Text + "style-name")?.Value, context) ?? first.Attribute(Text + "style-name")?.Value) is "TOCHeading" or "Contents_20_Heading" or "Contents Heading")
+        {
+            titleElements.Add(first);
+        }
+
+        var titleBlocks = new List<Block>();
+        foreach (var titleElement in titleElements)
+        {
+            ReadBlock(context, titleElement, titleBlocks);
+        }
+
+        var title = string.Join(" ", titleBlocks.OfType<Paragraph>().Select(paragraph => string.Concat(paragraph.Inlines.OfType<TextRun>().Select(run => run.Text)).Trim()).Where(text => text.Length > 0));
+        var entryBlocks = new List<Block>();
+        foreach (var entry in body.Elements().Where(element => element.Name != Text + "index-title" && !titleElements.Contains(element)))
+        {
+            ReadBlock(context, entry, entryBlocks);
+        }
+
+        var entries = entryBlocks.OfType<Paragraph>().Select(paragraph => WithPageReference(paragraph, context.BookmarkNames)).ToList();
+        return new TableOfContents
+        {
+            MaxLevel = maxLevel,
+            Title = title.Length > 0 ? title : null,
+            Entries = entries.Count > 0 ? entries : null,
+        };
+    }
+
+    /// <summary>
+    /// The entry with the page number after its last tab as a page reference to the bookmark its
+    /// link names; unchanged when the link names no bookmark of the document.
+    /// </summary>
+    private static Paragraph WithPageReference(Paragraph entry, IReadOnlySet<string> bookmarks)
+    {
+        var inlines = entry.Inlines.ToList();
+        for (var index = 0; index < inlines.Count; index++)
+        {
+            if (inlines[index] is Hyperlink { Target: ['#', .. var bookmark] } link
+                && bookmarks.Contains(bookmark)
+                && PageReferenceOf(link.Inlines, bookmark) is { } linked)
+            {
+                inlines[index] = new Hyperlink(link.Target, linked);
+                return new Paragraph(inlines) { Style = entry.Style, SourceStyleBase = entry.SourceStyleBase };
+            }
+        }
+
+        return entry;
+    }
+
+    /// <summary>The inlines with the text after the last tab as a page reference; null when that text is no page number.</summary>
+    private static List<Inline>? PageReferenceOf(IReadOnlyList<Inline> inlines, string bookmark)
+    {
+        var tabRun = -1;
+        for (var index = inlines.Count - 1; index >= 0 && tabRun < 0; index--)
+        {
+            if (inlines[index] is not TextRun run)
+            {
+                return null;
+            }
+
+            if (run.Text.Contains('\t'))
+            {
+                tabRun = index;
+            }
+        }
+
+        if (tabRun < 0)
+        {
+            return null;
+        }
+
+        var withTab = (TextRun)inlines[tabRun];
+        var cut = withTab.Text.LastIndexOf('\t') + 1;
+        var page = (withTab.Text[cut..] + string.Concat(inlines.Skip(tabRun + 1).Cast<TextRun>().Select(run => run.Text))).Trim();
+        // A page number is short and one word (1, iv, A-3).
+        if (page.Length is 0 or > 12 || page.Any(char.IsWhiteSpace))
+        {
+            return null;
+        }
+
+        var result = inlines.Take(tabRun).ToList();
+        result.Add(DocumentSearch.Copy(withTab, withTab.Text[..cut]));
+        result.Add(new PageRefField(bookmark) { Result = page });
+        return result;
+    }
+
+    /// <summary>The names of the bookmarks (points and starts) of <c>content.xml</c>.</summary>
+    private static HashSet<string> BookmarkNamesOf(XElement? content)
+        => content is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : content.Descendants()
+                .Where(element => element.Name == Text + "bookmark" || element.Name == Text + "bookmark-start")
+                .Select(element => element.Attribute(Text + "name")?.Value)
+                .OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The indexes other than the table of contents (ODF 1.3, 8.4 to 8.9).</summary>
+    private static readonly HashSet<string> OtherIndexes = new(StringComparer.Ordinal)
+    {
+        "illustration-index", "table-index", "object-index", "user-index", "alphabetical-index", "bibliography",
+    };
 
     private static readonly HashSet<XName> BasicShapes =
     [
@@ -2387,6 +2548,12 @@ public sealed class OdtDocumentReader : IDocumentReader
         /// a body paragraph keeps a reference only to one of them (ADR-0011).
         /// </summary>
         public IReadOnlySet<string> NamedStyleNames { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>The date styles of the package as Word date pictures, by style name.</summary>
+        public IReadOnlyDictionary<string, string> DatePictures { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>The bookmark names of <c>content.xml</c>: a table of contents entry linked to one gets a page reference.</summary>
+        public IReadOnlySet<string> BookmarkNames { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>The document font size, the last fallback for a numeric baseline shift.</summary>
         public Length DefaultFontSize { get; init; } = DocumentDefaults.Default.FontSize;
@@ -2801,7 +2968,8 @@ public sealed class OdtDocumentReader : IDocumentReader
     /// <summary>Whether an element of the body carries content (instead of, e.g., variable declarations).</summary>
     private static bool IsContent(XElement element)
         => element.Name == Text + "p" || element.Name == Text + "h" || element.Name == Text + "list"
-            || element.Name == Table + "table" || element.Name == DrawFrame;
+            || element.Name == Table + "table" || element.Name == DrawFrame || element.Name == Text + "table-of-content"
+            || (element.Name.Namespace == Text && OtherIndexes.Contains(element.Name.LocalName));
 
     /// <summary>Outline level of a heading (1–6); missing or invalid values yield 1.</summary>
     private static HeadingLevel OutlineLevel(XElement heading)
@@ -3163,7 +3331,12 @@ public sealed class OdtDocumentReader : IDocumentReader
                 else if (element.Name == Text + "date")
                 {
                     Flush(format);
-                    inlines.Add(new DateField(ParseDate(element.Attribute(Text + "date-value")?.Value)));
+                    inlines.Add(new DateField(ParseDate(element.Attribute(Text + "date-value")?.Value))
+                    {
+                        Format = element.Attribute(Style + "data-style-name")?.Value is { } dataStyle
+                            ? context.DatePictures.GetValueOrDefault(dataStyle)
+                            : null,
+                    });
                 }
                 else if (element.Name == Text + "user-defined")
                 {
@@ -3183,10 +3356,19 @@ public sealed class OdtDocumentReader : IDocumentReader
                     Flush(format);
                     inlines.Add(new Field(instruction, element.Value));
                 }
-                else if (element.Name == Text + "bookmark-ref")
+                else if (element.Name == Text + "bookmark-ref"
+                    && element.Attribute(Text + "reference-format")?.Value is null or "page")
                 {
                     Flush(format);
-                    inlines.Add(new PageRefField(element.Attribute(Text + "ref-name")?.Value ?? string.Empty));
+                    inlines.Add(new PageRefField(element.Attribute(Text + "ref-name")?.Value ?? string.Empty)
+                    {
+                        Result = element.Value.Length > 0 ? element.Value : null,
+                    });
+                }
+                else if (element.Name == Text + "bookmark-ref")
+                {
+                    // A reference format Word has no switch for (chapter, caption, value): its text is kept.
+                    AppendNodes(element.Nodes(), format, inheritedSize);
                 }
                 else if (element.Name.Namespace == Text && UnmappedFieldElements.Contains(element.Name.LocalName))
                 {

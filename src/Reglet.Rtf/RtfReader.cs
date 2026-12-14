@@ -2155,7 +2155,7 @@ internal sealed class RtfReader
                     // As the DOCX reader: the date of the reading; a picture switch keeps the field with its result.
                     return [new DateField()];
                 case "PAGEREF" when words.Count > 1:
-                    return [new PageRefField(words[1])];
+                    return [new PageRefField(words[1]) { Result = text.Length > 0 ? text : null }];
                 case "DOCPROPERTY" when words.Count > 1:
                     return [new DocPropertyField(words[1])];
                 case "DOCVARIABLE" when words.Count > 1:

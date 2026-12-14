@@ -1205,7 +1205,7 @@ internal sealed class PdfBlockRenderer
                     AppendInlines(builder, hyperlink.Inlines);
                     break;
                 case DateField dateField:
-                    builder.Append((dateField.Value ?? DateTimeOffset.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    builder.Append(DatePicture.Format(dateField.Value ?? DateTimeOffset.Now, dateField.Format));
                     break;
             }
         }
@@ -3112,7 +3112,7 @@ internal sealed class PdfBlockRenderer
             if (inline is DateField dateField)
             {
                 atoms.Add(FieldAtom(
-                    (dateField.Value ?? DateTimeOffset.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    DatePicture.Format(dateField.Value ?? DateTimeOffset.Now, dateField.Format),
                     headingSize,
                     paragraphStyle));
                 continue;

@@ -12,6 +12,12 @@ public sealed class TableOfContents : Block
     /// <summary>Optional title above the entries.</summary>
     public string? Title { get; init; }
 
+    /// <summary>
+    /// The entries as the source document showed them (the field's last result: entry text, page
+    /// numbers, links to the headings). Null: a writer makes the entries from the headings.
+    /// </summary>
+    public IReadOnlyList<Paragraph>? Entries { get; init; }
+
     /// <summary>Deepest heading level that appears (1–6; default 3).</summary>
     /// <exception cref="ArgumentOutOfRangeException">The level is outside 1–6.</exception>
     public int MaxLevel

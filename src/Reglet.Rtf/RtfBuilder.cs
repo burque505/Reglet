@@ -815,7 +815,10 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Field("NUMPAGES", "1", style);
                     break;
                 case DateField date:
-                    Field("DATE", (date.Value ?? DateTimeOffset.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), style);
+                    Field(
+                        DatePicture.Instruction(date),
+                        DatePicture.Format(date.Value ?? DateTimeOffset.Now, date.Format),
+                        style);
                     break;
                 case DocPropertyField property:
                     Field("DOCPROPERTY " + FieldArgument(property.Name), document.Metadata.CustomProperties?.GetValueOrDefault(property.Name), style);
@@ -824,7 +827,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Field("DOCVARIABLE " + FieldArgument(variable.Name), document.Metadata.Variables?.GetValueOrDefault(variable.Name), style);
                     break;
                 case PageRefField pageRef:
-                    Field("PAGEREF " + FieldArgument(pageRef.BookmarkName) + " \\h", "1", style);
+                    Field("PAGEREF " + FieldArgument(pageRef.BookmarkName) + " \\h", pageRef.Result ?? "1", style);
                     break;
                 case Field field:
                     Field(field.Instruction.Trim(), field.Result, style);
