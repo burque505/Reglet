@@ -1294,7 +1294,16 @@ internal sealed class PdfBlockRenderer
                 var hangingFont = _page.Fonts.GetFont(null, bold: hanging.Bold, italic: false);
                 var markerEnd = markerStart + hangingFont.Measure(hanging.Text, _defaults.FontSize.Points);
                 var minGap = _defaults.FontSize.Points * MinTabGapEm;
-                if (markerEnd + minGap > leftEdge + firstLineOffset)
+                if (hanging.Suffix == ListSuffix.Nothing)
+                {
+                    // The text follows the marker directly (Space: after the width of a space).
+                    firstLineOffset = markerEnd - leftEdge;
+                }
+                else if (hanging.Suffix == ListSuffix.Space)
+                {
+                    firstLineOffset = markerEnd + hangingFont.Measure(" ", _defaults.FontSize.Points) - leftEdge;
+                }
+                else if (markerEnd + minGap > leftEdge + firstLineOffset)
                 {
                     firstLineOffset = NextTab(null, _page.ContentLeft, markerEnd, minGap).X - leftEdge;
                 }
@@ -1687,11 +1696,12 @@ internal sealed class PdfBlockRenderer
     {
         // The level follows the actual nesting; NestingLevel can increase it.
         var level = Math.Max(list.NestingLevel, parentLevel + 1);
-        var markerX = _page.ContentLeft + (level * ListIndent) - ListHanging;
-        var contentIndent = level * ListIndent;
         using var spacing = _spacing.EnterList(list);
 
         var spec = _numbering.Level(list, level);
+
+        // The text starts at the level's indent (ListIndents), the marker at its first-line indent.
+        var contentIndent = ListIndents.Left(spec, Math.Clamp(level, 1, NumberingDefinition.MaxLevels) - 1);
 
         // OF-B02: a list continues the numbering of the same definition and level (the model
         // shares one definition per list style); a fresh definition starts at its level start.
@@ -1734,6 +1744,9 @@ internal sealed class PdfBlockRenderer
                 _listNumbers[counter] = number;
             }
 
+            // The marker stands where the item's first line starts: the paragraph's own indents over the level's.
+            var firstStyle = item.Blocks.FirstOrDefault() is Paragraph firstParagraph ? StyleOf(firstParagraph) : ParagraphStyle.Default;
+            var markerX = _page.ContentLeft + ListIndents.ItemLeft(spec, levelIndex, firstStyle) + ListIndents.ItemFirstLine(spec, firstStyle);
             ListMarker? marker = new ListMarker(
                 spec.Kind == ListKind.Number
                     ? ListNumbers.Label(definition, levelIndex, at => at == levelIndex
@@ -1742,7 +1755,8 @@ internal sealed class PdfBlockRenderer
                     : BulletOf(spec, level),
                 markerX,
                 spec.NumberColor,
-                spec.NumberBold);
+                spec.NumberBold || firstStyle.MarkBold == true,
+                spec.Suffix);
 
             for (var index = 0; index < item.Blocks.Count; index++)
             {
@@ -1751,8 +1765,10 @@ internal sealed class PdfBlockRenderer
                 switch (block)
                 {
                     case Paragraph paragraph:
+                        // (the numbered paragraph's first line starts with its marker, which stands at its first-line indent)
                         RenderParagraph(
-                            StyleOf(paragraph), paragraph.Inlines, headingSize: null, contentIndent, marker,
+                            marker is null ? StyleOf(paragraph) : StyleOf(paragraph) with { FirstLineIndent = null },
+                            paragraph.Inlines, headingSize: null, contentIndent, marker,
                             compact: _spacing.IsCompact(paragraph));
                         break;
                     case Heading heading:
@@ -4693,5 +4709,5 @@ internal sealed class PdfBlockRenderer
             ? image.Height + ((atom.Font.Metrics.LineHeightEm - atom.Font.Metrics.AscentEm) * atom.FontSize)
             : atom.Font.Metrics.LineHeightEm * atom.FontSize;
 
-    private sealed record ListMarker(string Text, double X, Color? Color = null, bool Bold = false);
+    private sealed record ListMarker(string Text, double X, Color? Color = null, bool Bold = false, ListSuffix Suffix = ListSuffix.Tab);
 }

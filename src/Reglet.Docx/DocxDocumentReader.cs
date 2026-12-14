@@ -107,6 +107,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             HeadingStyles = ReadHeadingStyles(stylesPart),
             TableStyles = ReadTableStyles(stylesPart),
             ParagraphDefaults = paragraphDefaults,
+            DefaultParagraphStyleId = DefaultStyleId(stylesPart, "paragraph", paragraphLinks),
             ParagraphStyleFormats = paragraphStyles,
             ParagraphStyleFormatsWithDefaults = WithParagraphDefaults(paragraphDefaults, paragraphStyles),
             ParagraphRunFormats = paragraphRunFormats,
@@ -176,6 +177,12 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         /// <summary>The paragraph defaults (<c>w:docDefaults/w:pPrDefault</c>), the root of the inheritance.</summary>
         public XElement? ParagraphDefaults { get; init; }
+
+        /// <summary>
+        /// The id of the default paragraph style (<c>w:default="1"</c>, usually Normal): a paragraph without
+        /// <c>w:pStyle</c> has its formatting, as in Word.
+        /// </summary>
+        public string? DefaultParagraphStyleId { get; init; }
 
         /// <summary>The effective paragraph formatting per style id (own properties over the inherited ones).</summary>
         public IReadOnlyDictionary<string, XElement?> ParagraphStyleFormats { get; init; } =
@@ -443,6 +450,26 @@ public sealed class DocxDocumentReader : IDocumentReader
                 Override(merged, own);
                 return merged;
             });
+    }
+
+    /// <summary>
+    /// The id of the default style of one kind (<c>w:default="1"</c>, ISO/IEC 29500-1 17.7.4.17), or null when the
+    /// document marks none or the marked style is not among <paramref name="links"/>. Several marked: the first one.
+    /// </summary>
+    private static string? DefaultStyleId(XElement? styles, string type, IReadOnlyDictionary<string, StyleLink> links)
+    {
+        foreach (var style in styles?.Elements(W + "style") ?? [])
+        {
+            if ((string?)style.Attribute(W + "type") == type
+                && (string?)style.Attribute(W + "default") is "1" or "true" or "on"
+                && (string?)style.Attribute(W + "styleId") is { Length: > 0 } id
+                && links.ContainsKey(id))
+            {
+                return id;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Linkage of a style: the parent style and its direct formatting.</summary>
@@ -1260,7 +1287,8 @@ public sealed class DocxDocumentReader : IDocumentReader
     private static void ParseParagraph(XElement p, BlockCollector blocks, IReadOnlyDictionary<string, NumberingDefinition> numbering, DocxResources resources, List<ReadWarning> warnings)
     {
         var pPr = p.Element(W + "pPr");
-        var styleName = pPr?.Element(W + "pStyle")?.Attribute(W + "val")?.Value;
+        // A paragraph without w:pStyle has the default paragraph style (usually Normal), as one that names it.
+        var styleName = pPr?.Element(W + "pStyle")?.Attribute(W + "val")?.Value ?? resources.DefaultParagraphStyleId;
         // The formatting of the referenced style counts for the paragraph; its own properties win.
         var effective = EffectiveParagraphProperties(pPr, styleName, resources);
         // ADR-0010: the run formatting of the paragraph style stays on the style, the runs carry
@@ -1295,9 +1323,10 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             var inlines = Merge(segments, warnings);
 
-            // A list item keeps the run formatting of its paragraph style; the list provides the
-            // indent, so the paragraph formatting of the style is not applied (unchanged).
-            var itemStyle = runFormat?.ApplyTo(ParagraphStyle.Default) ?? ParagraphStyle.Default;
+            // A list item keeps the formatting of its paragraph (style and own) with the run formatting of its style;
+            // its indent is the one Word lays it out with, stated against the level's (ItemStyle).
+            var itemStyle = ItemStyle(pPr, styleName, effective, list.Definition.Levels[Math.Min(list.Level, NumberingDefinition.MaxLevels - 1)], Math.Min(list.Level, NumberingDefinition.MaxLevels - 1), resources);
+            itemStyle = runFormat?.ApplyTo(itemStyle) ?? itemStyle;
             blocks.AddListItem(
                 list.Definition,
                 list.Level,
@@ -1443,6 +1472,38 @@ public sealed class DocxDocumentReader : IDocumentReader
         var merged = new XElement(inherited);
         Override(merged, pPr);
         return merged;
+    }
+
+    /// <summary>
+    /// The paragraph formatting of a list item. Its indent is the one Word lays the paragraph out with: the paragraph's
+    /// own <c>w:ind</c> over the numbering level's over the paragraph style's, attribute by attribute (ISO/IEC 29500-1,
+    /// 17.9.23). The model states it against the level's indent (<see cref="ListIndents"/>): the left indent as what the
+    /// item adds to the level's, the first-line indent only when it differs from the level's. Spacing that the style's
+    /// <c>w:contextualSpacing</c> takes away between list paragraphs is left to the writers' list spacing.
+    /// </summary>
+    private static ParagraphStyle ItemStyle(XElement? pPr, string? styleName, XElement? effective, NumberingLevel level, int index, DocxResources resources)
+    {
+        var style = ReadParagraphStyle(effective);
+        var inherited = styleName is null
+            ? resources.ParagraphDefaults
+            : resources.ParagraphStyleFormatsWithDefaults.GetValueOrDefault(styleName) ?? resources.ParagraphDefaults;
+        var (styleLeft, styleFirst) = IndentOf(inherited?.Element(W + "ind"));
+        var (ownLeft, ownFirst) = IndentOf(pPr?.Element(W + "ind"));
+        var left = ownLeft ?? level.LeftIndent?.Points ?? styleLeft ?? 0;
+        var first = ownFirst ?? level.FirstLineIndent?.Points ?? styleFirst ?? 0;
+        var added = left - ListIndents.Left(level, index);
+        style = style with
+        {
+            LeftIndent = Math.Abs(added) < 0.01 ? null : Length.FromPoints(added),
+            FirstLineIndent = Math.Abs(first - ListIndents.FirstLine(level)) < 0.01 ? null : Length.FromPoints(first),
+        };
+
+        if (effective?.Element(W + "contextualSpacing") is { } contextual && IsOn(contextual))
+        {
+            style = style with { SpaceBefore = null, SpaceAfter = null };
+        }
+
+        return style;
     }
 
     /// <summary>The style formatting with the paragraph defaults merged under it, resolved once per style.</summary>
@@ -3062,12 +3123,13 @@ public sealed class DocxDocumentReader : IDocumentReader
             } };
         }
 
-        // The paragraph mark: only its font and size are modelled (they set the height of an empty paragraph).
+        // The paragraph mark: its font and size (they set the height of an empty paragraph) and its weight (a list's
+        // number has it) are modelled.
         if (pPr.Element(W + "rPr") is { } markProperties
             && ReadTextRun(string.Empty, markProperties) is { } mark
-            && (mark.FontFamily is not null || mark.FontSize is not null))
+            && (mark.FontFamily is not null || mark.FontSize is not null || mark.Bold is not null))
         {
-            style = style with { MarkFontFamily = mark.FontFamily, MarkFontSize = mark.FontSize };
+            style = style with { MarkFontFamily = mark.FontFamily, MarkFontSize = mark.FontSize, MarkBold = mark.Bold };
         }
 
         if (pPr.Element(W + "spacing") is { } spacing)
@@ -3125,6 +3187,24 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
 
         return style;
+    }
+
+    /// <summary>
+    /// The left indent and the first-line indent (negative: hanging) a <c>w:ind</c> sets, in points; null for one it
+    /// does not set. A hanging indent wins over a first-line one (ISO/IEC 29500-1, 17.3.1.12).
+    /// </summary>
+    private static (double? Left, double? FirstLine) IndentOf(XElement? ind)
+    {
+        if (ind is null)
+        {
+            return (null, null);
+        }
+
+        double? left = TryPoints((ind.Attribute(W + "left") ?? ind.Attribute(W + "start"))?.Value, out var leftPoints) ? leftPoints : null;
+        double? firstLine = TryPoints(ind.Attribute(W + "hanging")?.Value, out var hanging) ? -hanging
+            : TryPoints(ind.Attribute(W + "firstLine")?.Value, out var first) ? first
+            : null;
+        return (left, firstLine);
     }
 
     /// <summary>Convert twips (1/20 pt) to points; false on an invalid value.</summary>
@@ -3617,10 +3697,28 @@ public sealed class DocxDocumentReader : IDocumentReader
         // abstractNumId → levels. Every level has its own format, start value and formatting of
         // the number (AJ04); the nesting depth selects the level.
         var levelsByAbstractId = new Dictionary<string, IReadOnlyList<NumberingLevel>>(StringComparer.Ordinal);
+
+        // A definition that only names a numbering style (w:numStyleLink, as a list of a "list style" is written) has the
+        // levels of the definition that defines that style (w:styleLink).
+        var styleDefinitions = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (var entry in numbering.Elements(W + "abstractNum"))
         {
+            if ((string?)entry.Element(W + "styleLink")?.Attribute(W + "val") is { Length: > 0 } styleName && entry.Elements(W + "lvl").Any())
+            {
+                styleDefinitions.TryAdd(styleName, entry);
+            }
+        }
+
+        foreach (var entry in numbering.Elements(W + "abstractNum"))
+        {
+            var source = !entry.Elements(W + "lvl").Any()
+                && (string?)entry.Element(W + "numStyleLink")?.Attribute(W + "val") is { Length: > 0 } linked
+                && styleDefinitions.TryGetValue(linked, out var definition)
+                    ? definition
+                    : entry;
+
             // Word uses nine levels; a malformed definition with more keeps the first nine.
-            var levels = entry.Elements(W + "lvl").Take(NumberingDefinition.MaxLevels).Select(ReadNumberingLevel).ToList();
+            var levels = source.Elements(W + "lvl").Take(NumberingDefinition.MaxLevels).Select(ReadNumberingLevel).ToList();
             if (levels.Count == 0)
             {
                 levels.Add(new NumberingLevel());
@@ -3706,8 +3804,34 @@ public sealed class DocxDocumentReader : IDocumentReader
             : 0;
         var text = level.Element(W + "lvlText")?.Attribute(W + "val")?.Value;
         var fonts = levelProperties?.Element(W + "rFonts");
+        var (left, firstLine) = IndentOf(level.Element(W + "pPr")?.Element(W + "ind"));
+
+        // Word 6's numbering (w:legacy, kept by documents made from old ones): with a legacyIndent the text starts at
+        // the paragraph's indent as after a tab; without one it follows the number after legacySpace, with no tab. Word
+        // takes the indents from the paragraph and its style, not from legacyIndent.
+        var suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
+        {
+            "space" => ListSuffix.Space,
+            "nothing" => ListSuffix.Nothing,
+            _ => ListSuffix.Tab,
+        };
+        if (level.Element(W + "legacy") is { } legacy && legacy.Attribute(W + "legacy")?.Value is "1" or "true" or "on")
+        {
+            TryPoints(legacy.Attribute(W + "legacyIndent")?.Value, out var legacyIndent);
+            TryPoints(legacy.Attribute(W + "legacySpace")?.Value, out var legacySpace);
+            suffix = legacyIndent > 0 ? ListSuffix.Tab : legacySpace > 0 ? ListSuffix.Space : ListSuffix.Nothing;
+        }
+
+        // Indents that are both the defaults stay null (null means the default; our writer always states them).
+        if (ListIndents.AreDefault(left, firstLine, index))
+        {
+            (left, firstLine) = (null, null);
+        }
+
         return new NumberingLevel
         {
+            LeftIndent = left is { } leftPoints ? Length.FromPoints(leftPoints) : null,
+            FirstLineIndent = firstLine is { } firstPoints ? Length.FromPoints(firstPoints) : null,
             // The marker's text: Word's lvlText is the model's pattern ("%1.%2", "Section %1.%2"); a bullet becomes Unicode.
             Label = isBullet
                 ? ListNumbers.BulletOrNull(text, (fonts?.Attribute(W + "ascii") ?? fonts?.Attribute(W + "hAnsi"))?.Value, index)
@@ -3716,12 +3840,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             Kind = isBullet ? ListKind.Bullet : ListKind.Number,
             Format = isBullet ? ListNumberFormat.Decimal : NumberFormatOf(numberFormat),
             Start = NumberOf(level.Element(W + "start")),
-            Suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
-            {
-                "space" => ListSuffix.Space,
-                "nothing" => ListSuffix.Nothing,
-                _ => ListSuffix.Tab,
-            },
+            Suffix = suffix,
             NumberColor = ParseHexColor(levelProperties?.Element(W + "color")?.Attribute(W + "val")?.Value),
             NumberBold = levelProperties?.Element(W + "b") is not null && IsOn(levelProperties.Element(W + "b")),
         };
