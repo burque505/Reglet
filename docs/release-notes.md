@@ -30,10 +30,14 @@ h1 { string-set: chapter content() }
 An `@page` rule with a selector now gives its pages their own `size` and margins: `@page :first`, `:left`, `:right`
 and named pages (`@page wide { size: A4 landscape }` with `page: wide` on an element), by specificity and then in
 document order. Each page holds the height of its own page area, so a first page with a taller top margin holds less;
-mirrored margins for binding move the flow to each page's left margin. The flow keeps the width of the first page's
-area: a page whose area is wider or narrower gets that width and a warning.
+mirrored margins for binding move the flow to each page's left margin. A named page of another width, such as a
+landscape page for a wide table, lays its content out in its own width; the boxes around it continue on both sides as
+over a page break. Other pages whose area is wider or narrower (a `:left` page narrower than a `:right` one) keep the
+width of the page their content starts on, with a warning.
 
 ```css
+@page wide { size: A4 landscape }
+.wide-table { page: wide }
 @page :right { margin: 20mm 15mm 20mm 25mm }
 @page :left { margin: 20mm 25mm 20mm 15mm }
 ```

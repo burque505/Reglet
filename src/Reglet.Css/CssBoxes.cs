@@ -31,6 +31,9 @@ internal sealed class CssBlock(CssStyle style)
 
     /// <summary>Its <c>string-set</c> assignments, recorded where the box starts; null without any.</summary>
     public List<CssStringSet>? Strings { get; set; }
+
+    /// <summary>The second part of a box split over a change of page width (step 11c): without a top edge, it still keeps its children's margins inside.</summary>
+    public bool Continued { get; init; }
 }
 
 /// <summary>A table: its captions, columns and row groups, in the order of the source (CSS 2.1 §17.2).</summary>

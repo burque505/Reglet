@@ -132,7 +132,7 @@ internal sealed partial class CssLayout
         var outerName = _pageName;
         if (_cellDepth == 0 && _measuring == 0)
         {
-            NamePage(StartName(box) ?? _pageName, box.Style.Page ?? _pageName);
+            NamePage(box, StartName(box) ?? _pageName, box.Style.Page ?? _pageName);
         }
 
         try
@@ -328,19 +328,21 @@ internal sealed partial class CssLayout
                 for (var page = 1; page <= lastPage && copies < MaxFixedCopies; page++, copies++)
                 {
                     var shift = PageBox(page).Height - PageBox(page).Top - areaTop;
+                    // Laid out against the first page's area; the page moves its drawings from its own flow's left edge.
+                    var shiftX = Flow(page).Left - _pageLeft;
                     result.Add(operation with
                     {
                         Page = page,
                         Draw = (renderer, images) =>
                         {
                             renderer.BeginArtifact();
-                            if (shift != 0)
+                            if (shift != 0 || shiftX != 0)
                             {
-                                renderer.BeginTranslation(0, shift);
+                                renderer.BeginTranslation(shiftX, shift);
                             }
 
                             draw(renderer, images);
-                            if (shift != 0)
+                            if (shift != 0 || shiftX != 0)
                             {
                                 renderer.EndTranslation();
                             }

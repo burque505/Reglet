@@ -66,6 +66,9 @@ public sealed class HtmlPdfWriter
         return WriteCoreAsync(text, output, options ?? HtmlPdfOptions.Default, warnings, cancellationToken);
     }
 
+    // The parts a box tree is split into for pages of another width at most; the pages after keep the width (reported).
+    private const int MaxSplits = 100;
+
     /// <summary>The laid out pages as a canvas.</summary>
     internal static PdfCanvas Layout(string html, HtmlPdfOptions options, Action<string> warn, CancellationToken cancellationToken)
     {
@@ -77,12 +80,28 @@ public sealed class HtmlPdfWriter
         var fonts = new CssFonts(canvas, options.Pdf.FontCollection);
         var builder = new CssBoxBuilder(warn, cancellationToken);
         var boxes = builder.Build(root);
-        var layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
-
-        // shortcut: the flow has the width of the first page's area, placed at each page's left margin; a page whose area is
-        // wider or narrower gets it too (another width would mean laying the flow out again from that page on).
+        // The flow has the width of the first page's area, placed at each page's left margin. A named page of another area
+        // width starts a part of the box tree laid out again in that width (step 11c); other pages of another width (a
+        // :left page narrower than a :right one) keep the width of the part they are in.
         var first = setup.Box(0, CssLayout.StartName(boxes));
+        var layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
         layout.Layout(boxes, first.Left, first.AreaWidth);
+        var splits = new List<(CssBlock, string?)>();
+        var width = first.AreaWidth;
+        foreach (var (box, name, areaWidth) in layout.NameChanges)
+        {
+            if (Math.Abs(areaWidth - width) > 0.01 && splits.Count < MaxSplits)
+            {
+                splits.Add((box, name));
+                width = areaWidth;
+            }
+        }
+
+        if (splits.Count > 0)
+        {
+            layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
+            layout.Layout(CssSegments.Split(boxes, splits), first.Left, first.AreaWidth);
+        }
         if ((builder.RootStyle?.Background ?? builder.BodyStyle?.Background) is { } background)
         {
             layout.PaintCanvas(background);
@@ -96,11 +115,12 @@ public sealed class HtmlPdfWriter
         for (var i = 0; i < layout.PageCount; i++)
         {
             var paper = layout.PageBox(i);
+            var flow = layout.Flow(i);
             pages.Add(canvas.AddPage(new PageSize(Length.FromPoints(paper.Width), Length.FromPoints(paper.Height))));
-            shifts[i] = paper.Left - first.Left;
-            if (Math.Abs(paper.AreaWidth - first.AreaWidth) > 0.01)
+            shifts[i] = paper.Left - flow.Left;
+            if (Math.Abs(paper.AreaWidth - flow.Width) > 0.01)
             {
-                warn("HTML to PDF: a page whose area is wider or narrower than the first page's is laid out at the width of the first page.");
+                warn("HTML to PDF: a page whose area is wider or narrower than the page its content starts on is laid out at the width of that page.");
             }
         }
 

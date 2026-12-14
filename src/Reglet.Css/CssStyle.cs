@@ -135,13 +135,13 @@ internal sealed class CssStyle
     public CssDisplay Display { get; set; } = CssDisplay.Inline;
 
     /// <summary>Top, right, bottom, left.</summary>
-    public CssLength[] Margin { get; } = [CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Zero];
+    public CssLength[] Margin { get; private set; } = [CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Zero];
 
     /// <summary>Top, right, bottom, left.</summary>
-    public CssLength[] Padding { get; } = [CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Zero];
+    public CssLength[] Padding { get; private set; } = [CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Zero];
 
     /// <summary>Top, right, bottom, left; a null colour is the current colour until the cascade ends.</summary>
-    public CssBorder[] Border { get; } = [default, default, default, default];
+    public CssBorder[] Border { get; private set; } = [default, default, default, default];
 
     public double BorderRadius { get; set; }
 
@@ -175,7 +175,7 @@ internal sealed class CssStyle
     public string Position { get; set; } = "static";
 
     /// <summary>The insets of a positioned box: top, right, bottom, left (auto unless given).</summary>
-    public CssLength[] Inset { get; } = [CssLength.Auto, CssLength.Auto, CssLength.Auto, CssLength.Auto];
+    public CssLength[] Inset { get; private set; } = [CssLength.Auto, CssLength.Auto, CssLength.Auto, CssLength.Auto];
 
     /// <summary>The <c>z-index</c> of a positioned box; null for auto.</summary>
     public int? ZIndex { get; set; }
@@ -248,6 +248,14 @@ internal sealed class CssStyle
         EmptyCellsHidden = EmptyCellsHidden,
         CaptionBottom = CaptionBottom,
     };
+
+    /// <summary>A copy of every property (a box split over a change of page width, step 11c).</summary>
+    public CssStyle Copy()
+    {
+        var copy = (CssStyle)MemberwiseClone();
+        (copy.Margin, copy.Padding, copy.Border, copy.Inset) = ([.. Margin], [.. Padding], [.. Border], [.. Inset]);
+        return copy;
+    }
 
     /// <summary>The line height in points for this box's font, given the font's own line height factor for <c>normal</c>.</summary>
     public double LineHeight(double normalFactor)

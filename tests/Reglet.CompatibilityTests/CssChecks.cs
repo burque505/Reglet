@@ -993,6 +993,33 @@ internal static class CssChecks
         Require(floatedTexts.Count == 3 && Page(floated, 2).Image.Width == 200 && RedAt(floated, 2, 45, 45) && floatedTexts[2].Contains("two", StringComparison.Ordinal)
             && Page(floated, 3).Image.Width == 300, string.Join(" | ", floatedTexts));
 
+        // A named page of another width lays its content out in its own area; the page after it has the first width again.
+        var (wide, wideResult) = Write($"<style>{Margined} @page wide {{ size: 300pt 200pt }} .w {{ page: wide }} .bar {{ height: 10pt; {Red} }}</style>"
+            + "<div class='bar'></div><div class='w'><div class='bar'></div></div><div class='bar' style='break-before: page'></div>");
+        Require(PageCount(wide) == 3 && RedAt(wide, 1, 158, 45) && !RedAt(wide, 1, 162, 45) && RedAt(wide, 2, 258, 45) && !RedAt(wide, 2, 262, 45)
+            && RedAt(wide, 3, 158, 45) && !RedAt(wide, 3, 162, 45), "each part in the width of its page");
+        Require(!wideResult.Warnings.Any(w => w.Message.Contains("wider or narrower", StringComparison.Ordinal)), "named width, no warning");
+
+        // A box around the split point comes in each part: its sides on every page, its top border on the first, its bottom border on the last.
+        var framed = Write($"<style>{Margined} @page wide {{ size: 300pt 200pt }} .w {{ page: wide; height: 20pt }} section {{ border: 2pt solid #00f }}</style>"
+            + "<section id='s'><p>one</p><div class='w'></div><p>three</p></section>").Pdf;
+        bool BlueAt(int page, int x, int y) => Page(framed, page).Is(x, y, 0, 0, 255);
+        bool BlueIn(int page, int x, int from, int to) => Enumerable.Range(from, to - from).Any(y => BlueAt(page, x, y));
+        Require(PageCount(framed) == 3 && BlueAt(1, 100, 41) && BlueAt(1, 41, 60) && BlueAt(1, 159, 60) && !BlueIn(1, 100, 45, 160), "first part: top border, no bottom border");
+        Require(BlueAt(2, 41, 50) && BlueAt(2, 259, 50) && !BlueIn(2, 100, 40, 160), "middle part: sides in the wide area only");
+        Require(BlueAt(3, 41, 45) && BlueAt(3, 159, 45) && !BlueAt(3, 100, 41) && BlueIn(3, 100, 45, 100) && !BlueIn(3, 259, 40, 160), "last part: bottom border");
+
+        // An ancestor with its own page name: the wide part still takes the width of the wide page.
+        var (nested, nestedResult) = Write($"<style>{Margined} @page wide {{ size: 300pt 200pt }} .w {{ page: wide }} .bar {{ height: 10pt; {Red} }}</style>"
+            + "<div style='page: x'><div class='bar'></div><div class='w'><div class='bar'></div></div><div class='bar'></div></div>");
+        Require(PageCount(nested) == 3 && RedAt(nested, 2, 258, 45) && RedAt(nested, 3, 158, 45) && !RedAt(nested, 3, 162, 45)
+            && !nestedResult.Warnings.Any(w => w.Message.Contains("wider or narrower", StringComparison.Ordinal)), "ancestor with a page name");
+
+        // A box split twice: its middle part starts at the top of its page too.
+        var twice = Write($"<style>{Margined} @page wide {{ size: 300pt 200pt }} .w {{ page: wide; height: 20pt }} section {{ border: 2pt solid #00f }} .m {{ margin-top: 20pt }}</style>"
+            + "<section><p>a</p><div class='w'></div><p class='m'>b</p><div class='w'></div><p class='m'>c</p></section>").Pdf;
+        Require(PageCount(twice) == 5 && Page(twice, 3).Is(41, 45, 0, 0, 255) && Page(twice, 3).Is(159, 45, 0, 0, 255), "middle part from the top of its page");
+
         // A fixed box keeps its place to the top of each page's area.
         var fixedBox = Write($"<style>{Margined} @page :first {{ margin-top: 20pt }} .f {{ position: fixed; top: 0; left: 0; width: 10pt; height: 10pt; {Red} }}</style>"
             + "<div class='f'></div><p>a</p><p style='break-before: page'>b</p>").Pdf;

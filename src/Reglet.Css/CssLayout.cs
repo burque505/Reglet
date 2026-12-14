@@ -92,11 +92,11 @@ internal sealed partial class CssLayout
     /// <summary>What a layout pass changes, to go back to and lay out again (a box or row moved to the next page).</summary>
     private readonly record struct Snapshot(int Backgrounds, int Content, int Bookmarks, int Page, List<(CssMarker Marker, double X)> Markers, CssMarker? Inside,
         int Floats, Container? Container, int Pending, int Fixed, int PageNames, (int Page, string? Name) LastName, string? FlowName,
-        int CurrentPage, (double Start, CssPageBox Box) Current);
+        int CurrentPage, (double Start, CssPageBox Box) Current, int NameChanges);
 
     private Snapshot Save() => new(_backgrounds.Count, _content.Count, _bookmarks.Count, _lastPage, [.. _markers], _insideMarker, _floats.Boxes.Count,
         _containers.Count > 0 ? _containers[^1] : null, _containers.Count > 0 ? _containers[^1].Pending.Count : 0, _fixed.Pending.Count, _pageNames.Count, _pageNames.Count > 0 ? _pageNames[^1] : default, _flowName,
-        Page(_y), PageAt(Page(_y)));
+        Page(_y), PageAt(Page(_y)), NameChanges.Count);
 
     private void Restore(Snapshot snapshot)
     {
@@ -119,6 +119,7 @@ internal sealed partial class CssLayout
         }
 
         _flowName = snapshot.FlowName;
+        NameChanges.RemoveRange(snapshot.NameChanges, NameChanges.Count - snapshot.NameChanges);
         // Only the page being filled can have been named since; the pages after it come again with the restored name.
         if (snapshot.CurrentPage < _pages.Count)
         {
@@ -128,23 +129,68 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>Lays out the root box in a page area of width <paramref name="width"/> starting at <paramref name="left"/>.</summary>
-    public void Layout(CssBlock root, double left, double width)
+    public void Layout(CssBlock root, double left, double width) => Layout([(root, null)], left, width);
+
+    /// <summary>
+    /// Lays out the parts of a split box tree one after the other in one flow (step 11c): the first in a page area of width
+    /// <paramref name="width"/> starting at <paramref name="left"/>, each other one on a new page of its name in the area of that page.
+    /// </summary>
+    public void Layout(IReadOnlyList<(CssBlock Root, string? Name)> parts, double left, double width)
     {
         _inline.InlineBlockSize = InlineBlockSize;
         _inline.OuterIntrinsic = OuterIntrinsic;
         _pageLeft = left;
         _pageWidth = width;
+        _flows.Add((0, left, width));
         var initial = PushContainer();
-        Block(root, left, width);
-        Resolve();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (i > 0)
+            {
+                // The page the part starts on, named as its first box names it.
+                ForcedBreak();
+                SkipDrawnPages();
+                var page = Page(_y);
+                var box = _pageBox(page, parts[i].Name);
+                (left, width) = (box.Left, box.AreaWidth);
+                _flows.Add((page, left, width));
+            }
+
+            Block(parts[i].Root, left, width);
+            Resolve();
+        }
 
         // The page holds the floats that reach below the content.
         _y = Math.Max(_y, FloatBottom("both"));
         Use(EndPage(_y));
 
         // Boxes positioned against the first page, then those fixed on every page.
-        PopContainer(initial, (left, 0, width, PageHeight(0)));
+        // shortcut: absolute boxes without a positioned ancestor take the first page's area also in a later part of a split
+        // tree, off by the difference of the left margins there; a containing block per part when it matters.
+        PopContainer(initial, (_pageLeft, 0, _pageWidth, PageHeight(0)));
         LayoutFixed();
+    }
+
+    // The flow's area from a page on: its left edge and width (step 11c, one entry per part of a split tree).
+    private readonly List<(int Page, double Left, double Width)> _flows = [];
+
+    /// <summary>The left edge and width of the flow on a page.</summary>
+    public (double Left, double Width) Flow(int page)
+    {
+        var flow = _flows.FindLast(flow => flow.Page <= page);
+        return (flow.Left, flow.Width);
+    }
+
+    /// <summary>The boxes that started a page of another name, with the name and the area width of that page, in layout order.</summary>
+    public List<(CssBlock Box, string? Name, double Width)> NameChanges { get; } = [];
+
+    /// <summary>Moves a page start past the pages already drawn on (a float or absolute box reaching onto them).</summary>
+    private void SkipDrawnPages()
+    {
+        while (_y > Epsilon && Page(_y) <= _lastPage)
+        {
+            _y = NextPageStart(_y);
+        }
     }
 
     /// <summary>The name of the page each named run of pages starts on (CSS Paged Media §7.1), in page order.</summary>
@@ -194,9 +240,10 @@ internal sealed partial class CssLayout
     }
 
     /// <summary>A box in the flow whose page name differs from that of the pages being filled starts a page of that name.</summary>
+    /// <param name="box">The box.</param>
     /// <param name="name">The name the box starts with: its first page is named so.</param>
     /// <param name="own">The name of the box itself, which the boxes in it take unless they have their own.</param>
-    private void NamePage(string? name, string? own)
+    private void NamePage(CssBlock box, string? name, string? own)
     {
         _pageName = own;
         if (name == _flowName)
@@ -204,16 +251,12 @@ internal sealed partial class CssLayout
             return;
         }
 
-        ForcedBreak();
-
         // A float or absolute box from before may already reach onto the next page: the named page starts after it.
-        while (_y > Epsilon && Page(_y) <= _lastPage)
-        {
-            _y = NextPageStart(_y);
-        }
-
+        ForcedBreak();
+        SkipDrawnPages();
         _flowName = name;
         var page = Page(_y);
+        NameChanges.Add((box, name, _pageBox(page, name).AreaWidth));
         if (_pageNames.Count > 0 && _pageNames[^1].Page >= page)
         {
             _pageNames[^1] = (page, name);
@@ -485,7 +528,7 @@ internal sealed partial class CssLayout
         // Vertical start: the top margin collapses with the margins before it unless a border or padding stands between.
         var flowBefore = _y;
         Margin(style.Margin[0].Resolve(containingWidth));
-        var hasTopEdge = borderTop > 0 || paddingTop > 0 || box.Image is not null;
+        var hasTopEdge = borderTop > 0 || paddingTop > 0 || box.Image is not null || box.Continued;
         if (box.Image is not null)
         {
             // A replaced box does not break: it moves to the next page whole.
@@ -1229,7 +1272,7 @@ internal sealed partial class CssLayout
         {
             // The whole paper, against the move of the page's drawings to its left margin.
             var paper = PageBox(page);
-            var x = _pageLeft - paper.Left;
+            var x = Flow(page).Left - paper.Left;
             slot.Add(new CssOperation(page, (renderer, _) =>
             {
                 renderer.BeginArtifact();

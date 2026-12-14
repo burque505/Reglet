@@ -942,6 +942,7 @@ placed by their offsets; written on the diagram path.
 - [x] 11a: `PdfWriteOptions.PdfUA` claims PDF/UA-1 for the tagged PDF
 - [x] 11b: running headers: `string-set` on elements (strings, `content()`, `attr()`, several names; block, inline and row elements; values cut at 1,000 characters), `string(name, first | start | last | first-except)` in margin boxes, the value carried to pages without an assignment; `content(before|after|marker|first-letter)` and row groups are reported
 - [x] 11c (first part): `size` and margins per page from `@page` rules with a selector (`:first`, `:left`, `:right`, names), each page holding the height of its own area, the flow placed at each page's left margin; another area width keeps the first page's width (reported)
+- [x] 11c (second part): a named page of another area width lays its content out in that width: the box tree is split there (boxes around the split come in both parts, sliced like over a page break) and laid out again, two layouts at most
 - [x] MCP: `convert_document` lays HTML out with CSS for PDF, and `render_page` draws HTML so (other conversions of HTML read it into the model)
 - [x] Swift port (10a to 10e, and the MCP tools)
 
