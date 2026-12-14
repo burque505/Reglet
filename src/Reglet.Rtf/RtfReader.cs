@@ -666,6 +666,20 @@ internal sealed class RtfReader
             return;
         }
 
+        // A list level's indents and Word 6's numbering (\levelold: with a \levelindent the text starts at the
+        // paragraph's indent as after a tab, with none it follows the number after \levelspace).
+        if (_state.Destination == Destination.ListLevel && _level is not null)
+        {
+            switch (word)
+            {
+                case "li" or "lin": _level.Left = value; return;
+                case "fi": _level.First = value; return;
+                case "levelold": _level.Old = on; return;
+                case "levelindent": _level.OldIndent = value; return;
+                case "levelspace": _level.OldSpace = value; return;
+            }
+        }
+
         if (word is "up" or "dn" && parameter is null)
         {
             value = 6;
@@ -1520,7 +1534,8 @@ internal sealed class RtfReader
         var style = NamedStyle(format);
         if (format.List > 0 && Definition(format.List) is { } definition)
         {
-            target.AddListItem(definition, format.Level, new ListItem(new Paragraph(inlines) { Style = ItemStyle(style) }));
+            var index = Math.Clamp(format.Level, 0, NumberingDefinition.MaxLevels - 1);
+            target.AddListItem(definition, format.Level, new ListItem(new Paragraph(inlines) { Style = ItemStyle(style, format, definition.Levels[index], index) }));
             context.ListIndent = (format.Left, level);
             return;
         }
@@ -1559,6 +1574,22 @@ internal sealed class RtfReader
     }
 
     private static ParagraphStyle ItemStyle(ParagraphStyle style) => style with { LeftIndent = null, FirstLineIndent = null };
+
+    /// <summary>
+    /// A numbered paragraph's style: its indent (RTF states the whole of it on the paragraph, \li and \fi) as the model
+    /// keeps it, the left indent as what it adds to the level's and the first-line indent where it differs from the
+    /// level's (<see cref="ListIndents"/>).
+    /// </summary>
+    private static ParagraphStyle ItemStyle(ParagraphStyle style, ParaFormat format, NumberingLevel level, int index)
+    {
+        var added = (format.Left / 20.0) - ListIndents.Left(level, index);
+        var first = format.First / 20.0;
+        return style with
+        {
+            LeftIndent = Math.Abs(added) < 0.01 ? null : Length.FromPoints(added),
+            FirstLineIndent = Math.Abs(first - ListIndents.FirstLine(level)) < 0.01 ? null : Length.FromPoints(first),
+        };
+    }
 
     /// <summary>
     /// The style id a paragraph style of the style sheet takes in the model, as Word gives one: "heading 1" to "heading 6"
@@ -1828,12 +1859,16 @@ internal sealed class RtfReader
                     : ListNumbers.PatternOrNull(text, index),
                 LegalNumbering = !bullet && level.Legal,
                 Start = Math.Max(1, level.Start),
-                Suffix = level.Follow switch
-                {
-                    1 => ListSuffix.Space,
-                    2 => ListSuffix.Nothing,
-                    _ => ListSuffix.Tab,
-                },
+                Suffix = level.Old
+                    ? level.OldIndent > 0 ? ListSuffix.Tab : level.OldSpace > 0 ? ListSuffix.Space : ListSuffix.Nothing
+                    : level.Follow switch
+                    {
+                        1 => ListSuffix.Space,
+                        2 => ListSuffix.Nothing,
+                        _ => ListSuffix.Tab,
+                    },
+                LeftIndent = level.Left is { } left ? Twips(left) : null,
+                FirstLineIndent = level.First is { } first ? Twips(first) : null,
                 NumberBold = level.Bold,
                 NumberColor = ColorAt(level.Color),
             };
@@ -2846,6 +2881,19 @@ internal sealed class RtfReader
         public int Font { get; set; } = -1;
 
         public bool Legal { get; set; }
+
+        /// <summary>\li of the level in twips; null when it has none.</summary>
+        public int? Left { get; set; }
+
+        /// <summary>\fi of the level in twips; null when it has none.</summary>
+        public int? First { get; set; }
+
+        /// <summary>\levelold: Word 6's numbering, laid out by <see cref="OldIndent"/> and <see cref="OldSpace"/>.</summary>
+        public bool Old { get; set; }
+
+        public int OldIndent { get; set; }
+
+        public int OldSpace { get; set; }
     }
 
     private sealed class RowDefinition

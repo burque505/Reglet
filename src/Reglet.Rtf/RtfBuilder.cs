@@ -286,7 +286,8 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     table.Append(@"\cf").Append(ColorIndex(color));
                 }
 
-                table.Append(@"\fi-360\li").Append((level + 1) * 720).Append('}');
+                table.Append(@"\fi").Append(Twips(Length.FromPoints(ListIndents.FirstLine(spec))))
+                    .Append(@"\li").Append(Twips(Length.FromPoints(ListIndents.Left(spec, level)))).Append('}');
             }
 
             table.Append(@"\listid").Append(index + 1).Append("}");
@@ -558,11 +559,23 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         ParagraphProperties(_out, style, compact);
         if (marker is { } list)
         {
+            // A list paragraph states even a zero indent, as Word does: without it a reader may take the level's.
+            if ((style.LeftIndent?.Points ?? 0) == 0)
+            {
+                _out.Append(@"\li0");
+            }
+
+            if ((style.FirstLineIndent?.Points ?? 0) == 0)
+            {
+                _out.Append(@"\fi0");
+            }
+
             _out.Append(@"\ls").Append(list.List).Append(@"\ilvl").Append(list.Level);
         }
 
-        // The paragraph mark takes the paragraph's run formatting (its size sets the height of an empty line).
-        var mark = RunFormatResolver.Resolve(new TextRun(string.Empty), style, null);
+        // The paragraph mark takes the paragraph's run formatting under its own font (its size sets the height of an
+        // empty line); a list's number has the mark's formatting, as in Word.
+        var mark = RunFormatResolver.Resolve(new TextRun(string.Empty) { FontFamily = style.MarkFontFamily, FontSize = style.MarkFontSize, Bold = style.MarkBold }, style, null);
         RunProperties(_out, mark);
         _out.Append(' ');
         var properties = _out.ToString(start, _out.Length - start);
@@ -1200,13 +1213,13 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             {
                 if (!marked && block is Paragraph paragraph)
                 {
-                    Paragraph(ListStyle(StyleOf(paragraph), ilvl, hanging: true), paragraph.Inlines, _spacing.IsCompact(paragraph), (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
+                    Paragraph(ListStyle(StyleOf(paragraph), spec, ilvl, hanging: true), paragraph.Inlines, _spacing.IsCompact(paragraph), (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
                     marked = true;
                 }
                 else if (block is Paragraph continuation)
                 {
                     // Further paragraphs of the item line up with its text.
-                    Paragraph(ListStyle(StyleOf(continuation), ilvl, hanging: false), continuation.Inlines, _spacing.IsCompact(continuation), null);
+                    Paragraph(ListStyle(StyleOf(continuation), spec, ilvl, hanging: false), continuation.Inlines, _spacing.IsCompact(continuation), null);
                 }
                 else
                 {
@@ -1216,17 +1229,21 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
 
             if (!marked)
             {
-                Paragraph(ListStyle(ParagraphStyle.Default, ilvl, hanging: true), [], compact: true, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
+                Paragraph(ListStyle(ParagraphStyle.Default, spec, ilvl, hanging: true), [], compact: true, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
             }
         }
 
         _listLevel = parent;
     }
 
-    private static ParagraphStyle ListStyle(ParagraphStyle style, int level, bool hanging) => style with
+    /// <summary>
+    /// The indents of an item's paragraph at its level (<see cref="ListIndents"/>): the numbered one takes the level's
+    /// first-line indent unless it has its own; further paragraphs line up with the item's text.
+    /// </summary>
+    private static ParagraphStyle ListStyle(ParagraphStyle style, NumberingLevel spec, int level, bool hanging) => style with
     {
-        LeftIndent = Length.FromPoints((style.LeftIndent?.Points ?? 0) + ((level + 1) * 36.0)),
-        FirstLineIndent = hanging ? style.FirstLineIndent ?? Length.FromPoints(-18) : style.FirstLineIndent,
+        LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, level, style)),
+        FirstLineIndent = hanging ? Length.FromPoints(ListIndents.ItemFirstLine(spec, style)) : style.FirstLineIndent,
     };
 
     /// <summary>

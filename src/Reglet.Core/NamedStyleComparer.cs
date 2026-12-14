@@ -97,7 +97,8 @@ internal static class NamedStyleComparer
         style.HorizontalScaling?.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty,
         style.Position?.Points.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty,
         style.MarkFontFamily ?? string.Empty,
-        style.MarkFontSize?.Points.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty);
+        style.MarkFontSize?.Points.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty,
+        style.MarkBold?.ToString() ?? string.Empty);
 
     /// <summary>Comparable content of the tab stops, keeping "unset" and an empty list apart.</summary>
     private static string TabStopsKey(IReadOnlyList<TabStop>? tabStops)

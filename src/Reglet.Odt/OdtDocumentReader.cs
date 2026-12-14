@@ -74,7 +74,8 @@ public sealed class OdtDocumentReader : IDocumentReader
 
             using var zip = new ZipArchive(new MemoryStream(package, writable: false), ZipArchiveMode.Read);
             var warnings = new List<ReadWarning>();
-            var document = Parse(zip, warnings, package, cancellationToken);
+            // ODF's paragraph indent replaces the list level's; the model's adds to it (ListIndents).
+            var document = ListIndents.Relative(Parse(zip, warnings, package, cancellationToken));
             SourcePreservation.MarkPristine(document);
             return new ReadResult(document, warnings);
         });
@@ -947,8 +948,16 @@ public sealed class OdtDocumentReader : IDocumentReader
                     ? parsedStart
                     : 1;
             var isBullet = level.Name == Text + "list-level-style-bullet";
+            var (left, firstLine) = LevelIndents(level.Element(Style + "list-level-properties"));
+            if (ListIndents.AreDefault(left?.Points, firstLine?.Points, number - 1))
+            {
+                (left, firstLine) = (null, null);
+            }
+
             byLevel[number] = new NumberingLevel
             {
+                LeftIndent = left,
+                FirstLineIndent = firstLine,
                 Kind = isBullet ? ListKind.Bullet : ListKind.Number,
                 Label = isBullet
                     ? ListNumbers.BulletOrNull(
@@ -2994,6 +3003,32 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
 
         return p.Value.Length == 0 && (styleName == "PageBreak" || styleName.StartsWith("SectBreak", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The text indent and the first-line indent of a list level (<c>style:list-level-properties</c>): in the
+    /// label-alignment mode LibreOffice writes, <c>fo:margin-left</c> and <c>fo:text-indent</c> of
+    /// <c>style:list-level-label-alignment</c>; in the older mode the label starts at <c>text:space-before</c> and the
+    /// text <c>text:min-label-width</c> after it. Null for what the level does not set.
+    /// </summary>
+    private static (Length? Left, Length? FirstLine) LevelIndents(XElement? properties)
+    {
+        if (properties is null)
+        {
+            return (null, null);
+        }
+
+        if (properties.Attribute(Text + "list-level-position-and-space-mode")?.Value == "label-alignment")
+        {
+            var alignment = properties.Element(Style + "list-level-label-alignment");
+            return (ParseLength(alignment?.Attribute(Fo + "margin-left")?.Value), ParseLength(alignment?.Attribute(Fo + "text-indent")?.Value));
+        }
+
+        var before = ParseLength(properties.Attribute(Text + "space-before")?.Value);
+        var width = ParseLength(properties.Attribute(Text + "min-label-width")?.Value);
+        return before is null && width is null
+            ? (null, null)
+            : (Length.FromPoints((before?.Points ?? 0) + (width?.Points ?? 0)), Length.FromPoints(-(width?.Points ?? 0)));
     }
 
     private static ListBlock ReadList(ReadContext context, XElement list, string? parentStyle)

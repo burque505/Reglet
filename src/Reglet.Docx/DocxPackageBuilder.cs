@@ -2004,6 +2004,7 @@ internal static class DocxPackageBuilder
         var parentLevel = context.ListLevel;
         context.ListLevel = level;
         using var spacing = context.Spacing.EnterList(list);
+        var spec = context.Numbering.Definition(list).Levels[ilvl];
 
         foreach (var item in list.Items)
         {
@@ -2013,8 +2014,12 @@ internal static class DocxPackageBuilder
             {
                 if (!wroteContent && block is Paragraph paragraph)
                 {
+                    // The item's left indent adds to the level's (ListIndents); w:ind states the sum.
+                    var itemStyle = paragraph.Style.LeftIndent is null
+                        ? paragraph.Style
+                        : paragraph.Style with { LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, ilvl, paragraph.Style)) };
                     WriteParagraph(
-                        writer, paragraph.Style, paragraph.Inlines, context, (ilvl, numId),
+                        writer, itemStyle, paragraph.Inlines, context, (ilvl, numId),
                         compact: context.Spacing.IsCompact(paragraph));
                     wroteContent = true;
                 }
@@ -2023,7 +2028,7 @@ internal static class DocxPackageBuilder
                     // Further paragraphs of the item line up with its text.
                     ParagraphStyleResolver.TryResolve(
                         continuation.Style, continuation.SourceStyleBase, context.Styles, context.SourceStyles, out var effective, out var inherited);
-                    var indented = effective with { LeftIndent = Length.FromPoints((effective.LeftIndent?.Points ?? 0) + ((ilvl + 1) * 36.0)) };
+                    var indented = effective with { LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, ilvl, effective)) };
                     WriteParagraph(writer, indented, continuation.Inlines, context, compact: context.Spacing.IsCompact(continuation), inheritedBase: inherited);
                 }
                 else
@@ -2911,6 +2916,7 @@ internal static class DocxPackageBuilder
             {
                 FontFamily = style.MarkFontFamily ?? (Overrides(style.FontFamily, inheritedBase?.FontFamily) ? style.FontFamily : null),
                 FontSize = style.MarkFontSize ?? (Overrides(style.FontSize, inheritedBase?.FontSize) ? style.FontSize : null),
+                Bold = style.MarkBold,
             };
             if (!mark.IsEmpty)
             {
@@ -4111,8 +4117,9 @@ internal static class DocxPackageBuilder
 
             writer.WriteStartElement("w", "pPr", DocxConstants.WordprocessingML);
             writer.WriteStartElement("w", "ind", DocxConstants.WordprocessingML);
-            WriteWAttribute(writer, "left", (long)((level + 1) * 720));
-            WriteWAttribute(writer, "hanging", 360L);
+            WriteWAttribute(writer, "left", (long)Math.Round(ListIndents.Left(spec, level) * 20));
+            var firstLine = (long)Math.Round(ListIndents.FirstLine(spec) * 20);
+            WriteWAttribute(writer, firstLine < 0 ? "hanging" : "firstLine", Math.Abs(firstLine));
             writer.WriteEndElement();
             writer.WriteEndElement();
 

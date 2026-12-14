@@ -191,6 +191,12 @@ public sealed record ParagraphStyle
             : value;
     }
 
+    /// <summary>
+    /// Whether the paragraph mark is bold (Word's <c>w:pPr/w:rPr/w:b</c>); null means <see cref="Bold"/>. A list's
+    /// number has the mark's formatting, as in Word: DOCX, RTF and PDF honour it; ODT has no paragraph mark.
+    /// </summary>
+    public bool? MarkBold { get; init; }
+
     /// <summary>Border around the text (<see cref="Borders"/> is the box of the paragraph).</summary>
     public ParagraphBorder? TextBorder { get; init; }
 

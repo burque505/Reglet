@@ -1399,10 +1399,10 @@ internal static class OdtContentWriter
                 }
             }
 
-            // Same geometry as DOCX (w:ind left = level * 720, hanging 360) and PDF: the text is
-            // indented 36 pt per level, the label hangs 18 pt before it and a tab leads to the text.
+            // Same geometry as DOCX and PDF (ListIndents): by default the text is indented 36 pt per
+            // level, the label hangs 18 pt before it and a tab leads to the text.
             // label-alignment is the mode LibreOffice writes itself; it also mirrors right to left.
-            var textIndent = PointsText(Length.FromPoints(level * 36));
+            var textIndent = PointsText(Length.FromPoints(ListIndents.Left(properties, level - 1)));
             writer.WriteStartElement("style", "list-level-properties", OdtNamespaces.Style);
             writer.WriteAttributeString("text", "list-level-position-and-space-mode", OdtNamespaces.Text, "label-alignment");
             writer.WriteStartElement("style", "list-level-label-alignment", OdtNamespaces.Style);
@@ -1413,7 +1413,7 @@ internal static class OdtContentWriter
                 _ => "listtab",
             });
             writer.WriteAttributeString("text", "list-tab-stop-position", OdtNamespaces.Text, textIndent);
-            writer.WriteAttributeString("fo", "text-indent", OdtNamespaces.Fo, PointsText(Length.FromPoints(-18)));
+            writer.WriteAttributeString("fo", "text-indent", OdtNamespaces.Fo, PointsText(Length.FromPoints(ListIndents.FirstLine(properties))));
             writer.WriteAttributeString("fo", "margin-left", OdtNamespaces.Fo, textIndent);
             writer.WriteEndElement();
             writer.WriteEndElement();

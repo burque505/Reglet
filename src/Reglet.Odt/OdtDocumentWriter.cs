@@ -27,9 +27,13 @@ public sealed class OdtDocumentWriter : IDocumentWriter
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(output);
         cancellationToken.ThrowIfCancellationRequested();
-        document = AlignmentTabs.Expand(document);
-
         var effective = options ?? OdtWriteOptions.Default;
+        // Checked before the walks below, which recurse as deep as the document nests.
+        DocumentLimits.Enforce(document, effective.Limits);
+        document = AlignmentTabs.Expand(document);
+        // ODF's paragraph indent replaces the list level's: the list paragraphs' own indents are stated whole.
+        document = ListIndents.Whole(document);
+
         var warnings = new List<WriteWarning>();
         var handler = new UnsupportedFeatureHandler(effective.UnsupportedContent, warnings);
         return WriterOutput.Write(
