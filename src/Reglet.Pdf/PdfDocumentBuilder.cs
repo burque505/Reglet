@@ -323,10 +323,11 @@ internal static class PdfDocumentBuilder
             standardFonts,
             embeddedFonts,
             allFonts?.Where(face => face.CanEmbed),
-            requireEmbeddedFonts: options.PdfA != PdfAConformance.None || options.PdfUA,
+            requireEmbeddedFonts: options.PdfA != PdfAConformance.None,
             defaultFamily: document.Defaults.FontFamily,
             restrictedFonts: allFonts?.Where(face => !face.CanEmbed),
-            handler: handler);
+            handler: handler,
+            requireGlyphs: options.PdfUA);
 
         // Headers, footers and page decoration are drawn on every page (a footer twice: measured,
         // then drawn); their warnings are collected here and reported once each.
@@ -432,6 +433,13 @@ internal static class PdfDocumentBuilder
         foreach (var message in pageWarnings.Select(warning => warning.Message).Distinct(StringComparer.Ordinal))
         {
             handler.Report(message);
+        }
+
+        // PDF/UA wants every font embedded; the standard fonts cannot be (phase 11d): such a file does not claim it.
+        var claimsUA = options.PdfUA && !standardFonts.Used;
+        if (options.PdfUA && standardFonts.Used)
+        {
+            handler.Report("PDF/UA: text is drawn with a standard font (Helvetica, Times or Courier), which is not embedded, so the file does not claim PDF/UA; provide the fonts in PdfWriteOptions.FontCollection or PdfWriteOptions.Fonts.");
         }
 
         if (options.PdfUA)
@@ -661,7 +669,7 @@ internal static class PdfDocumentBuilder
 
         file.WriteObject(infoObject, tokens => WriteInfo(tokens, document.Metadata));
 
-        WriteXmpMetadata(file, metadataObject, document.Metadata, options.PdfA, options.PdfUA);
+        WriteXmpMetadata(file, metadataObject, document.Metadata, options.PdfA, claimsUA);
 
         // The embedded fonts are written last: only now the drawn glyphs are known.
         embeddedFonts.Finish();

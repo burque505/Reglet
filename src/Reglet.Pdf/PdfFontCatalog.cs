@@ -11,6 +11,9 @@ internal sealed class PdfFontCatalog
     private readonly PdfTrueTypeFontManager? _embeddedFonts;
     private readonly FontCollection? _embeddedSources;
     private readonly bool _requireEmbeddedFonts;
+
+    // PDF/A and PDF/UA forbid drawing the replacement glyph of an embedded font.
+    private readonly bool _requireGlyphs;
     private readonly string? _defaultFamily;
     private readonly Dictionary<string, PdfFontHandle> _handles = new(StringComparer.Ordinal);
     private readonly FontCollection? _restrictedFonts;
@@ -28,8 +31,10 @@ internal sealed class PdfFontCatalog
         bool requireEmbeddedFonts = false,
         string? defaultFamily = null,
         FontCollection? restrictedFonts = null,
-        UnsupportedFeatureHandler? handler = null)
+        UnsupportedFeatureHandler? handler = null,
+        bool requireGlyphs = false)
     {
+        _requireGlyphs = requireGlyphs || requireEmbeddedFonts;
         _restrictedFonts = restrictedFonts;
         _handler = handler;
         _defaultFamily = defaultFamily;
@@ -77,7 +82,7 @@ internal sealed class PdfFontCatalog
                         syntheticItalic: match.SyntheticItalic,
                         shaper: embedded.Shaper,
                         recordShaped: embedded.RecordShaped,
-                        requireGlyphs: _requireEmbeddedFonts);
+                        requireGlyphs: _requireGlyphs);
                     _handles[embeddedKey] = embeddedHandle;
                 }
 
@@ -88,7 +93,7 @@ internal sealed class PdfFontCatalog
         if (_requireEmbeddedFonts)
         {
             throw new UnsupportedFeatureException(
-                "PDF/A and PDF/UA: text without an embedded font is not supported; provide the font family in PdfWriteOptions.Fonts or PdfWriteOptions.FontCollection (empty key for the default font).");
+                "PDF/A: text without an embedded font is not supported; provide the font family in PdfWriteOptions.Fonts or PdfWriteOptions.FontCollection (empty key for the default font).");
         }
 
         var baseFont = PdfStandardFonts.Resolve(string.IsNullOrEmpty(family) ? _defaultFamily : family, bold, italic);

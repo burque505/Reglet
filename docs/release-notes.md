@@ -5,8 +5,10 @@
 ### PDF/UA
 
 `PdfWriteOptions.PdfUA = true` claims PDF/UA-1 in the XMP metadata (`pdfuaid:part`; with PDF/A also the extension
-schema PDF/A asks for). Every font must then be embedded, as for PDF/A; a missing title or language and images without
-alternative text are reported. It works for the document writer, `PdfCanvas` and `HtmlPdfWriter`
+schema PDF/A asks for). PDF/UA wants every font embedded: give the fonts in `PdfWriteOptions.FontCollection` (or
+`Fonts`, empty key for the default font). Text in a standard font (Helvetica, Times, Courier), which cannot be embedded,
+is still written, but the file then does not claim PDF/UA and says so in a warning. A missing title or language and
+images without alternative text are reported. It works for the document writer, `PdfCanvas` and `HtmlPdfWriter`
 (`HtmlPdfOptions.Pdf`). A metadata edit with `PdfRewriter` keeps the claim; merged or extracted pages drop it,
 because they lose the structure tree. With `HtmlPdfWriter` register the fonts under the CSS family names
 (`Times New Roman` for the default style sheet).

@@ -17,10 +17,14 @@ internal sealed class PdfStandardFontManager
         _resources = resources;
     }
 
+    /// <summary>Whether a standard font has been drawn with (it is not embedded).</summary>
+    public bool Used { get; private set; }
+
     /// <summary>Returns the resource name (e.g. <c>F1</c>) for a default font.</summary>
     public string GetFont(string baseFont)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseFont);
+        Used = true;
 
         var key = "standardfont:" + baseFont;
         var objectNumber = _file.Registry.GetOrAdd(key, () =>

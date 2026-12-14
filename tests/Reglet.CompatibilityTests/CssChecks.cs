@@ -1217,6 +1217,11 @@ internal static class CssChecks
         Require(System.Text.Encoding.Latin1.GetString(Write("<body><p>Hello</p><title>Late</title></body>", options).Pdf).Contains("(Late)", StringComparison.Ordinal), "a title in the body counts.");
         Require(Warnings(result).Length == 0, "a title, alternative text and a decorative image give no warning: " + string.Join(" | ", Warnings(result)));
 
+        // Without the fonts the standard fonts are drawn and the claim is left out.
+        var (standard, standardResult) = Write("<html lang='en'><title>T</title><p>Hello</p>", new HtmlPdfOptions { Pdf = new PdfWriteOptions { PdfUA = true } });
+        Require(!System.Text.Encoding.Latin1.GetString(standard).Contains("pdfuaid", StringComparison.Ordinal)
+            && Warnings(standardResult).Any(warning => warning.Contains("does not claim PDF/UA", StringComparison.Ordinal)), "standard fonts: no claim, a warning.");
+
         var (_, missing) = Write($"<p>Hello</p><img src='{Png}'>", options);
         Require(Warnings(missing).Any(warning => warning.Contains("no title", StringComparison.Ordinal)) && Warnings(missing).Any(warning => warning.Contains("alternative text", StringComparison.Ordinal)) && Warnings(missing).Any(warning => warning.Contains("no language", StringComparison.Ordinal)), "a missing title, language and alt are reported: " + string.Join(" | ", Warnings(missing)));
     }

@@ -232,11 +232,28 @@ internal static class PdfAChecks
         Require(warnings.Any(warning => warning.Contains("no title", StringComparison.Ordinal)), "a missing title is reported.");
         Require(warnings.Any(warning => warning.Contains("alternative text", StringComparison.Ordinal)), "an image without alternative text is reported.");
 
-        var document = PortableDocument.Create().Paragraph("Hello").Build();
+        // Standard fonts cannot be embedded: the file is written without the claim and says so; PDF/A still refuses them.
+        var document = PortableDocument.Create().Metadata(title: "Report", language: "en").Paragraph("Hello").Build();
+        using (var buffer = new MemoryStream())
+        {
+            var result = new PdfDocumentWriter().WriteAsync(document, buffer, new PdfWriteOptions { PdfUA = true }).GetAwaiter().GetResult();
+            Require(!Latin(buffer.ToArray()).Contains("pdfuaid", StringComparison.Ordinal)
+                && result.Warnings.Any(warning => warning.Message.Contains("does not claim PDF/UA", StringComparison.Ordinal)), "standard fonts: no claim, a warning.");
+        }
+
         using (var buffer = new MemoryStream())
         {
             Throws<UnsupportedFeatureException>(() => new PdfDocumentWriter()
-                .WriteAsync(document, buffer, new PdfWriteOptions { PdfUA = true })
+                .WriteAsync(document, buffer, new PdfWriteOptions { PdfUA = true, PdfA = PdfAConformance.PdfA2b })
+                .GetAwaiter().GetResult());
+        }
+
+        // An embedded font without a glyph for a character: PDF/UA forbids the replacement glyph as PDF/A does.
+        var missingGlyph = PortableDocument.Create().Metadata(title: "Report", language: "en").Paragraph("漢").Build();
+        using (var buffer = new MemoryStream())
+        {
+            Throws<UnsupportedFeatureException>(() => new PdfDocumentWriter()
+                .WriteAsync(missingGlyph, buffer, new PdfWriteOptions { PdfUA = true, Fonts = new Dictionary<string, byte[]> { [""] = Font() } })
                 .GetAwaiter().GetResult());
         }
 
