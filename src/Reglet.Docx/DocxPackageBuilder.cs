@@ -1875,7 +1875,9 @@ internal static class DocxPackageBuilder
         XmlWriter writer,
         Paragraph paragraph,
         DocxWriteContext context,
-        bool compact = false)
+        bool compact = false,
+        Action<XmlWriter>? before = null,
+        Action<XmlWriter>? after = null)
     {
         ParagraphStyleResolver.TryResolve(
             paragraph.Style,
@@ -1884,7 +1886,7 @@ internal static class DocxPackageBuilder
             context.SourceStyles,
             out var effective,
             out var inheritedBase);
-        WriteParagraph(writer, effective, paragraph.Inlines, context, compact: compact, inheritedBase: inheritedBase);
+        WriteParagraph(writer, effective, paragraph.Inlines, context, compact: compact, inheritedBase: inheritedBase, before: before, after: after);
     }
 
     private static void WriteParagraph(
@@ -1894,10 +1896,14 @@ internal static class DocxPackageBuilder
         DocxWriteContext context,
         (int Ilvl, int NumId)? numbering = null,
         bool compact = false,
-        ParagraphStyle? inheritedBase = null)
+        ParagraphStyle? inheritedBase = null,
+        Action<XmlWriter>? before = null,
+        Action<XmlWriter>? after = null)
     {
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
         WriteParagraphProperties(writer, style, numbering, compact, inheritedBase, markContext: context);
+        // (runs outside the content, as the start of a field whose result runs over several paragraphs)
+        before?.Invoke(writer);
 
         var previousParagraph = context.Paragraph;
         context.Paragraph = style;
@@ -1909,6 +1915,7 @@ internal static class DocxPackageBuilder
         }
 
         DocxRevisions.Suspend(writer, context);
+        after?.Invoke(writer);
         context.Paragraph = previousParagraph;
         writer.WriteEndElement();
     }
@@ -2103,9 +2110,34 @@ internal static class DocxPackageBuilder
         }
 
         // TOC field so that Word fills in the page numbers on update.
+        var instruction = $" TOC \\o \"1-{toc.MaxLevel}\" \\h \\z \\u ";
+        if (toc.Entries is { Count: > 0 } entries)
+        {
+            // The entries the source showed are the field's result, as Word writes it: the field
+            // begins in the first entry and ends in the last.
+            void Begin(XmlWriter fieldWriter)
+            {
+                WriteFieldRun(fieldWriter, "begin", null);
+                WriteFieldRun(fieldWriter, null, instruction);
+                WriteFieldRun(fieldWriter, "separate", null);
+            }
+
+            for (var index = 0; index < entries.Count; index++)
+            {
+                WriteParagraph(
+                    writer,
+                    entries[index],
+                    context,
+                    before: index == 0 ? Begin : null,
+                    after: index == entries.Count - 1 ? fieldWriter => WriteFieldRun(fieldWriter, "end", null) : null);
+            }
+
+            return;
+        }
+
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
         WriteFieldRun(writer, "begin", null);
-        WriteFieldRun(writer, null, $" TOC \\o \"1-{toc.MaxLevel}\" \\h \\z \\u ");
+        WriteFieldRun(writer, null, instruction);
         WriteFieldRun(writer, "separate", null);
         writer.WriteEndElement();
 
@@ -2643,7 +2675,7 @@ internal static class DocxPackageBuilder
 
         if (!string.IsNullOrEmpty(style.StyleName))
         {
-            WriteValElement(writer, "pStyle", style.StyleName);
+            WriteValElement(writer, "pStyle", DocxStyleNames.Id(style.StyleName));
         }
 
         // ADR-0011: a paragraph that references a named style states only its direct formatting;
@@ -2993,8 +3025,8 @@ internal static class DocxPackageBuilder
                 break;
             case DateField dateField:
                 WriteField(
-                    writer, " DATE ",
-                    dateField.Value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), context);
+                    writer, " " + DatePicture.Instruction(dateField) + " ",
+                    dateField.Value is { } dateValue ? DatePicture.Format(dateValue, dateField.Format) : null, context);
                 break;
             case DocPropertyField docProperty:
                 WriteField(writer, $" DOCPROPERTY {FieldArgument(docProperty.Name)} ", context.Fields?.Properties.GetValueOrDefault(docProperty.Name), context);
@@ -3027,7 +3059,7 @@ internal static class DocxPackageBuilder
                 writer.WriteEndElement();
                 break;
             case PageRefField pageRef:
-                WriteField(writer, $" PAGEREF {context.BookmarkName(pageRef.BookmarkName)} \\h ", result: null, context);
+                WriteField(writer, $" PAGEREF {context.BookmarkName(pageRef.BookmarkName)} \\h ", pageRef.Result, context);
                 break;
             case Field field:
             {
@@ -3358,7 +3390,7 @@ internal static class DocxPackageBuilder
         writer.WriteStartElement("w", "rPr", DocxConstants.WordprocessingML);
         if (!string.IsNullOrEmpty(run.CharacterStyleName))
         {
-            WriteValElement(writer, "rStyle", run.CharacterStyleName);
+            WriteValElement(writer, "rStyle", DocxStyleNames.Id(run.CharacterStyleName));
         }
 
         WriteRunFormat(writer, format, context.XmlBehavior, context.Handler);
@@ -4400,6 +4432,13 @@ internal static class DocxPackageBuilder
                     }
 
                     break;
+                case TableOfContents { Entries: { } entries }:
+                    foreach (var target in EnumerateHyperlinks(entries))
+                    {
+                        yield return target;
+                    }
+
+                    break;
             }
         }
     }
@@ -4805,8 +4844,9 @@ internal static class DocxPackageBuilder
         WriteDocDefaults(writer, defaults, language, xmlBehavior);
 
         // A style of the model replaces the built-in one of the same id: an id can exist only once.
-        var ownIds = namedStyles.Select(style => style.StyleName ?? string.Empty)
-            .Concat(characterStyles.Select(style => style.Name))
+        var ownIds = namedStyles.Where(style => !string.IsNullOrEmpty(style.StyleName))
+            .Select(style => DocxStyleNames.Id(style.StyleName!))
+            .Concat(characterStyles.Select(style => DocxStyleNames.Id(style.Name)))
             .ToHashSet(StringComparer.Ordinal);
 
         if (!ownIds.Contains("Normal"))
@@ -4834,32 +4874,38 @@ internal static class DocxPackageBuilder
             WriteTableStyle(writer, tableStyle);
         }
 
+        // (two model names can give one Word id, as LibreOffice's "Text body" and a Word "BodyText": the first is written)
+        var writtenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var characterStyle in characterStyles)
         {
-            WriteCharacterStyle(writer, characterStyle, xmlBehavior);
+            if (writtenIds.Add(DocxStyleNames.Id(characterStyle.Name)))
+            {
+                WriteCharacterStyle(writer, characterStyle, xmlBehavior);
+            }
         }
 
         foreach (var namedStyle in namedStyles)
         {
-            if (string.IsNullOrEmpty(namedStyle.StyleName))
+            if (string.IsNullOrEmpty(namedStyle.StyleName) || !writtenIds.Add(DocxStyleNames.Id(namedStyle.StyleName)))
             {
                 continue;
             }
 
+            var styleId = DocxStyleNames.Id(namedStyle.StyleName);
             writer.WriteStartElement("w", "style", DocxConstants.WordprocessingML);
             WriteWAttribute(writer, "type", "paragraph");
-            if (namedStyle.StyleName == "Normal")
+            if (styleId == "Normal")
             {
                 WriteWAttribute(writer, "default", "1");
             }
 
-            WriteWAttribute(writer, "styleId", namedStyle.StyleName);
+            WriteWAttribute(writer, "styleId", styleId);
 
             // Word recognizes a heading style by this name, which carries its outline level.
-            WriteStyleName(writer, namedStyle.StyleName is { Length: 8 } id && id.StartsWith("Heading", StringComparison.Ordinal) && id[^1] is >= '1' and <= '6'
+            WriteStyleName(writer, styleId is { Length: 8 } id && id.StartsWith("Heading", StringComparison.Ordinal) && id[^1] is >= '1' and <= '6'
                 ? "heading " + id[^1]
-                : namedStyle.StyleName);
-            WriteStyleLink(writer, namedStyle.LinkedStyleName);
+                : DocxStyleNames.Name(namedStyle.StyleName));
+            WriteStyleLink(writer, namedStyle.LinkedStyleName is { } linked ? DocxStyleNames.Id(linked) : null);
             WriteParagraphProperties(writer, namedStyle with { StyleName = null });
             var format = RunFormat.Of(namedStyle);
             if (!format.IsEmpty)
@@ -4881,9 +4927,9 @@ internal static class DocxPackageBuilder
     {
         writer.WriteStartElement("w", "style", DocxConstants.WordprocessingML);
         WriteWAttribute(writer, "type", "character");
-        WriteWAttribute(writer, "styleId", style.Name);
-        WriteStyleName(writer, style.Name);
-        WriteStyleLink(writer, style.LinkedStyleName);
+        WriteWAttribute(writer, "styleId", DocxStyleNames.Id(style.Name));
+        WriteStyleName(writer, DocxStyleNames.Name(style.Name));
+        WriteStyleLink(writer, style.LinkedStyleName is { } linked ? DocxStyleNames.Id(linked) : null);
 
         var format = RunFormat.Of(style);
         if (!format.IsEmpty)

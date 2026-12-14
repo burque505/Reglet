@@ -17,4 +17,10 @@ public sealed class PageRefField : Inline
 
     /// <summary>Name of the referenced bookmark.</summary>
     public string BookmarkName { get; }
+
+    /// <summary>
+    /// The page number the source document showed (the field's cached result), kept until the
+    /// application updates the field. Null: no cached result.
+    /// </summary>
+    public string? Result { get; init; }
 }

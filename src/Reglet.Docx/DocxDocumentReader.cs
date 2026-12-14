@@ -1582,7 +1582,12 @@ public sealed class DocxDocumentReader : IDocumentReader
                         if (!InMappedFieldResult)
                         {
                             // A general field keeps its code and its cached result.
-                            _segments[^1].Add(inline is Field field ? new Field(field.Instruction, LimitedResult(child.Value)) : inline);
+                            _segments[^1].Add(inline switch
+                            {
+                                Field field => new Field(field.Instruction, LimitedResult(child.Value)),
+                                PageRefField pageRef when child.Value.Length > 0 => new PageRefField(pageRef.BookmarkName) { Result = LimitedResult(child.Value) },
+                                _ => inline,
+                            });
                         }
                     }
                     else
@@ -1794,8 +1799,10 @@ public sealed class DocxDocumentReader : IDocumentReader
                     if (field.General && field.Location is var (segment, index)
                         && segment < _segments.Count && index < _segments[segment].Count)
                     {
-                        _segments[segment][index] = new Field(
-                            field.Instruction.ToString().Trim(), field.InResult ? field.Result.ToString() : null);
+                        var result = field.InResult ? field.Result.ToString() : null;
+                        _segments[segment][index] = _segments[segment][index] is PageRefField pageRef
+                            ? new PageRefField(pageRef.BookmarkName) { Result = string.IsNullOrEmpty(result) ? null : result }
+                            : new Field(field.Instruction.ToString().Trim(), result);
                     }
 
                     break;
@@ -1814,7 +1821,8 @@ public sealed class DocxDocumentReader : IDocumentReader
             if (FieldFor(instruction) is { } inline)
             {
                 field.Mapped = true;
-                field.General = inline is Field;
+                // (a page reference keeps its cached page number as well)
+                field.General = inline is Field or PageRefField;
                 // When called, the field itself is not yet in the result part (or already removed);
                 // InMappedFieldResult therefore only affects enclosing fields.
                 if (!InMappedFieldResult)
@@ -1951,7 +1959,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             {
                 "PAGE" => new PageNumberField(),
                 "NUMPAGES" => new PageCountField(),
-                "DATE" or "CREATEDATE" or "SAVEDATE" => new DateField(),
+                "DATE" or "CREATEDATE" or "SAVEDATE" => new DateField { Format = DatePictureOf(instruction!) },
                 "DOCPROPERTY" when FirstArgument(instruction!, parts) is { } property => new DocPropertyField(property),
                 "DOCVARIABLE" when FirstArgument(instruction!, parts) is { } variable => new DocVariableField(variable),
                 "PAGEREF" when Argument(parts, 1) is { } bookmark => new PageRefField(bookmark),
@@ -1977,6 +1985,16 @@ public sealed class DocxDocumentReader : IDocumentReader
 
             return builder.ToString();
         }
+
+        /// <summary>The date picture of a date field code (<c>\@ "M/d/yy"</c>), or null.</summary>
+        private static string? DatePictureOf(string instruction)
+            => DatePictureSwitchPattern.Match(instruction) is { Success: true } match
+                && (match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value) is { Length: > 0 and <= DatePicture.MaxLength } picture
+                    ? picture
+                    : null;
+
+        private static readonly System.Text.RegularExpressions.Regex DatePictureSwitchPattern =
+            new("""\\@\s*(?:"([^"]*)"|(\S+))""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         private static string? Argument(string[] parts, int index)
             => parts.Length > index ? parts[index].Trim('"') : null;
