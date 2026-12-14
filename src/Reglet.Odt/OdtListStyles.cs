@@ -25,8 +25,32 @@ internal static class OdtListStyles
         ListNumberFormat.UpperRoman => "I",
         ListNumberFormat.LowerLetter => "a",
         ListNumberFormat.UpperLetter => "A",
+
+        // (LibreOffice's and Word's name for numbers with a leading zero below 10)
+        ListNumberFormat.DecimalZero => "01, 02, 03, ...",
         _ => "1",
     };
+
+    /// <summary>
+    /// a label pattern as ODF can keep it: the text before the first number, the text after the last and how many
+    /// numbers it shows (0 when it shows none: then the whole text is the suffix).
+    /// </summary>
+    public static (string Prefix, string Suffix, int Levels) Label(string pattern)
+    {
+        int first = -1, last = -1, count = 0;
+        for (var index = 0; index + 1 < pattern.Length; index++)
+        {
+            if (pattern[index] == '%' && pattern[index + 1] is >= '1' and <= '9')
+            {
+                first = first < 0 ? index : first;
+                last = index;
+                count++;
+                index++;
+            }
+        }
+
+        return count == 0 ? (string.Empty, pattern, 0) : (pattern[..first], pattern[(last + 2)..], count);
+    }
 
     /// <summary>The bullet character of a level (three characters in rotation, as in DOCX).</summary>
     public static string BulletChar(int level) => ((level - 1) % 3) switch

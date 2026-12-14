@@ -3525,8 +3525,18 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         // AJ04: the color and the weight of the number (the run properties of the level).
         var levelProperties = level.Element(W + "rPr");
+        var index = int.TryParse(level.Attribute(W + "ilvl")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ilvl)
+            ? Math.Clamp(ilvl, 0, NumberingDefinition.MaxLevels - 1)
+            : 0;
+        var text = level.Element(W + "lvlText")?.Attribute(W + "val")?.Value;
+        var fonts = levelProperties?.Element(W + "rFonts");
         return new NumberingLevel
         {
+            // The marker's text: Word's lvlText is the model's pattern ("%1.%2", "Section %1.%2"); a bullet becomes Unicode.
+            Label = isBullet
+                ? ListNumbers.BulletOrNull(text, (fonts?.Attribute(W + "ascii") ?? fonts?.Attribute(W + "hAnsi"))?.Value, index)
+                : ListNumbers.PatternOrNull(text, index),
+            LegalNumbering = !isBullet && level.Element(W + "isLgl") is { } legal && IsOn(legal),
             Kind = isBullet ? ListKind.Bullet : ListKind.Number,
             Format = isBullet ? ListNumberFormat.Decimal : NumberFormatOf(numberFormat),
             Start = NumberOf(level.Element(W + "start")),
@@ -3589,6 +3599,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         "lowerRoman" => ListNumberFormat.LowerRoman,
         "upperLetter" => ListNumberFormat.UpperLetter,
         "lowerLetter" => ListNumberFormat.LowerLetter,
+        "decimalZero" => ListNumberFormat.DecimalZero,
         _ => ListNumberFormat.Decimal,
     };
 

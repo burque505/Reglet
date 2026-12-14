@@ -239,14 +239,20 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     ListNumberFormat.LowerRoman => 2,
                     ListNumberFormat.UpperLetter => 3,
                     ListNumberFormat.LowerLetter => 4,
+                    ListNumberFormat.DecimalZero => 22,
                     _ => 0,
                 };
                 table.Append(@"{\listlevel\levelnfc").Append(format).Append(@"\levelnfcn").Append(format)
                     .Append(@"\leveljc0\leveljcn0\levelfollow").Append((int)spec.Suffix)
                     .Append(@"\levelstartat").Append(bullet ? 1 : spec.Start);
+                if (!bullet && spec.LegalNumbering)
+                {
+                    table.Append(@"\levellegal1");
+                }
+
                 table.Append(bullet
-                    ? @"{\leveltext\'01" + Escape(BulletText(level)) + ";}{\\levelnumbers;}"
-                    : @"{\leveltext\'02\'" + level.ToString("x2", CultureInfo.InvariantCulture) + ".;}{\\levelnumbers\\'01;}");
+                    ? @"{\leveltext\'01" + Escape(spec.Label ?? BulletText(level)) + ";}{\\levelnumbers;}"
+                    : LevelText(spec.Label ?? ListNumbers.DefaultPattern(level)));
                 if (spec.NumberBold)
                 {
                     table.Append(@"\b");
@@ -1136,6 +1142,33 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         LeftIndent = Length.FromPoints((style.LeftIndent?.Points ?? 0) + ((level + 1) * 36.0)),
         FirstLineIndent = hanging ? style.FirstLineIndent ?? Length.FromPoints(-18) : style.FirstLineIndent,
     };
+
+    /// <summary>
+    /// a numbered level's \leveltext and \levelnumbers: the pattern's %1 to %9 become the characters 0 to 8, and
+    /// \levelnumbers gives where each stands (the length character being 0).
+    /// </summary>
+    private static string LevelText(string pattern)
+    {
+        var text = new StringBuilder();
+        var numbers = new StringBuilder();
+        var length = 0;
+        for (var index = 0; index < pattern.Length && length < 255; index++)
+        {
+            var character = pattern[index];
+            length++;
+            if (character == '%' && index + 1 < pattern.Length && pattern[index + 1] is >= '1' and <= '9')
+            {
+                text.Append(@"\'").Append((pattern[++index] - '1').ToString("x2", CultureInfo.InvariantCulture));
+                numbers.Append(@"\'").Append(length.ToString("x2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                text.Append(Escape(character.ToString()));
+            }
+        }
+
+        return @"{\leveltext\'" + length.ToString("x2", CultureInfo.InvariantCulture) + text + ";}{\\levelnumbers" + numbers + ";}";
+    }
 
     private static string BulletText(int level) => (level % 3) switch
     {

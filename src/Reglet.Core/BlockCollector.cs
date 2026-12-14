@@ -57,14 +57,21 @@ internal sealed class BlockCollector
     /// </summary>
     public void AddListItem(NumberingDefinition definition, int level, ListItem item)
     {
-        // A level deeper than the open ones has no parent: it becomes the next level.
-        var target = Math.Min(level, _open.Count);
+        // The item's place is the open list of its level (by w:ilvl, not by how many lists are open: a list may start
+        // at a deeper level, and then each later level is one fewer open lists down); a level deeper than the open ones
+        // becomes the next nesting position, one shallower than an open list ends that list.
+        var target = _open.FindIndex(open => open.SourceLevel >= level);
+        if (target < 0)
+        {
+            target = _open.Count;
+        }
 
         // The levels below the item end here.
         CloseLevels(target + 1);
 
         if (_open.Count > target
             && _open[target] is { } open
+            && open.SourceLevel == level
             && open.Definition.Name == definition.Name)
         {
             open.Items.Add(new OpenItem(item.Blocks));

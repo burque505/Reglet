@@ -941,9 +941,16 @@ public sealed class OdtDocumentReader : IDocumentReader
                 && parsedStart >= 1
                     ? parsedStart
                     : 1;
+            var isBullet = level.Name == Text + "list-level-style-bullet";
             byLevel[number] = new NumberingLevel
             {
-                Kind = level.Name == Text + "list-level-style-bullet" ? ListKind.Bullet : ListKind.Number,
+                Kind = isBullet ? ListKind.Bullet : ListKind.Number,
+                Label = isBullet
+                    ? ListNumbers.BulletOrNull(
+                        level.Attribute(Text + "bullet-char")?.Value,
+                        properties?.Attribute(Style + "font-name")?.Value ?? properties?.Attribute(Fo + "font-family")?.Value?.Trim('\'', '"'),
+                        number - 1)
+                    : ListNumbers.PatternOrNull(LabelPattern(level, number), number - 1),
                 Format = NumberFormatOf(level.Attribute(Style + "num-format")?.Value),
                 Start = start,
                 Suffix = level.Element(Style + "list-level-properties")?.Element(Style + "list-level-label-alignment")?.Attribute(Text + "label-followed-by")?.Value switch
@@ -979,6 +986,19 @@ public sealed class OdtDocumentReader : IDocumentReader
         return levels;
     }
 
+    /// <summary>
+    /// the label of a numbered ODT level as the model's pattern: num-prefix, the numbers of the display-levels last levels
+    /// joined by dots, num-suffix ("Section " 2 levels "" is "Section %1.%2").
+    /// </summary>
+    private static string LabelPattern(XElement level, int number)
+    {
+        var shown = int.TryParse(level.Attribute(Text + "display-levels")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            ? Math.Clamp(parsed, 1, number)
+            : 1;
+        var numbers = string.Join(".", Enumerable.Range(number - shown + 1, shown).Select(at => "%" + at.ToString(CultureInfo.InvariantCulture)));
+        return level.Attribute(Style + "num-prefix")?.Value + numbers + level.Attribute(Style + "num-suffix")?.Value;
+    }
+
     /// <summary>A definition name that is free and a valid NCName.</summary>
     private static string NextDefinitionName(HashSet<string> used)
     {
@@ -1004,6 +1024,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         "I" => ListNumberFormat.UpperRoman,
         "a" => ListNumberFormat.LowerLetter,
         "A" => ListNumberFormat.UpperLetter,
+        "01, 02, 03, ..." => ListNumberFormat.DecimalZero,
         _ => ListNumberFormat.Decimal,
     };
 

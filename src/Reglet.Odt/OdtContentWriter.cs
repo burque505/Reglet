@@ -1367,15 +1367,31 @@ internal static class OdtContentWriter
                 writer.WriteStartElement("text", "list-level-style-bullet", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
                 writer.WriteAttributeString(
-                    "text", "bullet-char", OdtNamespaces.Text, OdtListStyles.BulletChar(level));
+                    "text", "bullet-char", OdtNamespaces.Text, properties.Label is { Length: > 0 } bullet ? bullet[..1] : OdtListStyles.BulletChar(level));
             }
             else
             {
                 writer.WriteStartElement("text", "list-level-style-number", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
+                // ODF has no free label pattern: the text before the first number, the text after the last, and how many
+                // levels' numbers are shown (joined by dots) keep most of one ("Section %1.%2", "(%3)", "%1.%2.%3").
+                var label = OdtListStyles.Label(properties.Label ?? ListNumbers.DefaultPattern(level - 1));
                 writer.WriteAttributeString(
-                    "style", "num-format", OdtNamespaces.Style, OdtListStyles.NumberedFormat(properties.Format));
-                writer.WriteAttributeString("style", "num-suffix", OdtNamespaces.Style, ".");
+                    "style", "num-format", OdtNamespaces.Style, label.Levels == 0 ? string.Empty : OdtListStyles.NumberedFormat(properties.Format));
+                if (label.Prefix.Length > 0)
+                {
+                    writer.WriteAttributeString("style", "num-prefix", OdtNamespaces.Style, label.Prefix);
+                }
+
+                if (label.Suffix.Length > 0)
+                {
+                    writer.WriteAttributeString("style", "num-suffix", OdtNamespaces.Style, label.Suffix);
+                }
+
+                if (label.Levels > 1)
+                {
+                    writer.WriteAttributeString("text", "display-levels", OdtNamespaces.Text, OdtListStyles.Number(label.Levels));
+                }
                 if (properties.Start != 1)
                 {
                     writer.WriteAttributeString(
