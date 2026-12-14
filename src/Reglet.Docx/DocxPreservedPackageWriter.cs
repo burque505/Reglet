@@ -86,7 +86,7 @@ internal static class DocxPreservedPackageWriter
                     WriteXml(destination, writer => StripRelationships(entry, DocxConstants.VbaProjectRelationship).WriteTo(writer));
                     break;
                 case DocxConstants.SettingsPart:
-                    WriteSettings(entry, destination, evenAndOddHeaders, options, document.Metadata.Variables);
+                    WriteSettings(entry, destination, evenAndOddHeaders, options, document);
                     break;
                 default:
                     using (var content = ReaderGuard.OpenBounded(entry))
@@ -142,7 +142,7 @@ internal static class DocxPreservedPackageWriter
         Stream destination,
         bool evenAndOddHeaders,
         DocxWriteOptions options,
-        IReadOnlyDictionary<string, string>? variables)
+        PortableDocument document)
     {
         var settings = ReaderGuard.LoadXml(TemplatePackage.ReadEntry(entry)).Root;
         if (settings is null)
@@ -157,10 +157,11 @@ internal static class DocxPreservedPackageWriter
             evenAndOddHeaders,
             options.Protection,
             options.ProtectionPassword,
-            variables,
+            document.Metadata.Variables,
             options.InvalidXmlCharacters,
             options.AutoHyphenation,
-            options.HyphenationZone);
+            options.HyphenationZone,
+            document.Defaults.AddParagraphSpacing);
         WriteXml(destination, writer => settings.WriteTo(writer));
     }
 

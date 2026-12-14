@@ -19,6 +19,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     private readonly Dictionary<Color, int> _colorIndex = [];
     private readonly List<string> _authors = ["Unknown"];
     private readonly Dictionary<string, int> _styleIndex = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _characterStyleIndex = new(StringComparer.Ordinal);
     private readonly List<NumberingDefinition> _lists = [];
     private readonly Dictionary<string, int> _listIndex = new(StringComparer.Ordinal);
     private readonly ListCounters _counters = new();
@@ -72,6 +73,13 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             }
         }
 
+        // Character styles are numbered after the paragraph styles (one number space in RTF).
+        var nextStyle = _styleIndex.Values.Max() + 1;
+        foreach (var style in document.CharacterStyles)
+        {
+            _characterStyleIndex.TryAdd(style.Name, nextStyle + _characterStyleIndex.Count);
+        }
+
         var body = Body();
         var styles = StyleSheet();
         var lists = ListTables();
@@ -111,6 +119,13 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             .Append(@"\margl").Append(Twips(first.Margins.Left)).Append(@"\margr").Append(Twips(first.Margins.Right))
             .Append(@"\margt").Append(Twips(first.Margins.Top)).Append(@"\margb").Append(Twips(first.Margins.Bottom))
             .Append(@"\deftab720\widowctrl\ftnbj\aenddoc\fet2");
+        if (!document.Defaults.AddParagraphSpacing)
+        {
+            // The gap between two paragraphs is the larger of their spaces, as Word lays out a DOCX without
+            // w:doNotUseHTMLParagraphAutoSpacing (and writes this word for it); without it Word adds them up.
+            rtf.Append(@"\htmautsp");
+        }
+
         if (_evenAndOdd)
         {
             rtf.Append(@"\facingp");
@@ -213,6 +228,14 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             ParagraphProperties(sheet, style, compact: false);
             RunProperties(sheet, RunFormatResolver.Resolve(new TextRun(string.Empty), style, null));
             sheet.Append(@"\sbasedon0\snext0 ").Append(Name(name)).Append(";}\n");
+        }
+
+        foreach (var (name, number) in _characterStyleIndex)
+        {
+            if (RunFormatResolver.Find(document.CharacterStyles, name) is { } style)
+            {
+                sheet.Append(@"{\*\cs").Append(number).Append(@"\additive").Append(CharacterStyleProperties(style)).Append(' ').Append(Name(style.Name)).Append(";}\n");
+            }
         }
 
         return sheet.Append("}\n").ToString();
@@ -511,6 +534,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     private void Paragraph(ParagraphStyle style, IReadOnlyList<Inline> inlines, bool compact, (int List, int Level, string Text, NumberingLevel Spec)? marker, int? outline = null, string? before = null, string? after = null)
     {
         _afterTable = false;
+        var start = _out.Length;
         _out.Append(@"\pard\plain");
         if (_tableDepth > 0)
         {
@@ -541,6 +565,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         var mark = RunFormatResolver.Resolve(new TextRun(string.Empty), style, null);
         RunProperties(_out, mark);
         _out.Append(' ');
+        var properties = _out.ToString(start, _out.Length - start);
         if (marker is { } item)
         {
             // The marker as text for readers without list tables; RTF readers that know them skip \listtext.
@@ -569,7 +594,12 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         // (before and after: the start and end of a field whose result runs over several paragraphs)
         _out.Append(before);
         Inlines(inlines, style);
-        _out.Append(after);
+        if (after is not null)
+        {
+            // The field's group began in an earlier paragraph: closing it restores that paragraph's formatting, so
+            // this one's is stated again before its mark, as Word writes it.
+            _out.Append(after).Append(properties);
+        }
 
         // A tracked change without an end ends with its paragraph.
         _openRevisions.RemoveAll(open => !_revisions.EndedIds.Contains(open.Id));
@@ -680,6 +710,25 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
 
         // RTF limits a border to 75 twips (3.75 pt).
         output.Append(@"\brdrw").Append(Math.Clamp(Twips(border.Width), 1, 75)).Append(@"\brdrcf").Append(ColorIndex(border.Color));
+    }
+
+    /// <summary>The formatting a character style sets (font and size only when it sets them).</summary>
+    private string CharacterStyleProperties(CharacterStyle style)
+    {
+        var properties = new StringBuilder();
+        RunProperties(properties, RunFormatResolver.Resolve(new TextRun(string.Empty), null, style));
+        var text = properties.ToString();
+        // RunProperties begins with \fN\fsN: a style that sets neither leaves them to the run.
+        var fontEnd = text.IndexOf(@"\fs", StringComparison.Ordinal);
+        var sizeEnd = fontEnd + 3;
+        while (sizeEnd < text.Length && char.IsAsciiDigit(text[sizeEnd]))
+        {
+            sizeEnd++;
+        }
+
+        return (RunFormatResolver.FontName(style.FontFamily) is null ? string.Empty : text[..fontEnd])
+            + (style.FontSize is null ? string.Empty : text[fontEnd..sizeEnd])
+            + text[sizeEnd..];
     }
 
     private void RunProperties(StringBuilder output, TextRun run)
@@ -905,8 +954,15 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         }
 
         var run = RunFormatResolver.Resolve(raw, style, RunFormatResolver.Find(document.CharacterStyles, raw.CharacterStyleName));
-        // \plain: a run states its own formatting and inherits nothing switched on at the paragraph mark.
+        // \plain: a run states its own formatting and inherits nothing switched on at the paragraph mark. Its
+        // character style is named as well (Word, for one, does not show the Hyperlink style of a table of
+        // contents entry, but does show the same formatting given directly).
         _out.Append(@"{\plain");
+        if (raw.CharacterStyleName is { } characterStyle && _characterStyleIndex.TryGetValue(characterStyle, out var number))
+        {
+            _out.Append(@"\cs").Append(number);
+        }
+
         RunProperties(_out, run);
         Revision();
         _out.Append(' ').Append(Escape(run.Text)).Append('}');

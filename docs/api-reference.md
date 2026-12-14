@@ -404,6 +404,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `string FontFamily { get; init; }` — Default font family.
 - `string? EastAsianFontFamily { get; init; }` — The default font for East Asian characters (`TextRun.EastAsianFontFamily`); null means `DocumentDefaults.FontFamily`. DOCX writes it to `w:docDefaults`, ODT to the default style.
 - `Length FontSize { get; init; }` — Default font size.
+- `bool AddParagraphSpacing { get; init; }` — Whether the space after a paragraph and the space before the next add up, as Word lays out a document whose settings say so (`w:doNotUseHTMLParagraphAutoSpacing`, which documents Word makes carry). False, the default, means the larger of the two is the gap: Word's layout of a document without that setting, and the PDF layout's. The DOCX reader and writer keep the setting; the RTF writer writes `\htmautsp` when this is false and the RTF reader reads it. The PDF layout always uses the larger of the two.
 - `Color TextColor { get; init; }` — Default text color.
 - `ParagraphStyle ParagraphStyle { get; init; }` — Default paragraph style. Readers fill it from `w:docDefaults/w:pPrDefault` or the ODT default style; DOCX and ODT write it and the PDF layout applies it to a document built from the model.
 

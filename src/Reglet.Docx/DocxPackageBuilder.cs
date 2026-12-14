@@ -228,7 +228,7 @@ internal static class DocxPackageBuilder
             && DocxFontEmbedding.Embed(package, document, embeddedFonts, ref nextRelationshipIndex, handler);
         package.WriteXmlPart(
             DocxConstants.SettingsPart,
-            writer => WriteSettings(writer, evenAndOddHeaders, options.Protection, options.ProtectionPassword, document.Metadata.Variables, xmlBehavior, document.SourcePackage, options.AutoHyphenation, options.HyphenationZone, fontsEmbedded));
+            writer => WriteSettings(writer, evenAndOddHeaders, options.Protection, options.ProtectionPassword, document.Metadata.Variables, xmlBehavior, document.SourcePackage, options.AutoHyphenation, options.HyphenationZone, fontsEmbedded, document.Defaults.AddParagraphSpacing));
 
         // AF05: carry over source package parts the builder does not generate (comments, theme,
         // glossary, embeddings, unknown custom parts, …) so they survive a read→write round trip.
@@ -1094,11 +1094,12 @@ internal static class DocxPackageBuilder
         ReadOnlyMemory<byte>? sourcePackage,
         bool autoHyphenation = false,
         Length? hyphenationZone = null,
-        bool embedFonts = false)
+        bool embedFonts = false,
+        bool addParagraphSpacing = false)
     {
         if (ReadSourceSettings(sourcePackage) is { } settings)
         {
-            MergeSettings(settings, evenAndOddHeaders, protection, password, variables, xmlBehavior, autoHyphenation, hyphenationZone);
+            MergeSettings(settings, evenAndOddHeaders, protection, password, variables, xmlBehavior, autoHyphenation, hyphenationZone, addParagraphSpacing);
             settings.WriteTo(writer);
             return;
         }
@@ -1149,6 +1150,13 @@ internal static class DocxPackageBuilder
         }
 
         writer.WriteStartElement("w", "compat", DocxConstants.WordprocessingML);
+        if (addParagraphSpacing)
+        {
+            // The spaces between paragraphs add up; without this Word uses the larger of the two.
+            writer.WriteStartElement("w", "doNotUseHTMLParagraphAutoSpacing", DocxConstants.WordprocessingML);
+            writer.WriteEndElement();
+        }
+
         writer.WriteStartElement("w", "compatSetting", DocxConstants.WordprocessingML);
         WriteWAttribute(writer, "name", "compatibilityMode");
         WriteWAttribute(writer, "uri", DocxConstants.WordCompatibilityUri);
@@ -1251,7 +1259,8 @@ internal static class DocxPackageBuilder
         IReadOnlyDictionary<string, string>? variables,
         InvalidXmlCharacterBehavior xmlBehavior,
         bool autoHyphenation = false,
-        Length? hyphenationZone = null)
+        Length? hyphenationZone = null,
+        bool? addParagraphSpacing = null)
     {
         XNamespace w = DocxConstants.WordprocessingML;
         var existingProtection = settings.Elements(w + "documentProtection").ToList();
@@ -1311,6 +1320,11 @@ internal static class DocxPackageBuilder
                     new XAttribute(w + "val", DocxConstants.CompatibilityMode))));
         }
 
+        if (addParagraphSpacing is { } add)
+        {
+            SetParagraphSpacing(settings.Element(w + "compat")!, add);
+        }
+
         // The model's variables replace the source's (the reader maps them into the model);
         // without variables in the model the source's stay untouched.
         if (variables is not null)
@@ -1330,6 +1344,50 @@ internal static class DocxPackageBuilder
                 {
                     settings.Add(docVars);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The CT_Compat elements that come after <c>w:doNotUseHTMLParagraphAutoSpacing</c> (ISO/IEC 29500-1, 17.15.3): it
+    /// goes before the first of them.
+    /// </summary>
+    private static readonly HashSet<string> AfterParagraphSpacing = new(StringComparer.Ordinal)
+    {
+        "layoutRawTableWidth", "layoutTableRowsApart", "useWord97LineBreakRules", "doNotBreakWrappedTables",
+        "doNotSnapToGridInCell", "selectFldWithFirstOrLastChar", "applyBreakingRules", "doNotWrapTextWithPunct",
+        "doNotUseEastAsianBreakRules", "useWord2002TableStyleRules", "growAutofit", "useFELayout", "useNormalStyleForList",
+        "doNotUseIndentAsNumberingTabStop", "useAltKinsokuLineBreakRules", "allowSpaceOfSameStyleInTable",
+        "doNotSuppressIndentation", "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "underlineTabInNumList",
+        "displayHangulFixedWidth", "splitPgBreakAndParaMark", "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable",
+        "doNotVertAlignInTxbx", "useAnsiKerningPairs", "cachedColBalance", "compatSetting",
+    };
+
+    /// <summary>
+    /// States in <c>w:compat</c> whether the spaces between paragraphs add up (<c>w:doNotUseHTMLParagraphAutoSpacing</c>),
+    /// leaving a setting that already says so as it is.
+    /// </summary>
+    private static void SetParagraphSpacing(XElement compat, bool add)
+    {
+        XNamespace w = DocxConstants.WordprocessingML;
+        var settings = compat.Elements(w + "doNotUseHTMLParagraphAutoSpacing").ToList();
+        var adds = settings.FirstOrDefault() is { } setting && (string?)setting.Attribute(w + "val") is null or "1" or "true" or "on";
+        if (adds == add)
+        {
+            return;
+        }
+
+        settings.Remove();
+        if (add)
+        {
+            var element = new XElement(w + "doNotUseHTMLParagraphAutoSpacing");
+            if (compat.Elements().FirstOrDefault(child => AfterParagraphSpacing.Contains(child.Name.LocalName)) is { } following)
+            {
+                following.AddBeforeSelf(element);
+            }
+            else
+            {
+                compat.Add(element);
             }
         }
     }
