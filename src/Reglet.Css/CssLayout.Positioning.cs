@@ -177,7 +177,7 @@ internal sealed partial class CssLayout
         _stacks[stack].Dy = dy;
         for (var i = bookmarks; i < _bookmarks.Count; i++)
         {
-            _bookmarks[i] = (_bookmarks[i].Page, _bookmarks[i].Name, _bookmarks[i].Y + dy);
+            _bookmarks[i] = _bookmarks[i] with { Y = _bookmarks[i].Y + dy };
         }
     }
 

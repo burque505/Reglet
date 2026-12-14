@@ -37,6 +37,7 @@ internal static class CssChecks
             ResistsHostilePositioning();
             ResistsHostileFloats();
             DrawsMarginBoxes();
+            RunsHeaders();
             NamesPages();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
@@ -879,6 +880,60 @@ internal static class CssChecks
         // Declarations of the page context reach its margin boxes.
         var context = Page(Write($"<style>{Margined} @page {{ color: red; @top-center {{ content: 'XXXX'; font-size: 20pt }} }}</style><p>x</p>").Pdf);
         Require(Enumerable.Range(70, 60).Any(x => context.Is(x, 20, 255, 0, 0, 60)), "the page context's colour");
+    }
+
+    /// <summary>Phase 11b: string-set on elements and string() in margin boxes (CSS GCPM §1).</summary>
+    private static void RunsHeaders()
+    {
+        const string Break = "style='break-before: page'";
+        string[] Pages(string css, string body) => Texts(Write($"<style>{Margined} h1, h2 {{ margin: 0; font-size: 10pt }} {css}</style>{body}").Pdf).ToArray();
+
+        // content() of a heading; a page without an assignment takes the last value before it.
+        var chapters = Pages("h1 { string-set: chapter content() } @page { @top-center { content: 'H:' string(chapter) } }",
+            $"<h1>Alpha</h1><p>a</p><p {Break}>b</p><h1 {Break}>Beta</h1>");
+        Require(chapters.Length == 3 && chapters[0].Contains("H:Alpha", StringComparison.Ordinal) && chapters[1].Contains("H:Alpha", StringComparison.Ordinal)
+            && chapters[2].Contains("H:Beta", StringComparison.Ordinal), string.Join(" | ", chapters));
+
+        // The four keywords: first, last, first-except and start (the first assignment only when it starts the page).
+        var policies = Pages("h2 { string-set: s content() } @page { @top-left { content: 'F:' string(s) } @top-right { content: 'L:' string(s, last) }"
+            + " @bottom-left { content: 'X:' string(s, first-except) } @bottom-right { content: 'S:' string(s, start) } }",
+            $"<h2>One</h2><h2>Two</h2><p {Break}>b</p><p {Break}>c</p><h2>Three</h2>");
+        Require(policies.Length == 3, string.Join(" | ", policies));
+        Require(policies[0].Contains("F:One", StringComparison.Ordinal) && policies[0].Contains("L:Two", StringComparison.Ordinal) && !policies[0].Contains("X:One", StringComparison.Ordinal)
+            && !policies[0].Contains("X:Two", StringComparison.Ordinal) && policies[0].Contains("S:One", StringComparison.Ordinal), "page 1: " + policies[0]);
+        Require(policies[1].Contains("F:Two", StringComparison.Ordinal) && policies[1].Contains("X:Two", StringComparison.Ordinal) && policies[1].Contains("S:Two", StringComparison.Ordinal), "page 2: " + policies[1]);
+        Require(policies[2].Contains("F:Three", StringComparison.Ordinal) && policies[2].Contains("S:Two", StringComparison.Ordinal), "page 3, not at its start: " + policies[2]);
+
+        // Strings, attr() and content() joined; several names in one declaration; an inline element; document order of nested boxes.
+        var mixed = Pages("h1 { string-set: c 'Ch ' attr(data-n) ': ' content(), d 'D' } span { string-set: i content() } section { string-set: n 'Outer' } section h2 { string-set: n content() }"
+            + " @page { @top-left { content: string(c) '/' string(d) } @top-right { content: 'I:' string(i) } @bottom-left { content: 'N:' string(n) '+' string(n, last) } }",
+            "<h1 data-n='7'>Alpha</h1><p>x <span>Inl</span></p><section><h2>Inner</h2></section>");
+        Require(mixed[0].Contains("Ch 7: Alpha/D", StringComparison.Ordinal) && mixed[0].Contains("I:Inl", StringComparison.Ordinal) && mixed[0].Contains("N:Outer+Inner", StringComparison.Ordinal), mixed[0]);
+
+        // A box that moves to the next page takes its assignment along.
+        var moved = Pages("h2 { string-set: s content() } @page { @top-center { content: 'M:' string(s) } }",
+            "<div style='height: 100pt'></div><div style='break-inside: avoid'><h2>Moved</h2><div style='height: 50pt'></div></div>");
+        Require(moved.Length == 2 && !moved[0].Contains("M:Moved", StringComparison.Ordinal) && moved[1].Contains("M:Moved", StringComparison.Ordinal), string.Join(" | ", moved));
+
+        // start with the default margins of headings: the heading after a break, or first on the first page, starts its page.
+        var margined = Texts(Write($"<style>{Margined} h1 {{ string-set: c content(); font-size: 10pt }} @page {{ @top-center {{ content: 'S:' string(c, start) }} }}</style>"
+            + $"<h1>A</h1><p>a</p><h1 {Break}>B</h1>").Pdf);
+        Require(margined.Count == 2 && margined[0].Contains("S:A", StringComparison.Ordinal) && margined[1].Contains("S:B", StringComparison.Ordinal), string.Join(" | ", margined));
+
+        // A repeated table header does not assign again; a row's assignment goes with its first cell.
+        var rows = string.Concat(Enumerable.Range(1, 30).Select(i => $"<tr><td class='s'>R{i}</td></tr>"));
+        var table = Pages("th, td.s { string-set: c content() } tr.r { string-set: r 'Row ' content() } @page { @top-center { content: 'T:' string(c, last) '|' string(r) } }",
+            $"<table><thead><tr><th>Head</th></tr></thead>{rows}<tr class='r'><td>Z</td></tr></table>");
+        Require(table.Length > 2 && table.Skip(1).All(text => !text.Contains("T:Head", StringComparison.Ordinal)) && table[^1].Contains("|Row Z", StringComparison.Ordinal), string.Join(" | ", table));
+
+        // A hostile value is cut, not drawn whole on every page.
+        var huge = Write($"<style>{Margined} body {{ string-set: c {string.Concat(Enumerable.Repeat("content() ", 10_000))} }} @page {{ @top-center {{ content: string(c) }} }}</style><p>{new string('x', 5000)}</p>");
+        Require(huge.Result.Warnings.Any(warning => warning.Message.Contains("cut to 1000", StringComparison.Ordinal)), "a long value is cut");
+
+        // What is not evaluated is reported.
+        var (_, result) = Write($"<style>{Margined} h1 {{ string-set: c content(before) }} @page {{ @top-center {{ content: string(c, nonsense) }} }}</style><h1>x</h1>");
+        var warnings = string.Join(" | ", result.Warnings.Select(warning => warning.Message));
+        Require(warnings.Contains("content(before) in string-set", StringComparison.Ordinal) && warnings.Contains("unknown keyword", StringComparison.Ordinal), warnings);
     }
 
     private static void NamesPages()

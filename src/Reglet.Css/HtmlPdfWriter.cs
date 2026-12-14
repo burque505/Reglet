@@ -95,7 +95,7 @@ public sealed class HtmlPdfWriter
             pages.Add(canvas.AddPage(size));
         }
 
-        foreach (var operation in layout.Operations.Concat(new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames())))
+        foreach (var operation in layout.Operations.Concat(new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames(), layout.Strings, layout.PageAreaTop)))
         {
             pages[operation.Page].Draw(operation.Draw);
         }

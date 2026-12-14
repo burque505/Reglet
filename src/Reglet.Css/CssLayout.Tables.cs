@@ -55,6 +55,7 @@ internal sealed partial class CssLayout
         var tableLeft = containingLeft + marginLeft;
 
         // A table's margins collapse with its siblings', never with its content.
+        var flowBefore = _y;
         if (!restarted)
         {
             Margin(style.Margin[0].Resolve(containingWidth));
@@ -87,11 +88,7 @@ internal sealed partial class CssLayout
 
         Use(EndPage(_y));
         _paddingBox = (tableLeft, outerTop, width, _y);
-        if (box.Id is { Length: > 0 } id)
-        {
-            Use(Page(outerTop));
-            _bookmarks.Add((Page(outerTop), id, PaperY(outerTop, Page(outerTop))));
-        }
+        Anchor(box, outerTop, AtPageStart(flowBefore) || AtPageStart(outerTop) || Page(outerTop) > Page(flowBefore));
 
         Margin(style.Margin[2].Resolve(containingWidth));
         if (style.BreakAfter == CssBreak.Page && _cellDepth == 0)
@@ -420,11 +417,7 @@ internal sealed partial class CssLayout
     {
         var height = Contained(block, left, width, top);
         _y = top + height;
-        if (block.Id is { Length: > 0 } id)
-        {
-            Use(Page(top));
-            _bookmarks.Add((Page(top), id, PaperY(top, Page(top))));
-        }
+        Anchor(block, top);
 
         return height;
     }

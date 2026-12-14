@@ -19,7 +19,10 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
     private readonly record struct Box(string Name, string Context, string Declarations, string Text);
 
     /// <summary>The drawings of the margin boxes of every page.</summary>
-    public List<CssOperation> Draw(string?[] names)
+    /// <param name="names">The name of each page.</param>
+    /// <param name="strings">The string-set assignments with their page and y on the paper.</param>
+    /// <param name="areaTop">The top of the page area on the paper: an assignment there starts its page.</param>
+    public List<CssOperation> Draw(string?[] names, IEnumerable<(int Page, double Y, CssStringSet Set)> strings, double areaTop)
     {
         var result = new List<CssOperation>();
         if (!setup.Rules.Any(rule => rule.Boxes.Count > 0))
@@ -27,11 +30,44 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
             return result;
         }
 
+        // Per page the assignments in document order; the entry value of a name is its last value on the pages before.
+        var byPage = strings.ToLookup(item => item.Page);
+        var entry = new Dictionary<string, string>(StringComparer.Ordinal);
         var (width, height, top, right, bottom, left) = (setup.Width, setup.Height, setup.Top, setup.Right, setup.Bottom, setup.Left);
         for (var page = 0; page < names.Length; page++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var boxes = Boxes(page, names[page], names.Length);
+            var onPage = byPage[page].OrderBy(item => item.Set.Order).ToList();
+            var span = new Dictionary<string, (int First, int Last)>(StringComparer.Ordinal);
+            for (var i = 0; i < onPage.Count; i++)
+            {
+                span[onPage[i].Set.Name] = span.TryGetValue(onPage[i].Set.Name, out var known) ? (known.First, i) : (i, i);
+            }
+
+            string String(string name, string policy)
+            {
+                var start = entry.GetValueOrDefault(name, string.Empty);
+                if (!span.TryGetValue(name, out var found))
+                {
+                    return start;
+                }
+
+                var first = onPage[found.First];
+                return policy switch
+                {
+                    "start" => first.Y <= areaTop + 0.01 ? first.Set.Value : start,
+                    "last" => onPage[found.Last].Set.Value,
+                    "first-except" => string.Empty,
+                    _ => first.Set.Value,
+                };
+            }
+
+            var boxes = Boxes(page, names[page], names.Length, String);
+            foreach (var item in onPage)
+            {
+                entry[item.Set.Name] = item.Set.Value;
+            }
+
             if (boxes.Count == 0)
             {
                 continue;
@@ -92,7 +128,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
     }
 
     /// <summary>The generated margin boxes of a page: the declarations of the rules that apply, by specificity and then in document order.</summary>
-    private Dictionary<string, Box> Boxes(int page, string? name, int pages)
+    private Dictionary<string, Box> Boxes(int page, string? name, int pages, Func<string, string, string> strings)
     {
         var rules = setup.Rules.Where(rule => rule.Matches(page, name)).OrderBy(rule => rule.Specificity).ToList();
         var context = Cascade(rules.Select(rule => rule.Context));
@@ -109,7 +145,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         foreach (var (box, bodies) in declarations)
         {
             var text = Cascade(bodies);
-            if (Content(HtmlStyles.Declarations(text).GetValueOrDefault("content"), page + 1, pages) is { } content)
+            if (Content(HtmlStyles.Declarations(text).GetValueOrDefault("content"), page + 1, pages, strings) is { } content)
             {
                 boxes[box] = new Box(box, context, text, content);
             }
@@ -133,10 +169,11 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
     }
 
     /// <summary>
-    /// The text of a <c>content</c> value: strings, <c>counter(page)</c> and <c>counter(pages)</c> with a list style; null
-    /// when the box is not generated (no value, <c>none</c>, <c>normal</c>).
+    /// The text of a <c>content</c> value: strings, <c>counter(page)</c> and <c>counter(pages)</c> with a list style and
+    /// <c>string(name, first | start | last | first-except)</c> from <paramref name="strings"/>; null when the box is not
+    /// generated (no value, <c>none</c>, <c>normal</c>).
     /// </summary>
-    internal string? Content(string? value, int page, int pages)
+    internal string? Content(string? value, int page, int pages, Func<string, string, string>? strings = null)
     {
         value = value?.Trim();
         if (value is null or "" or "none" or "normal")
@@ -180,9 +217,26 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
 
                 i = close + 1;
             }
+            else if (value.AsSpan(i).StartsWith("string(", StringComparison.OrdinalIgnoreCase))
+            {
+                var close = value.IndexOf(')', i);
+                close = close < 0 ? value.Length : close;
+                var arguments = value[(i + 7)..close].Split(',').Select(part => part.Trim()).ToArray();
+                var policy = arguments.Length > 1 ? arguments[1].ToLowerInvariant() : "first";
+                if (policy is "first" or "start" or "last" or "first-except")
+                {
+                    text.Append(strings?.Invoke(arguments[0], policy) ?? string.Empty);
+                }
+                else
+                {
+                    warn($"HTML to PDF: string({value[(i + 7)..close]}) in a margin box has an unknown keyword and is left out.");
+                }
+
+                i = close + 1;
+            }
             else
             {
-                // string(), attr(), counters() and the others: left out (shortcut: no running headers).
+                // attr(), counters() and the others: left out.
                 var end = value.IndexOfAny([' ', '"', '\''], i);
                 end = end < 0 ? value.Length : end;
                 var close = value.IndexOf(')', i);
@@ -193,6 +247,118 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         }
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The assignments of a <c>string-set</c> value (CSS GCPM §1.1): per name the strings, <c>content()</c> (the text of the
+    /// element, white space collapsed) and <c>attr()</c> joined. Other parts are reported and left out.
+    /// </summary>
+    /// <summary>The longest value of a named string: a running header, not the text of a whole document drawn on every page.</summary>
+    private const int MaxStringValue = 1000;
+
+    internal static List<(string Name, string Value)> StringSets(string value, HtmlNode element, Action<string> warn)
+    {
+        var result = new List<(string Name, string Value)>();
+        foreach (var assignment in TopLevel(value, ','))
+        {
+            var parts = TopLevel(assignment, ' ');
+            if (parts.Count == 0 || !CssPage.IsName(parts[0].ToLowerInvariant()))
+            {
+                warn($"HTML to PDF: string-set: {assignment.Trim()} is not a valid assignment and left out.");
+                continue;
+            }
+
+            var text = new StringBuilder();
+            foreach (var part in parts.Skip(1))
+            {
+                if (text.Length >= MaxStringValue)
+                {
+                    break;
+                }
+
+                var lower = part.ToLowerInvariant().Replace(" ", string.Empty, StringComparison.Ordinal);
+                if (part[0] is '"' or '\'')
+                {
+                    String(part, 0, text);
+                }
+                else if (lower is "content()" or "content(text)")
+                {
+                    text.Append(string.Join(' ', element.TextContent().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+                }
+                else if (lower.StartsWith("attr(", StringComparison.Ordinal) && lower.EndsWith(')'))
+                {
+                    text.Append(element.Attribute(part[5..^1].Trim()) ?? string.Empty);
+                }
+                else
+                {
+                    // shortcut: content(before|after|marker|first-letter) and counters are not evaluated.
+                    warn($"HTML to PDF: {part} in string-set is not supported and left out.");
+                }
+            }
+
+            if (text.Length > MaxStringValue)
+            {
+                warn($"HTML to PDF: the value of string-set {parts[0]} is cut to {MaxStringValue} characters.");
+                text.Length = MaxStringValue;
+            }
+
+            result.Add((parts[0], text.ToString()));
+        }
+
+        return result;
+    }
+
+    /// <summary>The parts of a value split at <paramref name="separator"/> outside strings and parentheses, empty ones dropped.</summary>
+    private static List<string> TopLevel(string value, char separator)
+    {
+        var parts = new List<string>();
+        var (start, depth) = (0, 0);
+        char? quote = null;
+        for (var i = 0; i <= value.Length; i++)
+        {
+            var c = i < value.Length ? value[i] : separator;
+            if (quote is { } open)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == open)
+                {
+                    quote = null;
+                }
+
+                if (i < value.Length)
+                {
+                    continue;
+                }
+            }
+
+            if (c is '"' or '\'' && i < value.Length)
+            {
+                quote = c;
+            }
+            else if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if ((c == separator || (separator == ' ' && char.IsWhiteSpace(c))) && depth == 0 || i == value.Length)
+            {
+                var part = value[start..Math.Min(i, value.Length)].Trim();
+                if (part.Length > 0)
+                {
+                    parts.Add(part);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        return parts;
     }
 
     /// <summary>A CSS string from its opening quote, its escapes resolved; returns the index after it.</summary>

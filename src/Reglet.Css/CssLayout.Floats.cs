@@ -362,11 +362,7 @@ internal sealed partial class CssLayout
         _markers.Clear();
         _markers.AddRange(markers);
         _insideMarker = inside;
-        if (box.Id is { Length: > 0 } id)
-        {
-            Use(Page(top));
-            _bookmarks.Add((Page(top), id, PaperY(top, Page(top))));
-        }
+        Anchor(box, top);
 
         return height + edges.Vertical + edges.MarginTop + edges.MarginBottom;
     }

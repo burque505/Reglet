@@ -11,6 +11,20 @@ alternative text are reported. It works for the document writer, `PdfCanvas` and
 because they lose the structure tree. With `HtmlPdfWriter` register the fonts under the CSS family names
 (`Times New Roman` for the default style sheet).
 
+### Running headers in HTML to PDF
+
+`HtmlPdfWriter` sets running headers and footers as CSS Generated Content for Paged Media says: `string-set` on an
+element assigns a named string (strings, `content()` for the element's text, `attr()`, several names separated by
+commas, on block, inline and row elements; a value is cut at 1,000 characters), and `string(name)` in the `content` of a
+margin box shows it. `content(before)`, `content(after)` and assignments on row groups are reported and left out. The keywords
+`first` (default), `start`, `last` and `first-except` choose among the assignments on a page; a page without one shows
+the last value before it.
+
+```css
+h1 { string-set: chapter content() }
+@page { @top-center { content: string(chapter) } @bottom-right { content: counter(page) } }
+```
+
 ### Fixes
 
 - PDF/A (and now PDF/UA) with fonts only for named families no longer fails at every page start: the footnote font is

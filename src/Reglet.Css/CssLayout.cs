@@ -28,7 +28,8 @@ internal sealed partial class CssLayout
     private readonly List<CssOperation> _canvas = [];
     private readonly List<(int Layer, int Stack, int Clip, List<CssOperation> Operations)> _backgrounds = [];
     private readonly List<CssOperation> _content = [];
-    private readonly List<(int Page, string Name, double Y)> _bookmarks = [];
+    // Named places: the destinations of ids (Value null) and the string-set assignments (CSS GCPM §1.1), in layout order.
+    private readonly List<(int Page, string Name, double Y, CssStringSet? Set)> _bookmarks = [];
     private readonly List<Frame> _waiting = [];
     private double _y;
     private double _positive;
@@ -63,7 +64,13 @@ internal sealed partial class CssLayout
     /// <summary>The drawings in painting order.</summary>
     public IEnumerable<CssOperation> Operations => _canvas.Concat(Painted());
 
-    public IReadOnlyList<(int Page, string Name, double Y)> Bookmarks => _bookmarks;
+    public IEnumerable<(int Page, string Name, double Y)> Bookmarks => _bookmarks.Where(place => place.Set is null).Select(place => (place.Page, place.Name, place.Y));
+
+    /// <summary>The string-set assignments with their page and y on the paper.</summary>
+    public IEnumerable<(int Page, double Y, CssStringSet Set)> Strings => _bookmarks.Where(place => place.Set is not null).Select(place => (place.Page, place.Y, place.Set!));
+
+    /// <summary>The top of the page area on the paper: an assignment there stands at the start of its page.</summary>
+    public double PageAreaTop => _top;
 
     public int PageCount => _lastPage + 1;
 
@@ -201,6 +208,33 @@ internal sealed partial class CssLayout
         else
         {
             _pageNames.Add((page, name));
+        }
+    }
+
+    /// <summary>
+    /// The named destination of a box with an id and its string-set assignments, where the box starts. An assignment of a
+    /// box that starts its page stands at the top of the page area; those of a repeated table header are not taken again.
+    /// </summary>
+    private void Anchor(CssBlock box, double top, bool? startsPage = null)
+    {
+        if (box.Id is not { Length: > 0 } && box.Strings is null)
+        {
+            return;
+        }
+
+        var page = Page(top);
+        Use(page);
+        if (box.Id is { Length: > 0 } id)
+        {
+            _bookmarks.Add((page, id, PaperY(top, page), null));
+        }
+
+        if (_repeating == 0)
+        {
+            foreach (var set in box.Strings ?? [])
+            {
+                _bookmarks.Add((page, set.Name, startsPage ?? AtPageStart(top) ? _top : PaperY(top, page), set));
+            }
         }
     }
 
@@ -362,6 +396,7 @@ internal sealed partial class CssLayout
         var borderBoxWidth = contentWidth + borderLeft + borderRight + paddingLeft + paddingRight;
 
         // Vertical start: the top margin collapses with the margins before it unless a border or padding stands between.
+        var flowBefore = _y;
         Margin(style.Margin[0].Resolve(containingWidth));
         var hasTopEdge = borderTop > 0 || paddingTop > 0 || box.Image is not null;
         if (box.Image is not null)
@@ -430,10 +465,10 @@ internal sealed partial class CssLayout
             DrawMarker(own, contentLeft, frame.Top!.Value + _inline.Strut(own.Style).Top);
         }
 
-        if (box.Id is { Length: > 0 } id && frame.Top is { } anchorTop)
+        if (frame.Top is { } anchorTop)
         {
-            Use(Page(anchorTop));
-            _bookmarks.Add((Page(anchorTop), id, PaperY(anchorTop, Page(anchorTop))));
+            // Nothing but margins before it on its page: it starts the page (for string(name, start)).
+            Anchor(box, anchorTop, AtPageStart(flowBefore) || Page(anchorTop) > Page(flowBefore));
         }
 
         _paddingBox = (borderBoxLeft + borderLeft, frame.Top!.Value + borderTop, borderBoxWidth - borderLeft - borderRight, bottom - borderBottom);
@@ -776,9 +811,9 @@ internal sealed partial class CssLayout
 
         foreach (var atom in line.Atoms)
         {
-            if (atom.Kind == CssAtomKind.Anchor)
+            if (atom.Kind == CssAtomKind.Anchor && (atom.Set is null || _repeating == 0))
             {
-                _bookmarks.Add((page, atom.Text, _paperHeight - pdfBaseline - line.Top));
+                _bookmarks.Add((page, atom.Text, _paperHeight - pdfBaseline - line.Top, atom.Set));
             }
             else if (atom.Kind == CssAtomKind.Image && !atom.Style.Hidden)
             {

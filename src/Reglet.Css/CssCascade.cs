@@ -626,6 +626,9 @@ internal static class CssCascade
                 }
 
                 break;
+            case "string-set":
+                style.StringSet = keyword == "none" ? null : text;
+                break;
             case "page":
                 if (keyword == "auto")
                 {
@@ -687,6 +690,7 @@ internal static class CssCascade
             case "z-index": style.ZIndex = source.ZIndex; break;
             case "clear": style.Clear = source.Clear; break;
             case "page": style.Page = source.Page; break;
+            case "string-set": style.StringSet = source.StringSet; break;
             case "overflow" or "overflow-x" or "overflow-y": style.Overflow = source.Overflow; break;
             case "visibility": style.Hidden = source.Hidden; break;
             case "text-transform": style.TextTransform = source.TextTransform; break;

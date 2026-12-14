@@ -939,6 +939,8 @@ placed by their offsets; written on the diagram path.
 - [x] 10e (first part): `@page` margin boxes (all sixteen, `counter(page)` and `counter(pages)`, sizes as css-page-3 §5.3.2), `:first`, `:left`, `:right`, named pages with `page`
 - [x] 10e (second part): a tagged PDF from the boxes (headings, paragraphs, lists with labels and bodies, tables, figures with alt text, links with object references), kids in document order, pagination artifacts
 - [x] 10c: floats with the lines beside them shortened, `clear` (also `<br clear>`), `inline-block` and `inline-table` on the line, block formatting contexts (`overflow`, `flow-root`, cells, floats) that hold their floats and stand beside others, `align` on pictures and tables
+- [x] 11a: `PdfWriteOptions.PdfUA` claims PDF/UA-1 for the tagged PDF
+- [x] 11b: running headers: `string-set` on elements (strings, `content()`, `attr()`, several names; block, inline and row elements; values cut at 1,000 characters), `string(name, first | start | last | first-except)` in margin boxes, the value carried to pages without an assignment; `content(before|after|marker|first-letter)` and row groups are reported
 - [x] MCP: `convert_document` lays HTML out with CSS for PDF, and `render_page` draws HTML so (other conversions of HTML read it into the model)
 - [x] Swift port (10a to 10e, and the MCP tools)
 

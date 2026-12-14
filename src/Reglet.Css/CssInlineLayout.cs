@@ -41,6 +41,9 @@ internal sealed class CssAtom
 
     public string Text { get; init; } = string.Empty;
 
+    /// <summary>The <c>string-set</c> assignment of an anchor atom (its text is then the string's name).</summary>
+    public CssStringSet? Set { get; init; }
+
     public PdfFontHandle? Font { get; init; }
 
     public double Width { get; set; }
@@ -434,7 +437,7 @@ internal sealed class CssInlineLayout(CssFonts fonts, double pageHeight)
                     afterSpace = false;
                     break;
                 case CssAnchor anchor:
-                    atoms.Add(new CssAtom { Kind = CssAtomKind.Anchor, Style = anchor.Style, Span = anchor.Span, Text = anchor.Name });
+                    atoms.Add(new CssAtom { Kind = CssAtomKind.Anchor, Style = anchor.Style, Span = anchor.Span, Text = anchor.Name, Set = anchor.Set });
                     break;
                 case CssImageInline image:
                     var (imageWidth, imageHeight) = CssImageSize.Resolve(image.Image, image.Style, width, pageHeight);
