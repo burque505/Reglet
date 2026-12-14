@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.15.0
 
 ### PDF/UA
 
