@@ -3806,8 +3806,8 @@ public sealed class DocxDocumentReader : IDocumentReader
         var fonts = levelProperties?.Element(W + "rFonts");
         var (left, firstLine) = IndentOf(level.Element(W + "pPr")?.Element(W + "ind"));
 
-        // Word 6's numbering (w:legacy, kept by documents made from old ones): with a legacyIndent the text starts at
-        // the paragraph's indent as after a tab; without one it follows the number after legacySpace, with no tab. Word
+        // Word 6's numbering (w:legacy, kept by documents made from old ones): a tab follows the number, also with no
+        // legacy indent or space (Word's ListLevel.TrailingCharacter); only a legacySpace without an indent is a space. Word
         // takes the indents from the paragraph and its style, not from legacyIndent.
         var suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
         {
@@ -3819,7 +3819,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             TryPoints(legacy.Attribute(W + "legacyIndent")?.Value, out var legacyIndent);
             TryPoints(legacy.Attribute(W + "legacySpace")?.Value, out var legacySpace);
-            suffix = legacyIndent > 0 ? ListSuffix.Tab : legacySpace > 0 ? ListSuffix.Space : ListSuffix.Nothing;
+            suffix = legacyIndent <= 0 && legacySpace > 0 ? ListSuffix.Space : ListSuffix.Tab;
         }
 
         // Indents that are both the defaults stay null (null means the default; our writer always states them).

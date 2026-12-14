@@ -117,7 +117,7 @@ Legend:
 | Feature | DOCX | ODT | PDF |
 | --- | --- | --- | --- |
 | Bullet and numbered lists (start value and number format configurable) | supported | supported | supported |
-| Character after the marker (`NumberingLevel.Suffix`: tab, space, nothing) | supported (`w:suff`; Word 6's `w:legacy` read: no legacy indent = nothing) | supported (`text:label-followed-by`) | supported (a tab to the item indent, else right after the marker) |
+| Character after the marker (`NumberingLevel.Suffix`: tab, space, nothing) | supported (`w:suff`; Word 6's `w:legacy` read: a tab, a space only for a legacy space without an indent) | supported (`text:label-followed-by`) | supported (a tab to the item indent, else right after the marker) |
 | List indents (`NumberingLevel.LeftIndent`/`FirstLineIndent`; a list paragraph's left indent adds to the level's, its first-line indent replaces it) | supported (`w:lvl/w:pPr/w:ind`; a list paragraph's indent read as Word lays it out: its own `w:ind` over the level's over the style's; RTF `\listlevel \li \fi`, the paragraph's `\li \fi` stated whole) | supported (`fo:margin-left`/`fo:text-indent` of the level; a paragraph's own indent written and read whole) | supported (the marker at the first-line indent) |
 | List paragraph formatting (spacing, alignment; the number has the mark's font, size and bold, `ParagraphStyle.MarkBold`) | supported (`w:contextualSpacing` leaves the spacing to the list's) | supported (no paragraph mark: the number's own formatting) | supported |
 | Lists: color/format per level | supported (AJ04, the color and the weight of the number) | supported (AJ04, the color and the weight of the number) | supported (AJ04, the color and the weight of the number) |

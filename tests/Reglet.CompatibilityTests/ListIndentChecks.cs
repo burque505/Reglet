@@ -10,7 +10,7 @@ using Reglet;
 /// paragraph's own indent is stated against its level's (its left indent adds to the level's, its first-line indent
 /// replaces it) and the DOCX reader works it out as Word lays it out (the paragraph's <c>w:ind</c> over the level's over
 /// the style's). A list paragraph keeps its other formatting (spacing, alignment, the bold of its mark, which its number
-/// has). Word 6's numbering (<c>w:legacy</c>) puts the text right after the number when it has no legacy indent; a
+/// has). Word 6's numbering (<c>w:legacy</c>) puts a tab after the number even with no legacy indent or space, as Word does; a
 /// definition that only names a list style (<c>w:numStyleLink</c>) has that style's levels. A paragraph without a style
 /// has the document's default paragraph style.
 /// </summary>
@@ -93,7 +93,7 @@ internal static class ListIndentChecks
         Require(own.LeftIndent?.Points == 54 && own.FirstLineIndent?.Points == -18, $"the level's own indent: {own.LeftIndent} {own.FirstLineIndent}");
         var none = document.Numbering.Single(definition => definition.Name == "Numbering2").Levels[0];
         Require(none.LeftIndent is null && none.FirstLineIndent is null, $"a level without w:ind sets none: {none.LeftIndent} {none.FirstLineIndent}");
-        Require(none.Suffix == ListSuffix.Nothing, "Word 6's numbering without a legacy indent: nothing after the number");
+        Require(none.Suffix == ListSuffix.Tab, "Word 6's numbering without a legacy indent or space: a tab after the number, as Word");
     }
 
     private static void ListParagraphsKeepWordsIndent()
@@ -132,10 +132,10 @@ internal static class ListIndentChecks
         var item = Items(document)[0];
         Require(item.LeftIndent?.Points == -36 && item.FirstLineIndent?.Points == 0, $"no indent: {item.LeftIndent} {item.FirstLineIndent}");
         var rtf = WriteRtf(document);
-        Require(rtf.Contains(@"\levelfollow2", StringComparison.Ordinal), "nothing follows the number");
+        Require(rtf.Contains(@"\levelfollow0", StringComparison.Ordinal), "a tab follows the number");
         var paragraph = ParagraphOf(rtf, "Formation");
         Require(paragraph.Contains(@"\li0", StringComparison.Ordinal) && paragraph.Contains(@"\fi0", StringComparison.Ordinal), "a zero indent is stated: " + paragraph);
-        Require(paragraph.Contains(" 1.}", StringComparison.Ordinal), "the number text without a tab: " + paragraph);
+        Require(paragraph.Contains(@" 1.\tab}", StringComparison.Ordinal), "the number text with its tab: " + paragraph);
     }
 
     private static void LegacyIndentLeavesTheStylesHanging()
@@ -220,7 +220,7 @@ internal static class ListIndentChecks
 
     private static void WritesAPdf()
     {
-        // The PDF places the number at the first-line indent and the text right after it (nothing follows the number).
+        // The PDF places the number at the first-line indent and the text after a tab, as Word.
         var document = ReadDocx(Item(2, "Formation", more: "<w:ind w:left='0'/>") + Item(1, "Level"));
         using var buffer = new MemoryStream();
         new PdfDocumentWriter().WriteAsync(document, buffer).GetAwaiter().GetResult();
