@@ -108,9 +108,8 @@ internal sealed partial class CssLayout
     /// <summary>The justify-content keyword along the flex direction: start, end, left and right are physical (css-align-3 §6.1).</summary>
     private static string Justification(string keyword, bool row, bool reverse) => keyword switch
     {
-        "start" => reverse ? "flex-end" : "flex-start",
+        "start" or "left" => reverse ? "flex-end" : "flex-start",
         "end" => reverse ? "flex-start" : "flex-end",
-        "left" => !row || !reverse ? (reverse ? "flex-end" : "flex-start") : "flex-end",
         "right" => !row ? (reverse ? "flex-end" : "flex-start") : reverse ? "flex-start" : "flex-end",
         _ => keyword,
     };
