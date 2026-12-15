@@ -18,6 +18,7 @@ internal static class ListLabelChecks
             KeepsLabelsInOdt();
             ReadsWordRtfLabels();
             ReadsWordDocxBullets();
+            CapsLongLevelTexts();
             ReadsDefaultsAsNull();
             WritesPdf();
             Console.WriteLine("List labels: all checks passed.");
@@ -139,6 +140,20 @@ internal static class ListLabelChecks
         Require(levels[0].Label is null, "the Symbol bullet is the default bullet of level 1: " + levels[0].Label);
         Require(levels[1].Label == "\u25AA", "the Wingdings square: " + levels[1].Label);
         Require(levels[2].Label == "o", "a letter in an ordinary font stays: " + levels[2].Label);
+    }
+
+    private static void CapsLongLevelTexts()
+    {
+        // Word and RTF allow 255 characters of level text; a longer one is cut there when read.
+        var numbering = "<w:numbering xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:abstractNum w:abstractNumId='0'>"
+            + "<w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='" + new string('x', 10000) + "%1.'/></w:lvl>"
+            + "<w:lvl w:ilvl='1'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='" + new string('y', 10000) + "'/></w:lvl>"
+            + "</w:abstractNum><w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num></w:numbering>";
+        var body = "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>";
+        var document = new DocxDocumentReader().Read(new MemoryStream(Docx(body, numbering))).Document;
+        var levels = document.Numbering.Single().Levels;
+        Require(levels[0].Label?.Length == ListNumbers.MaxLabelLength, "a long number pattern is capped: " + levels[0].Label?.Length);
+        Require(levels[1].Label?.Length == ListNumbers.MaxLabelLength, "a long bullet is capped: " + levels[1].Label?.Length);
     }
 
     private static void ReadsDefaultsAsNull()

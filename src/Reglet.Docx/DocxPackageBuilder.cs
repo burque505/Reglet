@@ -43,6 +43,7 @@ internal static class DocxPackageBuilder
 
         cancellationToken.ThrowIfCancellationRequested();
         DocumentLimits.Enforce(document, options.Limits);
+        using var styleNames = DocxStyleNames.For(document);
 
         // OF-C03: an internal link or a page reference whose bookmark is missing, or that points
         // into a header or footer, is written as it is but leads nowhere. Word shows an error for

@@ -1148,38 +1148,57 @@ public sealed class DocxDocumentReader : IDocumentReader
     private static IEnumerable<XElement> WithTablesOfContents(IEnumerable<XElement> elements)
     {
         var list = elements.ToList();
+        var closes = TocCloses(list);
+        for (var index = 0; index < list.Count; index++)
+        {
+            if (closes[index] is var end and > 0)
+            {
+                yield return new XElement(TocGroup, list.Skip(index).Take(end - index + 1));
+                index = end;
+                continue;
+            }
+
+            yield return list[index];
+        }
+    }
+
+    /// <summary>
+    /// For each paragraph that opens a <c>TOC</c> field, the index of the paragraph that closes it (the first after it
+    /// where the fields begun since are all ended and one more), when that comes before a section break or anything
+    /// other than a paragraph; otherwise -1. One pass: each paragraph's field count is taken once, and the open TOC
+    /// fields wait in a heap by the depth that closes them (a file can hold many that never close).
+    /// </summary>
+    private static int[] TocCloses(List<XElement> list)
+    {
+        var closes = new int[list.Count];
+        Array.Fill(closes, -1);
+        var open = new PriorityQueue<int, long>(); // index, by the depth that closes it (deepest first)
+        long depth = 0; // fields begun less ended, over the paragraphs so far
         for (var index = 0; index < list.Count; index++)
         {
             var element = list[index];
-            if (element.Name == W + "p" && OpenTocBegin(element) is not null)
+            if (element.Name != W + "p" || element.Element(W + "pPr")?.Element(W + "sectPr") is not null)
             {
-                var depth = 1;
-                var end = index + 1;
-                for (; end < list.Count && depth > 0; end++)
-                {
-                    var next = list[end];
-                    if (next.Name != W + "p" || next.Element(W + "pPr")?.Element(W + "sectPr") is not null)
-                    {
-                        break;
-                    }
-
-                    depth += FieldDepthChange(next);
-                    if (depth <= 0)
-                    {
-                        break;
-                    }
-                }
-
-                if (depth <= 0 && end < list.Count)
-                {
-                    yield return new XElement(TocGroup, list.Skip(index).Take(end - index + 1));
-                    index = end;
-                    continue;
-                }
+                open.Clear();
+                depth = 0;
+                continue;
             }
 
-            yield return element;
+            depth += FieldDepthChange(element);
+            while (open.TryPeek(out var start, out var negativeClose) && depth <= -negativeClose)
+            {
+                open.Dequeue();
+                closes[start] = index;
+            }
+
+            if (OpenTocBegin(element) is not null)
+            {
+                // Closed where the depth after this paragraph falls by one.
+                open.Enqueue(index, -(depth - 1));
+            }
         }
+
+        return closes;
     }
 
     /// <summary>

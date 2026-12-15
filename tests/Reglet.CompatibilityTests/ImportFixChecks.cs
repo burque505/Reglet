@@ -17,6 +17,7 @@ internal static class ImportFixChecks
         {
             KeepsRtfParagraphStyles();
             KeepsRtfStylesInDocx();
+            KeepsACustomHeadingStyle();
             WritesNoEmptyTabs();
             ClearsTabsOfTheNamedStyle();
             WritesNoEmptyItemBeforeANestedList();
@@ -76,6 +77,24 @@ internal static class ImportFixChecks
         Require(StyleOf(title) == "Heading1", "the DOCX heading has pStyle Heading1: " + StyleOf(title));
         Require(title.Descendants(W + "r").First().Element(W + "rPr")?.Element(W + "b") is null, "the heading's text is bold through its style, not directly");
         Require(StyleOf(paragraphs.First(paragraph => Text(paragraph) == "Body")) == "BodyText2", "the body paragraph has pStyle BodyText2");
+    }
+
+    private static void KeepsACustomHeadingStyle()
+    {
+        // A heading made by a custom style: the outline level is the style's, the runs state nothing of their own.
+        var document = ReadRtf(@"{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}"
+            + @"{\stylesheet{\s0\f0\fs22 Normal;}{\s15\outlinelevel0\i\f0\fs40 Chapter Title;}}"
+            + @"\pard\plain\s15\outlinelevel0\i\f0\fs40 Beginnings\par\pard\plain\f0\fs22 Text\par}");
+        var heading = document.Sections[0].Blocks.OfType<Heading>().Single();
+        Require(heading.Level == HeadingLevel.Level1, "the outline level makes a first-level heading: " + heading.Level);
+        Require(heading.Style.StyleName == "ChapterTitle", "the heading keeps its own style: " + heading.Style.StyleName);
+        var run = heading.Inlines.OfType<TextRun>().Single();
+        Require(run.Italic is null && run.FontSize is null, "the run states nothing of its style");
+        var style = document.Styles.Single(style => style.StyleName == "ChapterTitle");
+        Require(style.Italic == true && style.FontSize?.Points == 20, "the style is italic, 20 pt");
+
+        var title = DocumentXml(document).Descendants(W + "p").First();
+        Require(StyleOf(title) == "ChapterTitle", "the DOCX heading has pStyle ChapterTitle: " + StyleOf(title));
     }
 
     private static void WritesNoEmptyTabs()
