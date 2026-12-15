@@ -37,7 +37,10 @@ internal sealed class CssBlock(CssStyle style)
     /// collapsible white space (css-flexbox-1 §4: absolutely positioned children are not items).
     /// </summary>
     public bool OutsideFlex => Element is null && Inlines is { } inlines
-        && inlines.All(inline => inline is CssOutOfFlowInline or CssAnchor || (inline is CssText text && !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text)));
+        && inlines.All(inline => inline is CssOutOfFlowInline or CssAnchor || (inline is CssText text && DocumentWhiteSpace(text.Text)));
+
+    /// <summary>White space as CSS means it (space, tab, line feed, carriage return, form feed): a no-break space is text.</summary>
+    public static bool DocumentWhiteSpace(string text) => text.All(c => c is ' ' or '\t' or '\n' or '\r' or '\f');
 
     /// <summary>The second part of a box split over a change of page width (step 11c): without a top edge, it still keeps its children's margins inside.</summary>
     public bool Continued { get; init; }
@@ -746,7 +749,10 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return;
         }
 
-        var collapsible = inlines.All(inline => inline is CssText text && !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text));
+        // In a flex container white space alone is no item, also where it is preserved (css-flexbox-1 §4).
+        var collapsible = inlines.All(inline => inline is CssText text && (block.Style.FlexContainer
+            ? CssBlock.DocumentWhiteSpace(text.Text)
+            : !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text)));
         if (last && block.Children.Count == 0)
         {
             if (!collapsible)

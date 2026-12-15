@@ -43,6 +43,9 @@ internal sealed partial class CssLayout
     /// <summary>The content of a flex container: its items on one line; out-of-flow children stand where the container starts.</summary>
     private void Flex(CssBlock box, double contentLeft, double contentWidth)
     {
+        // Taken before anything else is laid out, so that only this container gets it.
+        var stretchedTo = _flexDefinite;
+        _flexDefinite = null;
         Resolve();
         var style = box.Style;
         var top = _y;
@@ -79,7 +82,7 @@ internal sealed partial class CssLayout
         // shortcut: vertical padding in percent is taken of the content width, not of the containing block's.
         var vertical = style.Border[0].Used + style.Border[2].Used + style.Padding[0].Resolve(contentWidth) + style.Padding[2].Resolve(contentWidth);
         double? Height(CssLength length) => length.Kind == CssLengthKind.Points ? Math.Max(0, length.Value - (style.BorderBox ? vertical : 0)) : null;
-        var definite = Height(style.Height);
+        var definite = stretchedTo ?? Height(style.Height);
         var (min, max) = (Height(style.MinHeight) ?? 0, Height(style.MaxHeight) ?? double.PositiveInfinity);
         var reverse = style.FlexDirection.EndsWith("-reverse", StringComparison.Ordinal);
         var outerFirst = _firstBaseline;
@@ -105,6 +108,9 @@ internal sealed partial class CssLayout
     // The baseline of the first item of the container being laid out, from its first line.
     private double? _flexBaseline;
 
+    // The height LayoutOwnBox gives the flex container it lays out next (a stretched or flexed item); null without one.
+    private double? _flexDefinite;
+
     /// <summary>The justify-content keyword along the flex direction: start, end, left and right are physical (css-align-3 §6.1).</summary>
     private static string Justification(string keyword, bool row, bool reverse) => keyword switch
     {
@@ -114,12 +120,16 @@ internal sealed partial class CssLayout
         _ => keyword,
     };
 
-    /// <summary>Records the first item's baseline: its margin box top, its top edges and its first line's baseline.</summary>
-    private void FlexBaseline(FlexItem item, double marginBoxTop, double marginTop, double contentWidth)
+    /// <summary>
+    /// Records the first item's baseline: its first line's, or for an item without a line (a picture, an empty box) its
+    /// bottom border edge (css-flexbox-1 §8.5, css-align-3 §9.1).
+    /// </summary>
+    private void FlexBaseline(FlexItem item, double marginBoxTop, double marginTop, double contentWidth, double contentHeight)
     {
-        if (_flexBaseline is null && item.Box.Image is null && MeasureContent(item.Box, contentWidth).First is { } first)
+        if (_flexBaseline is null)
         {
-            _flexBaseline = marginBoxTop + marginTop + item.Edges.Top + first;
+            var first = item.Box.Image is null ? MeasureContent(item.Box, contentWidth).First : null;
+            _flexBaseline = marginBoxTop + marginTop + item.Edges.Top + (first ?? contentHeight + item.Edges.Bottom);
         }
     }
 
@@ -196,7 +206,7 @@ internal sealed partial class CssLayout
             var marginRight = edges.MarginRight + (itemStyle.Margin[1].IsAuto ? share : 0);
             var outer = item.Target + edges.Horizontal + marginLeft + marginRight;
             var x = reverse ? left + width - offset - outer : left + offset;
-            FlexBaseline(item, top, marginTop, item.Target);
+            FlexBaseline(item, top, marginTop, item.Target, item.Cross);
             if (_measuring == 0)
             {
                 LayoutOwnBox(item.Box, x, top, item.Target, width, edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom },
@@ -288,7 +298,7 @@ internal sealed partial class CssLayout
                 width - item.Cross - edges.Horizontal - edges.Margins);
             if (ReferenceEquals(item, items[0]))
             {
-                FlexBaseline(item, y, marginTop, item.Cross);
+                FlexBaseline(item, y, marginTop, item.Cross, item.Target);
             }
 
             if (_measuring == 0)

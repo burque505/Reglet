@@ -1286,6 +1286,11 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   `justify-content: start | end | left | right` now stay physical in reversed directions. Left for 14c: an item higher
   than a page is measured as if unbroken, so its later content can overlap what follows it. Left as in phase 10: a
   percentage height inside a stretched item is taken as auto.
+- **Audit of the Swift port** (no difference to .NET; three faults in both, fixed with checks): a stretched or flexed
+  item that is itself a flex container now lays its items out in that height (a card whose foot has `margin-top:
+  auto`); white space alone is no item also where `white-space` preserves it, while a no-break space is one; an
+  item without a line (a picture, an empty box) gives the container its bottom border edge as baseline instead of
+  being passed over.
 
 ## Consequences
 

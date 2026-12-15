@@ -1051,6 +1051,22 @@ internal static class CssChecks
         Require(Enumerable.Range(0, 20).Any(x => RedAt(held, x, 18)) && BlueAt(held, 2, 25) && !Enumerable.Range(0, 20).Any(x => RedAt(held, x, 40)), "max-height in a row");
         var reversedColumn = Write($"<style>{Square}</style><div style='height: 150pt'></div><div style='display: flex; flex-direction: column-reverse'><div style='height: 30pt; {Red}'></div><div style='height: 30pt; {Blue}'></div><div style='height: 30pt; background: #0f0'></div></div>").Pdf;
         Require(Page(reversedColumn, 2).Is(5, 15, 0, 0, 255) && RedAt(reversedColumn, 5, 45, page: 2) && Page(reversedColumn).Is(5, 165, 0, 255, 0), "column-reverse over a page break");
+
+        // Audit of the port: a card stretched to its line is a column of that height, its foot pushed to the bottom.
+        var card = Flex("", $"<div style='display: flex; flex-direction: column; width: 50pt'><div style='height: 10pt; {Red}'></div><div style='margin-top: auto; height: 10pt; {Blue}'></div></div><div style='width: 20pt; height: 100pt; background: #0f0'></div>");
+        Require(RedAt(card, 5, 5) && BlueAt(card, 5, 95) && WhiteAt(card, 5, 50), "a stretched column item lays out in its line's height");
+
+        // Preserved white space between items is no item; a no-break space is.
+        var preserved = Flex("justify-content: space-between; white-space: pre-wrap", $"\n  <div style='width: 20pt; height: 10pt; {Red}'></div>\n  <div style='width: 20pt; height: 10pt; {Blue}'></div>\n");
+        Require(RedAt(preserved, 2, 5) && BlueAt(preserved, 198, 5), "preserved white space is no flex item");
+        var spaced2 = Flex("gap: 20pt", $"<div style='width: 20pt; height: 10pt; {Red}'></div>&#160;<div style='width: 20pt; height: 10pt; {Blue}'></div>");
+        Require(RedAt(spaced2, 2, 5) && WhiteAt(spaced2, 50, 5) && BlueAt(spaced2, 75, 5), "a no-break space is an item (between two gaps)");
+
+        // An inline-flex box whose first item is a picture stands on the picture's bottom edge.
+        var red = Convert.ToBase64String(PngEncoder.Encode(1, 1, [255, 0, 0, 255], alpha: false));
+        var pictured = Page(Write($"<style>{Square} p {{ margin: 0; font: 24pt Helvetica }}</style><p>H<span style='display: inline-flex'><img src='data:image/png;base64,{red}' style='width: 10pt; height: 10pt'><span style='font-size: 8pt'>x</span></span>H</p>").Pdf);
+        int Bottom(Func<int, int, bool> ink) => Enumerable.Range(0, 60).Last(y => Enumerable.Range(0, 80).Any(x => ink(x, y)));
+        Require(Math.Abs(Bottom((x, y) => pictured.Is(x, y, 255, 0, 0, 60)) - Bottom((x, y) => pictured.Is(x, y, 0, 0, 0, 60))) <= 1, "inline-flex on its picture's bottom edge");
         // Hostile input: many items with limits (each round of §9.7 freezes some), deep nesting, huge factors and lengths.
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var many = Write("<div style='display: flex'>" + string.Concat(Enumerable.Range(0, 20000).Select(index => $"<i style='flex: {index % 7 + 1}; max-width: {index % 50 + 1}pt'>x</i>")) + "</div>");

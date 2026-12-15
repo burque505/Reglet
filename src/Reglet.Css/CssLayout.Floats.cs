@@ -332,7 +332,10 @@ internal sealed partial class CssLayout
                 container.Clip = _clip;
             }
 
+            // A flex container stretched or flexed to a height lays its items out in it (css-flexbox-1 §9.8).
+            _flexDefinite = box.Style.FlexContainer ? fixedHeight : null;
             height = Contained(box, contentLeft, contentWidth, contentTop);
+            _flexDefinite = null;
             if (fixedHeight is { } given)
             {
                 height = given;
