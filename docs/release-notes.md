@@ -4,13 +4,15 @@
 
 ### Flexbox in HTML to PDF
 
-`HtmlPdfWriter` lays out `display: flex` and `inline-flex` as css-flexbox-1 says instead of as blocks: items on one
-line along a row or a column, sized with `flex-grow`, `flex-shrink` and `flex-basis` (and the `flex` shorthand),
+`HtmlPdfWriter` lays out `display: flex` and `inline-flex` as css-flexbox-1 says instead of as blocks: items along
+a row or a column, sized with `flex-grow`, `flex-shrink` and `flex-basis` (and the `flex` shorthand),
 placed with `justify-content`, `align-items`, `align-self`, `gap` and auto margins, stretched to the line, and kept
 at their content's minimum width. Text directly in a container is an item of its own, and list items keep their
 markers. An item that is itself a flex container lays out in the height it is stretched to, so a card's foot with
-`margin-top: auto` sits at the bottom. A line that crosses a page break moves to the next page whole. Not yet: `flex-wrap`, `order` and baseline
-alignment, which are reported (ADR-0053 phase 14, step 14a; the next steps follow). A link laid out as a block (`<a
+`margin-top: auto` sits at the bottom. `flex-wrap` (also `wrap-reverse`) puts the items on several lines in rows and
+columns, shared out by `align-content`; `order` moves boxes while the reading order (tagged PDF) and the drawing order
+stay the document's; `align-items: baseline` sets items on one baseline. A line that crosses a page break moves to the
+next page whole (ADR-0053 phase 14, steps 14a and 14b; breaking inside lines follows). A link laid out as a block (`<a
 style="display: block">`, or an `<a>` as a flex item) now keeps its link.
 
 ### List labels and legal numbering

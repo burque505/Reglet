@@ -41,6 +41,7 @@ internal static class CssChecks
             NamesPages();
             SizesPages();
             LaysOutFlexboxes();
+            WrapsFlexLines();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
@@ -1078,7 +1079,90 @@ internal static class CssChecks
         Require(Texts(huge.Pdf).Count >= 1, "huge factors and lengths");
 
         var reported = string.Join(" | ", Write("<div style='display: flex; flex-wrap: wrap'><div style='order: 2'>a</div><div style='align-self: baseline'>b</div></div>").Result.Warnings.Select(warning => warning.Message));
-        Require(reported.Contains("flex-wrap", StringComparison.Ordinal) && reported.Contains("order", StringComparison.Ordinal) && reported.Contains("baseline", StringComparison.Ordinal), reported);
+        Require(reported.Length == 0, "wrap, order and baselines are laid out (14b): " + reported);
+    }
+
+    /// <summary>Phase 14b: several lines (flex-wrap, align-content), order and baseline alignment, on a 200pt square page.</summary>
+    private static void WrapsFlexLines()
+    {
+        const string Red = "background: #f00";
+        const string Blue = "background: #00f";
+        const string Green = "background: #0f0";
+        bool At(byte[] pdf, int x, int y, int r, int g, int b) => Page(pdf).Is(x, y, r, g, b);
+        bool RedAt(byte[] pdf, int x, int y) => At(pdf, x, y, 255, 0, 0);
+        bool BlueAt(byte[] pdf, int x, int y) => At(pdf, x, y, 0, 0, 255);
+        bool GreenAt(byte[] pdf, int x, int y) => At(pdf, x, y, 0, 255, 0);
+        bool WhiteAt(byte[] pdf, int x, int y) => At(pdf, x, y, 255, 255, 255);
+        byte[] Flex(string container, string items) => Write($"<style>{Square}</style><div style='display: flex; {container}'>{items}</div>").Pdf;
+        var three = $"<div style='width: 80pt; height: 10pt; {Red}'></div><div style='width: 80pt; height: 10pt; {Blue}'></div><div style='width: 80pt; height: 10pt; {Green}'></div>";
+
+        // Two items of 80pt fit the 200pt line, the third starts the next; without wrap all three shrink onto one.
+        var wrapped = Flex("flex-wrap: wrap", three);
+        Require(RedAt(wrapped, 5, 5) && BlueAt(wrapped, 85, 5) && WhiteAt(wrapped, 165, 5) && GreenAt(wrapped, 5, 15) && WhiteAt(wrapped, 5, 25), "wrap");
+        var single = Flex("", three);
+        Require(GreenAt(single, 195, 5) && WhiteAt(single, 5, 15), "nowrap keeps one line");
+        var gapped = Flex("flex-wrap: wrap; gap: 10pt 0", three);
+        Require(WhiteAt(gapped, 5, 15) && GreenAt(gapped, 5, 25), "row-gap between lines");
+        var reversed = Flex("flex-wrap: wrap-reverse", three);
+        Require(GreenAt(reversed, 5, 5) && RedAt(reversed, 5, 15), "wrap-reverse stacks the lines upwards");
+
+        // align-content shares a definite height among the lines; stretch (the default) grows them.
+        var centered = Flex("flex-wrap: wrap; height: 100pt; align-content: center", three);
+        Require(WhiteAt(centered, 5, 35) && RedAt(centered, 5, 45) && GreenAt(centered, 5, 55) && WhiteAt(centered, 5, 65), "align-content center");
+        var between = Flex("flex-wrap: wrap; height: 100pt; align-content: space-between", three);
+        Require(RedAt(between, 5, 5) && WhiteAt(between, 5, 50) && GreenAt(between, 5, 95), "align-content space-between");
+        var grown = Flex("flex-wrap: wrap; height: 100pt", $"<div style='width: 80pt; {Red}'></div><div style='width: 80pt; {Blue}'></div><div style='width: 80pt; {Green}'></div>");
+        Require(RedAt(grown, 5, 45) && GreenAt(grown, 5, 55) && GreenAt(grown, 5, 98), "align-content stretch");
+        var packedLow = Flex("flex-wrap: wrap-reverse; height: 100pt; align-content: flex-start", three);
+        Require(RedAt(packedLow, 5, 95) && GreenAt(packedLow, 5, 85) && WhiteAt(packedLow, 5, 50), "flex-start is the far side with wrap-reverse");
+        var packedHigh = Flex("flex-wrap: wrap-reverse; height: 100pt; align-content: start", three);
+        Require(GreenAt(packedHigh, 5, 5) && RedAt(packedHigh, 5, 15) && WhiteAt(packedHigh, 5, 50), "start stays at the top with wrap-reverse");
+        var alignedLow = Flex("flex-wrap: wrap-reverse; height: 40pt; align-items: flex-start; align-content: stretch", three);
+        Require(RedAt(alignedLow, 5, 38) && WhiteAt(alignedLow, 5, 22) && GreenAt(alignedLow, 5, 18), "align-items flex-start is the line's bottom with wrap-reverse");
+
+        // Audit: start stays at the top of a line with wrap-reverse; align-content baseline falls back to start.
+        var alignedHigh = Flex("flex-wrap: wrap-reverse; height: 40pt; align-items: start; align-content: stretch", three);
+        Require(RedAt(alignedHigh, 5, 25) && WhiteAt(alignedHigh, 5, 38) && GreenAt(alignedHigh, 5, 5), "align-items start stays at the line's top with wrap-reverse");
+        var baselinePacked = Flex("flex-wrap: wrap-reverse; height: 100pt; align-content: baseline", three);
+        Require(GreenAt(baselinePacked, 5, 5) && RedAt(baselinePacked, 5, 15) && WhiteAt(baselinePacked, 5, 50), "align-content baseline is start");
+
+        // Audit: with wrap-reverse the baseline-aligned items stand at the line's bottom (its cross start).
+        var low = Page(Write($"<style>{Square} body {{ font-family: Helvetica }}</style><div style='display: flex; flex-wrap: wrap-reverse; align-items: baseline'><div style='align-self: flex-start; width: 20pt; height: 60pt; {Red}'></div><div style='font-size: 10pt; color: #00f'>H</div></div>").Pdf);
+        Require(Enumerable.Range(0, 80).Last(y => Enumerable.Range(20, 60).Any(x => low.Is(x, y, 0, 0, 255, 120))) > 45, "baselines at the line's bottom with wrap-reverse");
+
+        // Audit: a wrapping column's min-height wins over its max-height when it breaks the items into columns.
+        var minimum = Flex("flex-direction: column; flex-wrap: wrap; min-height: 100pt; max-height: 50pt", $"<div style='width: 40pt; height: 30pt; {Red}'></div><div style='width: 40pt; height: 30pt; {Blue}'></div><div style='width: 40pt; height: 30pt; {Green}'></div>");
+        Require(RedAt(minimum, 5, 5) && BlueAt(minimum, 5, 45) && GreenAt(minimum, 5, 75), "min-height wins over max-height in a wrapping column");
+
+        // A column wraps where its height ends; the columns share the width.
+        var columns = Flex("flex-direction: column; flex-wrap: wrap; height: 30pt", $"<div style='width: 40pt; height: 20pt; {Red}'></div><div style='width: 40pt; height: 20pt; {Blue}'></div>");
+        Require(RedAt(columns, 5, 5) && WhiteAt(columns, 5, 25) && WhiteAt(columns, 50, 5) && BlueAt(columns, 105, 5), "a column wraps");
+
+        // A wrapping row is as narrow as its widest item in a shrink-to-fit box.
+        var cell = Write($"<style>{Square}</style><table style='width: 1pt'><tr><td><div style='display: flex; flex-wrap: wrap'>{three}</div></td></tr></table>").Pdf;
+        Require(Enumerable.Range(0, 40).Any(y => BlueAt(cell, 10, y)) && !Enumerable.Range(0, 40).Any(y => BlueAt(cell, 100, y)), "a wrapping row's minimum width is its widest item's");
+
+        // order moves the boxes; the reading order stays the document's.
+        var ordered = Flex("", $"<div style='order: 2; width: 20pt; height: 10pt; {Red}'></div><div style='order: 1; width: 20pt; height: 10pt; {Blue}'></div><div style='width: 20pt; height: 10pt; {Green}'></div>");
+        Require(GreenAt(ordered, 5, 5) && BlueAt(ordered, 25, 5) && RedAt(ordered, 45, 5), "order");
+        var reading = Write($"<style>{Square}</style><div style='display: flex; gap: 20pt'><p style='order: 2'>Alpha</p><p style='order: 1'>Beta</p></div>").Pdf;
+        var tree = Structure(reading).Tree;
+        Require(tree.IndexOf("Alpha", StringComparison.Ordinal) is >= 0 and var alpha && alpha < tree.IndexOf("Beta", StringComparison.Ordinal), "order keeps the reading order: " + tree);
+        var drawn = LayoutFidelityChecks.AllText(ordered);
+        Require(drawn.IndexOf("1 0 0 rg", StringComparison.Ordinal) is >= 0 and var red && red < drawn.IndexOf("0 0 1 rg", StringComparison.Ordinal), "order keeps the drawing order of the document");
+
+        // Baseline alignment: a big and a small letter stand on one baseline; the line is as high as both need.
+        var letters = Page(Write($"<style>{Square} body {{ font-family: Helvetica }}</style><div style='display: flex; align-items: baseline'><div style='font-size: 40pt; color: #f00'>H</div><div style='font-size: 10pt; color: #00f'>H</div></div>").Pdf);
+        int Bottom(Func<int, int, bool> ink) => Enumerable.Range(0, 80).Last(y => Enumerable.Range(0, 120).Any(x => ink(x, y)));
+        Require(Math.Abs(Bottom((x, y) => letters.Is(x, y, 255, 0, 0, 120)) - Bottom((x, y) => letters.Is(x, y, 0, 0, 255, 120))) <= 1, "baseline alignment");
+
+        // Hostile input: many wrapping items, deep wrapping nests, huge gaps.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var many = Write("<div style='display: flex; flex-wrap: wrap; gap: 1pt'>" + string.Concat(Enumerable.Range(0, 20000).Select(i => $"<i style='order: {i % 5}; width: {i % 50 + 1}pt'>x</i>")) + "</div>");
+        var nested = Write(string.Concat(Enumerable.Repeat("<div style='display: flex; flex-wrap: wrap; align-items: baseline'>", 200)) + "<div>deep</div>");
+        var huge = Write("<div style='display: flex; flex-wrap: wrap; flex-direction: column; height: 1e9pt; gap: 1e9pt; align-content: space-around'><div>a</div><div>b</div></div>");
+        Require(Texts(many.Pdf).Count > 0 && Texts(nested.Pdf)[0].Contains("deep", StringComparison.Ordinal) && Texts(huge.Pdf).Count > 0 && watch.Elapsed < TimeSpan.FromSeconds(20),
+            $"hostile wrapping input: {watch.Elapsed}");
     }
 
     private static void SizesPages()

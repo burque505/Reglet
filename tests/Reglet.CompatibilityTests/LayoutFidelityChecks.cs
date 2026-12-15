@@ -573,7 +573,7 @@ internal static class LayoutFidelityChecks
     /// <summary>The decoded streams of a PDF that draw a page, in file order.</summary>
     private static List<string> PageContents(byte[] pdf) => Streams(pdf).Where(content => Regex.IsMatch(content, @"\b(BT|re|cm)\b") && !content.Contains("/CIDInit", StringComparison.Ordinal)).ToList();
 
-    private static string AllText(byte[] pdf) => Encoding.Latin1.GetString(pdf) + string.Concat(Streams(pdf));
+    internal static string AllText(byte[] pdf) => Encoding.Latin1.GetString(pdf) + string.Concat(Streams(pdf));
 
     private static IEnumerable<string> Streams(byte[] pdf)
     {

@@ -639,6 +639,18 @@ internal static class CssCascade
             case "align-items":
                 style.AlignItems = Alignment(keyword) ?? style.AlignItems;
                 break;
+            case "align-content":
+                style.AlignContent = keyword switch
+                {
+                    "normal" or "stretch" => "stretch",
+                    "baseline" or "first baseline" => "start",
+                    "last baseline" => "end",
+
+                    // start and end do not turn with wrap-reverse, flex-start and flex-end do: the layout tells them apart.
+                    "flex-start" or "flex-end" or "start" or "end" or "center" or "space-between" or "space-around" or "space-evenly" => keyword,
+                    _ => style.AlignContent,
+                };
+                break;
             case "align-self":
                 style.AlignSelf = keyword == "auto" ? "auto" : Alignment(keyword) ?? style.AlignSelf;
                 break;
@@ -773,6 +785,7 @@ internal static class CssCascade
             case "flex-flow": (style.FlexDirection, style.FlexWrap) = (source.FlexDirection, source.FlexWrap); break;
             case "justify-content": style.JustifyContent = source.JustifyContent; break;
             case "align-items": style.AlignItems = source.AlignItems; break;
+            case "align-content": style.AlignContent = source.AlignContent; break;
             case "align-self": style.AlignSelf = source.AlignSelf; break;
             case "flex-grow": style.FlexGrow = source.FlexGrow; break;
             case "flex-shrink": style.FlexShrink = source.FlexShrink; break;
@@ -1131,8 +1144,12 @@ internal static class CssCascade
     private static string? Alignment(string keyword) => keyword switch
     {
         "stretch" or "normal" => "stretch",
-        "flex-start" or "start" or "self-start" => "flex-start",
-        "flex-end" or "end" or "self-end" => "flex-end",
+        "flex-start" => "flex-start",
+        "flex-end" => "flex-end",
+
+        // start and end are the container's own sides: they do not turn with wrap-reverse (the layout tells them apart).
+        "start" or "self-start" => "start",
+        "end" or "self-end" => "end",
         "center" => "center",
         "baseline" or "first baseline" or "last baseline" => "baseline",
         _ => null,

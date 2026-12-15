@@ -1,20 +1,28 @@
 namespace Reglet;
 
 /// <summary>
-/// Flex containers (ADR-0053 phase 14, step 14a): one line of items along a row or a column, sized by css-flexbox-1 §9.
-/// The items are laid out as inline-blocks are (their own context, painted above the flow); their sizes come from the
-/// measurement of floats and inline-blocks, once per box and width. Shortcut: one line only (<c>flex-wrap</c>,
-/// <c>order</c> and baselines follow in 14b), and a line or item that crosses a page break moves to the next page whole
-/// when it fits there (breaking inside follows in 14c).
+/// Flex containers (ADR-0053 phase 14, steps 14a and 14b): lines of items along a row or a column, sized by
+/// css-flexbox-1 §9. The items are laid out as inline-blocks are (their own context, painted above the flow); their sizes
+/// come from the measurement of floats and inline-blocks, once per box and width. Shortcut: a line, or a column item,
+/// that crosses a page break moves to the next page whole when it fits there (breaking inside follows in 14c).
 /// </summary>
 internal sealed partial class CssLayout
 {
     // Each round of resolving the flexible lengths freezes at least one item; past this many the rest keep their sizes.
     private const int MaxFlexRounds = 1000;
 
-    private sealed class FlexItem(CssBlock box, BoxEdges edges)
+    private sealed class FlexItem(CssBlock box, BoxEdges edges, int index)
     {
         public CssBlock Box { get; } = box;
+
+        /// <summary>Its place among the items in the document, the order they are laid out in.</summary>
+        public int Index { get; } = index;
+
+        /// <summary>For an item aligned by its baseline: how far that lies below its margin box top.</summary>
+        public double? Ascent { get; set; }
+
+        /// <summary>Held to its max-height, so laid out at that height.</summary>
+        public bool Clamped { get; set; }
 
         public CssStyle Style => Box.Style;
 
@@ -59,25 +67,13 @@ internal sealed partial class CssLayout
                 continue;
             }
 
-            var item = new FlexItem(child, EdgesOf(child.Style, contentWidth));
+            var item = new FlexItem(child, EdgesOf(child.Style, contentWidth), items.Count);
             item.Align = child.Style.AlignSelf == "auto" ? style.AlignItems : child.Style.AlignSelf;
             items.Add(item);
         }
 
-        if (style.FlexWrap != "nowrap")
-        {
-            _warn("HTML to PDF: flex-wrap is laid out on one line in this step.");
-        }
-
-        if (items.Any(item => item.Style.Order != 0))
-        {
-            _warn("HTML to PDF: order is not applied in this step; flex items stand in the order of the source.");
-        }
-
-        if (items.Any(item => item.Align == "baseline"))
-        {
-            _warn("HTML to PDF: baseline alignment of flex items is laid out as flex-start in this step.");
-        }
+        // order moves the boxes (a stable sort keeps the document order among equals), not the reading order.
+        items = [.. items.OrderBy(item => item.Style.Order)];
 
         // shortcut: vertical padding in percent is taken of the content width, not of the containing block's.
         var vertical = style.Border[0].Used + style.Border[2].Used + style.Padding[0].Resolve(contentWidth) + style.Padding[2].Resolve(contentWidth);
@@ -133,11 +129,15 @@ internal sealed partial class CssLayout
         }
     }
 
-    /// <summary>Items side by side; returns the height the line takes (with a move to the next page).</summary>
+    /// <summary>
+    /// Items side by side, on one line or wrapped onto several (css-flexbox-1 §9.3); returns the height the lines take
+    /// (with the moves to later pages). The places are found in the order the items show; the items are laid out in the
+    /// order of the document, so that the text of the page keeps it.
+    /// </summary>
     private double FlexRow(List<FlexItem> items, CssStyle style, double left, double width, double top, FlexHeight height, bool reverse)
     {
         var gap = style.ColumnGap.Resolve(width);
-        var start = top;
+        var wrap = style.FlexWrap != "nowrap";
         foreach (var item in items)
         {
             var (itemStyle, edges) = (item.Style, item.Edges);
@@ -166,81 +166,147 @@ internal sealed partial class CssLayout
                 : Math.Min(itemStyle.Width.IsAuto ? contentMin : Math.Min(contentMin, Math.Max(0, itemStyle.Width.Resolve(width) - adjust)), item.Max);
         }
 
-        ResolveFlexible(items, width - gap * Math.Max(0, items.Count - 1));
-
-        // Cross sizes: each item laid out at its width; the line is as high as the highest, or as the container.
-        var highest = 0.0;
-        var clamped = new bool[items.Count];
-        for (var index = 0; index < items.Count; index++)
+        // Each line: its items grown or shrunk into the width, measured at their widths; as high as its highest item,
+        // or as its baseline-aligned items above and below their shared baseline.
+        var lines = wrap ? FlexLines(items, width, gap) : [items];
+        var sizes = new double[lines.Count];
+        var ascents = new double[lines.Count];
+        var descents = new double[lines.Count];
+        for (var index = 0; index < lines.Count; index++)
         {
-            var item = items[index];
-            item.Cross = ContentHeight(item.Box, item.Target, width, item.Edges);
-            if (item.Style.MaxHeight.Kind == CssLengthKind.Points && item.Style.MaxHeight.Value - (item.Style.BorderBox ? item.Edges.Vertical : 0) is var most && item.Cross > most)
+            var line = lines[index];
+            ResolveFlexible(line, width - gap * Math.Max(0, line.Count - 1));
+            var (highest, ascent, descent) = (0.0, 0.0, 0.0);
+            foreach (var item in line)
             {
-                // max-height holds the item, and with it the line (the content overflows or is clipped).
-                item.Cross = Math.Max(0, most);
-                clamped[index] = true;
+                var edges = item.Edges;
+                item.Cross = ContentHeight(item.Box, item.Target, width, edges);
+                item.Clamped = false;
+                if (item.Style.MaxHeight.Kind == CssLengthKind.Points && item.Style.MaxHeight.Value - (item.Style.BorderBox ? edges.Vertical : 0) is var most && item.Cross > most)
+                {
+                    // max-height holds the item, and with it the line (the content overflows or is clipped).
+                    item.Cross = Math.Max(0, most);
+                    item.Clamped = true;
+                }
+
+                var outer = item.Cross + edges.Vertical + edges.MarginTop + edges.MarginBottom;
+                item.Ascent = null;
+                if (item.Align == "baseline" && !item.Style.Margin[0].IsAuto && !item.Style.Margin[2].IsAuto)
+                {
+                    // Its first line's baseline, or its bottom border edge without a line (css-align-3 §9.1).
+                    var first = item.Box.Image is null ? MeasureContent(item.Box, item.Target).First : null;
+                    item.Ascent = edges.MarginTop + edges.Top + (first ?? item.Cross + edges.Bottom);
+                    ascent = Math.Max(ascent, item.Ascent.Value);
+                    descent = Math.Max(descent, outer - item.Ascent.Value);
+                }
+                else
+                {
+                    highest = Math.Max(highest, outer);
+                }
             }
 
-            highest = Math.Max(highest, item.Cross + item.Edges.Vertical + item.Edges.MarginTop + item.Edges.MarginBottom);
+            (sizes[index], ascents[index], descents[index]) = (Math.Max(highest, ascent + descent), ascent, descent);
         }
 
-        var line = height.Definite ?? Math.Clamp(highest, height.Min, Math.Max(height.Min, height.Max));
-        if (Page(top) != EndPage(top + line) && FitsNextPage(line, top) && !AtPageStart(top))
+        // The lines in the container's height: a single line fills it, several share it by align-content.
+        var lineGap = wrap ? RowGap(style, height, width) : 0;
+        var natural = sizes.Sum() + lineGap * Math.Max(0, lines.Count - 1);
+        var total = height.Definite ?? Math.Clamp(natural, height.Min, Math.Max(height.Min, height.Max));
+        var wrapReverse = style.FlexWrap == "wrap-reverse";
+        double[] positions = [0];
+        if (wrap)
         {
-            top = NextPageStart(top);
+            positions = PlaceLines(sizes, total, lineGap, style.AlignContent, wrapReverse);
+        }
+        else
+        {
+            sizes[0] = total;
         }
 
-        var (lead, between, share) = Justify(Justification(style.JustifyContent, row: true, reverse), items, width - items.Sum(item => item.Target + item.Extra) - gap * Math.Max(0, items.Count - 1),
-            item => (item.Style.Margin[3].IsAuto ? 1 : 0) + (item.Style.Margin[1].IsAuto ? 1 : 0));
-        var offset = lead;
-        for (var index = 0; index < items.Count; index++)
+        // Top down, a line that crosses a page break moves to the next page whole and pushes the lines below it.
+        var placements = new List<FlexPlacement>(items.Count);
+        var shift = 0.0;
+        var firstLine = true;
+        foreach (var index in Enumerable.Range(0, lines.Count).OrderBy(index => positions[index]))
         {
-            var item = items[index];
-            var (itemStyle, edges) = (item.Style, item.Edges);
-            var stretched = Stretched(item, itemStyle.Height.IsAuto && !itemStyle.Margin[0].IsAuto && !itemStyle.Margin[2].IsAuto, line - edges.Vertical - edges.MarginTop - edges.MarginBottom,
-                itemStyle.MinHeight, itemStyle.MaxHeight, edges.Vertical);
-            var (marginTop, marginBottom) = CrossMargins(item.Align, itemStyle.Margin[0].IsAuto, itemStyle.Margin[2].IsAuto, edges.MarginTop, edges.MarginBottom,
-                line - item.Cross - edges.Vertical - edges.MarginTop - edges.MarginBottom);
-            var marginLeft = edges.MarginLeft + (itemStyle.Margin[3].IsAuto ? share : 0);
-            var marginRight = edges.MarginRight + (itemStyle.Margin[1].IsAuto ? share : 0);
-            var outer = item.Target + edges.Horizontal + marginLeft + marginRight;
-            var x = reverse ? left + width - offset - outer : left + offset;
-            FlexBaseline(item, top, marginTop, item.Target, item.Cross);
-            if (_measuring == 0)
+            var (line, size) = (lines[index], sizes[index]);
+            var lineTop = top + positions[index] + shift;
+            if (Page(lineTop) != EndPage(lineTop + size) && FitsNextPage(size, lineTop) && !AtPageStart(lineTop))
             {
-                LayoutOwnBox(item.Box, x, top, item.Target, width, edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom },
-                    fixedHeight: stretched || clamped[index] ? item.Cross : null);
+                shift += NextPageStart(lineTop) - lineTop;
+                lineTop = NextPageStart(lineTop);
             }
 
-            offset += outer + gap + between;
+            var (lead, between, share) = Justify(Justification(style.JustifyContent, row: true, reverse), line, width - line.Sum(item => item.Target + item.Extra) - gap * Math.Max(0, line.Count - 1),
+                item => (item.Style.Margin[3].IsAuto ? 1 : 0) + (item.Style.Margin[1].IsAuto ? 1 : 0));
+            if (firstLine && line.Any(item => item.Ascent is not null))
+            {
+                // The container's baseline is the one its first line's items share (css-flexbox-1 §8.5).
+                _flexBaseline ??= lineTop + ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
+            }
+
+            // The baseline-aligned items stand flush with the line's cross start: its bottom with wrap-reverse.
+            var baseline = ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
+            var offset = lead;
+            foreach (var item in line)
+            {
+                var (itemStyle, edges) = (item.Style, item.Edges);
+                var stretched = Stretched(item, itemStyle.Height.IsAuto && !itemStyle.Margin[0].IsAuto && !itemStyle.Margin[2].IsAuto, size - edges.Vertical - edges.MarginTop - edges.MarginBottom,
+                    itemStyle.MinHeight, itemStyle.MaxHeight, edges.Vertical);
+                var (marginTop, marginBottom) = item.Ascent is { } itemAscent
+                    ? (edges.MarginTop + baseline - itemAscent, size - item.Cross - edges.Vertical - edges.MarginTop - baseline + itemAscent)
+                    : CrossMargins(CrossAlign(item.Align, wrapReverse), itemStyle.Margin[0].IsAuto, itemStyle.Margin[2].IsAuto, edges.MarginTop, edges.MarginBottom,
+                        size - item.Cross - edges.Vertical - edges.MarginTop - edges.MarginBottom);
+                var marginLeft = edges.MarginLeft + (itemStyle.Margin[3].IsAuto ? share : 0);
+                var marginRight = edges.MarginRight + (itemStyle.Margin[1].IsAuto ? share : 0);
+                var outer = item.Target + edges.Horizontal + marginLeft + marginRight;
+                var x = reverse ? left + width - offset - outer : left + offset;
+                if (firstLine)
+                {
+                    FlexBaseline(item, lineTop, marginTop, item.Target, item.Cross);
+                }
+
+                placements.Add(new FlexPlacement(item, x, lineTop, item.Target,
+                    edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom }, stretched || item.Clamped ? item.Cross : null));
+                offset += outer + gap + between;
+            }
+
+            firstLine = false;
         }
 
-        Use(EndPage(top + line));
-        return top - start + line;
+        Use(EndPage(top + total + shift));
+        LayOut(placements, width);
+        return total + shift;
     }
 
-    /// <summary>Items one below the other; returns the height the column takes (with the moves to later pages).</summary>
+    /// <summary>
+    /// Items one below the other, in one column or wrapped into several where the height ends (css-flexbox-1 §9.3);
+    /// returns the height the column takes (with the moves to later pages).
+    /// </summary>
     private double FlexColumn(List<FlexItem> items, CssStyle style, double left, double width, double top, FlexHeight height, bool reverse)
     {
-        // A percentage gap between rows is of the container's height, 0 while that is indefinite (css-align-3 §8.1).
-        var gap = style.RowGap.Kind == CssLengthKind.Percent ? (height.Definite is { } known ? style.RowGap.Resolve(known) : 0) : style.RowGap.Resolve(width);
+        if (items.Count == 0)
+        {
+            return height.Definite ?? height.Min;
+        }
+
+        var gap = RowGap(style, height, width);
+        var wrap = style.FlexWrap != "nowrap";
         foreach (var item in items)
         {
             var (itemStyle, edges) = (item.Style, item.Edges);
             var adjust = itemStyle.BorderBox ? edges.Vertical : 0;
-            var horizontal = itemStyle.BorderBox ? edges.Horizontal : 0;
             item.Extra = edges.Vertical + edges.MarginTop + edges.MarginBottom;
 
-            // The cross size first: the container's width when stretched, else shrink-to-fit.
+            // The cross size first: a single column's width when stretched, else shrink-to-fit (several columns are as
+            // wide as their widest item, and stretch them after).
             if (item.Box.Image is { } picture)
             {
                 item.Cross = CssImageSize.Resolve(picture, itemStyle, width, PageHeight(Page(top))).Width;
             }
-            else if (item.Align == "stretch" && itemStyle.Width.IsAuto && !itemStyle.Margin[1].IsAuto && !itemStyle.Margin[3].IsAuto)
+            else if (!wrap && CanStretchAcross(item))
             {
-                var maxWidth = itemStyle.MaxWidth.IsNone ? double.PositiveInfinity : itemStyle.MaxWidth.Resolve(width) - horizontal;
-                item.Cross = Math.Max(0, Math.Max(Math.Min(width - edges.Horizontal - edges.Margins, maxWidth), itemStyle.MinWidth.Resolve(width) - horizontal));
+                item.Cross = StretchWidth(item, width, width);
             }
             else
             {
@@ -261,55 +327,212 @@ internal sealed partial class CssLayout
                 : Math.Min(Points(itemStyle.Height) is { } given ? Math.Min(content, Math.Max(0, given)) : content, item.Max);
         }
 
-        // An indefinite height is the items' own, within the container's min-height and max-height (css-flexbox-1 §9.2).
-        var gaps = gap * Math.Max(0, items.Count - 1);
-        var main = height.Definite ?? Math.Clamp(items.Sum(item => Math.Max(item.Min, Math.Min(item.Base, item.Max)) + item.Extra) + gaps,
+        // Columns wrap where the height, or else the max-height, ends; an indefinite height is the longest column's,
+        // within the container's min-height and max-height (css-flexbox-1 §9.2).
+        var lines = wrap ? FlexLines(items, height.Definite ?? Math.Max(height.Min, height.Max), gap) : [items];
+        double Gaps(List<FlexItem> line) => gap * Math.Max(0, line.Count - 1);
+        var main = height.Definite ?? Math.Clamp(lines.Max(line => line.Sum(item => Math.Max(item.Min, Math.Min(item.Base, item.Max)) + item.Extra) + Gaps(line)),
             height.Min, Math.Max(height.Min, height.Max));
-        ResolveFlexible(items, main - gaps);
 
-        var (lead, between, share) = Justify(Justification(style.JustifyContent, row: false, reverse), items, main - items.Sum(item => item.Target + item.Extra) - gaps,
-            item => (item.Style.Margin[0].IsAuto ? 1 : 0) + (item.Style.Margin[2].IsAuto ? 1 : 0));
+        // The columns across the width: a single one fills it, several share it by align-content.
+        var sizes = new double[lines.Count];
+        for (var index = 0; index < lines.Count; index++)
+        {
+            ResolveFlexible(lines[index], main - Gaps(lines[index]));
+            sizes[index] = lines[index].Max(item => item.Cross + item.Edges.Horizontal + item.Edges.Margins);
+        }
 
-        // Places first, then the pages in visual order (top down, also for column-reverse): a move to the next page pushes what is below.
-        var placed = new List<(FlexItem Item, double Y, double MarginTop, double MarginBottom, double Outer)>(items.Count);
-        var offset = lead;
+        var wrapReverse = style.FlexWrap == "wrap-reverse";
+        double[] positions = [0];
+        if (wrap)
+        {
+            positions = PlaceLines(sizes, width, style.ColumnGap.Resolve(width), style.AlignContent, wrapReverse);
+        }
+        else
+        {
+            sizes[0] = width;
+        }
+
+        var placements = new List<FlexPlacement>(items.Count);
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var (line, lineLeft, lineWidth) = (lines[index], left + positions[index], sizes[index]);
+            var (lead, between, share) = Justify(Justification(style.JustifyContent, row: false, reverse), line, main - line.Sum(item => item.Target + item.Extra) - Gaps(line),
+                item => (item.Style.Margin[0].IsAuto ? 1 : 0) + (item.Style.Margin[2].IsAuto ? 1 : 0));
+            var offset = lead;
+            foreach (var item in line)
+            {
+                var (itemStyle, edges) = (item.Style, item.Edges);
+                if (wrap && item.Box.Image is null && CanStretchAcross(item))
+                {
+                    item.Cross = StretchWidth(item, lineWidth, width);
+                }
+
+                var marginTop = edges.MarginTop + (itemStyle.Margin[0].IsAuto ? share : 0);
+                var marginBottom = edges.MarginBottom + (itemStyle.Margin[2].IsAuto ? share : 0);
+                var outer = item.Target + edges.Vertical + marginTop + marginBottom;
+                var (marginLeft, marginRight) = CrossMargins(CrossAlign(item.Align, wrapReverse), itemStyle.Margin[3].IsAuto, itemStyle.Margin[1].IsAuto, edges.MarginLeft, edges.MarginRight,
+                    lineWidth - item.Cross - edges.Horizontal - edges.Margins);
+                placements.Add(new FlexPlacement(item, lineLeft, reverse ? top + main - offset - outer : top + offset, item.Cross,
+                    edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom }, item.Target));
+                offset += outer + gap + between;
+            }
+        }
+
+        // Pages: a single column moves its items top down, each pushing what is below it; several columns side by side
+        // move to the next page together when they fit there (breaking them follows in 14c).
+        var shift = 0.0;
+        if (wrap)
+        {
+            if (Page(top) != EndPage(top + main) && FitsNextPage(main, top) && !AtPageStart(top))
+            {
+                shift = NextPageStart(top) - top;
+            }
+
+            placements = [.. placements.Select(place => place with { Y = place.Y + shift })];
+        }
+        else
+        {
+            placements = [.. placements.OrderBy(place => place.Y)];
+            for (var index = 0; index < placements.Count; index++)
+            {
+                var place = placements[index];
+                var y = place.Y + shift;
+                var outer = place.Item.Target + place.Edges.Vertical + place.Edges.MarginTop + place.Edges.MarginBottom;
+                if (Page(y) != EndPage(y + outer) && FitsNextPage(outer, y) && !AtPageStart(y))
+                {
+                    shift += NextPageStart(y) - y;
+                    y = NextPageStart(y);
+                }
+
+                placements[index] = place with { Y = y };
+            }
+        }
+
+        var firstItem = placements.First(place => ReferenceEquals(place.Item, items[0]));
+        FlexBaseline(items[0], firstItem.Y, firstItem.Edges.MarginTop, items[0].Cross, items[0].Target);
+        Use(EndPage(top + main + shift));
+        LayOut(placements, width);
+        return main + shift;
+    }
+
+    /// <summary>Where an item goes: its margin box's left and top, its content width, its margins and borders, and a height it is held to.</summary>
+    private readonly record struct FlexPlacement(FlexItem Item, double X, double Y, double ContentWidth, BoxEdges Edges, double? FixedHeight);
+
+    /// <summary>Lays the placed items out in the order of the document (tagged PDF and text order follow it, not <c>order</c>).</summary>
+    private void LayOut(List<FlexPlacement> placements, double containingWidth)
+    {
+        if (_measuring > 0)
+        {
+            return;
+        }
+
+        foreach (var place in placements.OrderBy(place => place.Item.Index))
+        {
+            LayoutOwnBox(place.Item.Box, place.X, place.Y, place.ContentWidth, containingWidth, place.Edges, fixedHeight: place.FixedHeight);
+        }
+    }
+
+    /// <summary>Breaks the items into lines (css-flexbox-1 §9.3 step 5): as many as fit by their hypothetical outer sizes, at least one.</summary>
+    private static List<List<FlexItem>> FlexLines(List<FlexItem> items, double available, double gap)
+    {
+        var lines = new List<List<FlexItem>>();
+        List<FlexItem>? line = null;
+        var used = 0.0;
         foreach (var item in items)
         {
-            var (itemStyle, edges) = (item.Style, item.Edges);
-            var marginTop = edges.MarginTop + (itemStyle.Margin[0].IsAuto ? share : 0);
-            var marginBottom = edges.MarginBottom + (itemStyle.Margin[2].IsAuto ? share : 0);
-            var outer = item.Target + edges.Vertical + marginTop + marginBottom;
-            placed.Add((item, reverse ? top + main - offset - outer : top + offset, marginTop, marginBottom, outer));
-            offset += outer + gap + between;
+            var outer = Math.Max(item.Min, Math.Min(item.Base, item.Max)) + item.Extra;
+            if (line is null || used + gap + outer > available + Epsilon)
+            {
+                line = [];
+                lines.Add(line);
+                used = outer;
+            }
+            else
+            {
+                used += gap + outer;
+            }
+
+            line.Add(item);
         }
 
-        var shift = 0.0;
-        foreach (var (item, placedY, marginTop, marginBottom, outer) in placed.OrderBy(place => place.Y))
+        return lines.Count == 0 ? [[]] : lines;
+    }
+
+    /// <summary>
+    /// Where the lines of a wrapping container start along its cross axis (css-flexbox-1 §9.4 step 15, <c>align-content</c>);
+    /// stretch grows <paramref name="sizes"/>. With <c>wrap-reverse</c> the first line is at the cross end.
+    /// </summary>
+    private static double[] PlaceLines(double[] sizes, double total, double gap, string alignContent, bool wrapReverse)
+    {
+        var count = sizes.Length;
+        var free = total - sizes.Sum() - gap * Math.Max(0, count - 1);
+
+        // start and end are the container's own sides; flex-start and flex-end turn with wrap-reverse, by the mirror below.
+        var align = (alignContent, wrapReverse) switch
         {
-            var (itemStyle, edges) = (item.Style, item.Edges);
-            var y = placedY + shift;
-            if (Page(y) != EndPage(y + outer) && FitsNextPage(outer, y) && !AtPageStart(y))
+            ("start", true) => "flex-end",
+            ("end", false) => "flex-end",
+            ("start", false) or ("end", true) => "flex-start",
+            _ => alignContent,
+        };
+        var (lead, between) = align switch
+        {
+            "flex-end" => (free, 0.0),
+            "center" => (free / 2, 0.0),
+            "space-between" when count > 1 && free > 0 => (0, free / (count - 1)),
+            "space-around" => free > 0 ? (free / count / 2, free / count) : (free / 2, 0),
+            "space-evenly" => free > 0 ? (free / (count + 1), free / (count + 1)) : (free / 2, 0),
+            _ => (0.0, 0.0),
+        };
+        if (align == "stretch" && free > 0)
+        {
+            for (var index = 0; index < count; index++)
             {
-                shift += NextPageStart(y) - y;
-                y = NextPageStart(y);
-            }
-
-            var (marginLeft, marginRight) = CrossMargins(item.Align, itemStyle.Margin[3].IsAuto, itemStyle.Margin[1].IsAuto, edges.MarginLeft, edges.MarginRight,
-                width - item.Cross - edges.Horizontal - edges.Margins);
-            if (ReferenceEquals(item, items[0]))
-            {
-                FlexBaseline(item, y, marginTop, item.Cross, item.Target);
-            }
-
-            if (_measuring == 0)
-            {
-                LayoutOwnBox(item.Box, left, y, item.Cross, width, edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom },
-                    fixedHeight: item.Target);
+                sizes[index] += free / count;
             }
         }
 
-        Use(EndPage(top + main + shift));
-        return main + shift;
+        var positions = new double[count];
+        var offset = lead;
+        for (var index = 0; index < count; index++)
+        {
+            positions[index] = wrapReverse ? total - offset - sizes[index] : offset;
+            offset += sizes[index] + gap + between;
+        }
+
+        return positions;
+    }
+
+    /// <summary>
+    /// The cross alignment of an item: with wrap-reverse the cross start is the far side, so flex-start and flex-end
+    /// swap; start and end are the container's own sides and do not.
+    /// </summary>
+    private static string CrossAlign(string align, bool wrapReverse) => align switch
+    {
+        "start" => "flex-start",
+        "end" => "flex-end",
+        _ when !wrapReverse => align,
+        "flex-end" => "flex-start",
+        "center" => "center",
+        _ => "flex-end",
+    };
+
+    /// <summary>A percentage gap between rows is of the container's height, 0 while that is indefinite (css-align-3 §8.1).</summary>
+    private static double RowGap(CssStyle style, FlexHeight height, double width) =>
+        style.RowGap.Kind == CssLengthKind.Percent ? (height.Definite is { } known ? style.RowGap.Resolve(known) : 0) : style.RowGap.Resolve(width);
+
+    /// <summary>An item a column stretches to its width: auto width, no auto margins across, aligned stretch.</summary>
+    private static bool CanStretchAcross(FlexItem item) =>
+        item.Align == "stretch" && item.Style.Width.IsAuto && !item.Style.Margin[1].IsAuto && !item.Style.Margin[3].IsAuto;
+
+    /// <summary>The content width of an item stretched across a line of the given width, within its min-width and max-width.</summary>
+    private static double StretchWidth(FlexItem item, double lineWidth, double containingWidth)
+    {
+        var (style, edges) = (item.Style, item.Edges);
+        var horizontal = style.BorderBox ? edges.Horizontal : 0;
+        var maxWidth = style.MaxWidth.IsNone ? double.PositiveInfinity : style.MaxWidth.Resolve(containingWidth) - horizontal;
+        return Math.Max(0, Math.Max(Math.Min(lineWidth - edges.Horizontal - edges.Margins, maxWidth), style.MinWidth.Resolve(containingWidth) - horizontal));
     }
 
     /// <summary>Resolves the flexible lengths of a line (css-flexbox-1 §9.7): grows or shrinks the items into <paramref name="available"/>.</summary>

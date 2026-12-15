@@ -1292,6 +1292,38 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   item without a line (a picture, an empty box) gives the container its bottom border edge as baseline instead of
   being passed over.
 
+### Step 14b (2026-12-15)
+
+- **Lines:** a wrapping container breaks its items into lines by their hypothetical outer sizes and the gap (at least
+  one item a line); each line resolves its flexible lengths on its own and is as high as its highest item, or as its
+  baseline-aligned items above and below their shared baseline. A single line fills a definite cross size; several
+  share it by `align-content` (stretch by default; `start`/`end` stay at the container's sides, `flex-start`/`flex-end`
+  turn with `wrap-reverse`, which stacks the lines from the far side and swaps the items' cross start and end). A
+  column wraps at its definite height, else at its max-height. A wrapping row is as narrow as its widest item for an
+  enclosing shrink-to-fit box.
+- **`order`:** a stable sort of the items for their places; the items are then laid out in document order, so the
+  tagged PDF and the drawing order in the content stream keep the document's (as decided).
+- **Baselines:** `align-items`/`align-self: baseline` in rows, an item without a line on its bottom border edge; the
+  container's baseline is the one its first line's baseline-aligned items share, else its first item's. In a column
+  `baseline` is `flex-start`, as the spec falls back.
+- **Pages:** a line that crosses a page break moves to the next page whole and pushes the lines below it; a wrapping
+  column moves to the next page as a whole when it fits there (breaking it follows in 14c).
+- **Checks:** wrap, nowrap, row gaps, `wrap-reverse`, `align-content` (center, space-between, stretch, flex-start and
+  start with `wrap-reverse`), cross alignment with `wrap-reverse`, a wrapping column, the minimum width of a wrapping
+  row, `order` with reading and drawing order, baseline alignment, hostile input (20,000 wrapping items with `order`,
+  200 nested wrapping containers, huge gaps), each failing without its part (twelve counter-checks). Chrome
+  comparison on a page of tags, cards, totals, `order`, `wrap-reverse` and wrapping columns: all 95 words on the same
+  lines and in the same columns, horizontally within 3.2 pt. Vertically Chrome on macOS takes Helvetica's own line
+  height (12 pt for 11 pt text) where Reglet takes the 1.15 browsers give Arial (12.65 pt), so the page drifts by
+  about 0.65 pt a line; the flex layout itself adds nothing.
+- **Audit** (fixed with checks, in .NET and Swift): `align-items`/`align-self: start | end` stayed with flex-start and
+  flex-end under `wrap-reverse` (now the container's own sides); a baseline group stood at the top of a `wrap-reverse`
+  line (now at its cross start, the bottom); a wrapping column broke at its max-height below a larger min-height (the
+  min wins); `align-content: baseline` falls back to `start`, `last baseline` to `end`. Left: `space-around` and
+  `space-evenly` centre lines that overflow, as they centre items (the spec's newer "safe center" fallback is not
+  followed); `safe` and `unsafe` prefixes are not read; `order` changes the places, not the painting order of
+  overlapping items, as decided for the reading order.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

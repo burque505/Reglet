@@ -229,8 +229,14 @@ internal sealed class CssStyle
     /// <summary>flex-start, flex-end, start, end, left, right, center, space-between, space-around or space-evenly (normal is flex-start).</summary>
     public string JustifyContent { get; set; } = "flex-start";
 
-    /// <summary>stretch, flex-start, flex-end, center or baseline (normal is stretch).</summary>
+    /// <summary>stretch, flex-start, flex-end, start, end, center or baseline (normal is stretch).</summary>
     public string AlignItems { get; set; } = "stretch";
+
+    /// <summary>
+    /// How the lines of a wrapping flex container share its cross size: stretch (normal), flex-start, flex-end, start,
+    /// end, center, space-between, space-around or space-evenly.
+    /// </summary>
+    public string AlignContent { get; set; } = "stretch";
 
     /// <summary>auto (the container's <see cref="AlignItems"/>) or one of its values.</summary>
     public string AlignSelf { get; set; } = "auto";
