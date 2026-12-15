@@ -1465,6 +1465,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `HeaderFooter? EvenHeader { get; init; }` — Optional header of even pages.
 - `HeaderFooter? EvenFooter { get; init; }` — Optional footer of even pages.
 - `int? PageNumberStart { get; init; }` — First page number of the section; null means continuous.
+- `ListNumberFormat? PageNumberFormat { get; init; }` — how the section's page numbers are shown (Word's `w:pgNumType w:fmt`, RTF's `\pgnlcrm` …): i, ii, iii for `ListNumberFormat.LowerRoman`. Null (default) means Arabic numerals.
 - `LineNumbering? LineNumbering { get; init; }` — the line numbering of the section; null means no line numbers (phase D).
 - `SectionStartType StartType { get; init; }` — How the section starts (the break before it); `SectionStartType.NextPage` is the default.
 - `int? TextColumns { get; init; }` — Number of text columns (1 = single-column); null means single-column.

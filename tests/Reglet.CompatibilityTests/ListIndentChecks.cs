@@ -10,7 +10,7 @@ using Reglet;
 /// paragraph's own indent is stated against its level's (its left indent adds to the level's, its first-line indent
 /// replaces it) and the DOCX reader works it out as Word lays it out (the paragraph's <c>w:ind</c> over the level's over
 /// the style's). A list paragraph keeps its other formatting (spacing, alignment, the bold of its mark, which its number
-/// has). Word 6's numbering (<c>w:legacy</c>) puts the text right after the number when it has no legacy indent; a
+/// has). Word 6's numbering (<c>w:legacy</c>) puts the text right after the number when it has no legacy indent, as Word lays it out; a
 /// definition that only names a list style (<c>w:numStyleLink</c>) has that style's levels. A paragraph without a style
 /// has the document's default paragraph style.
 /// </summary>
@@ -56,7 +56,8 @@ internal static class ListIndentChecks
         + "<w:pPr><w:ind w:left='780' w:hanging='420'/></w:pPr></w:style>";
 
     // numId 1: a level with its own indent (1080, hanging 360); 2: Word 6's numbering without a legacy indent; 3: with
-    // one; 4: a definition that names the list style 'Harvard', defined by abstractNum 5 (upper Roman, 1440/720).
+    // one; 4: a definition that names the list style 'Harvard', defined by abstractNum 5 (upper Roman, 1440/720); 6: Word's
+    // default indents (720, hanging 360), as a manual table of contents has.
     private const string Numbering =
         "<w:abstractNum w:abstractNumId='1'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%1.'/>"
         + "<w:pPr><w:ind w:left='1080' w:hanging='360'/></w:pPr></w:lvl></w:abstractNum>"
@@ -68,7 +69,10 @@ internal static class ListIndentChecks
         + "<w:abstractNum w:abstractNumId='5'><w:styleLink w:val='Harvard'/><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='upperRoman'/>"
         + "<w:lvlText w:val='%1.'/><w:pPr><w:ind w:left='1440' w:hanging='720'/></w:pPr></w:lvl></w:abstractNum>"
         + "<w:num w:numId='1'><w:abstractNumId w:val='1'/></w:num><w:num w:numId='2'><w:abstractNumId w:val='2'/></w:num>"
-        + "<w:num w:numId='3'><w:abstractNumId w:val='3'/></w:num><w:num w:numId='4'><w:abstractNumId w:val='4'/></w:num>";
+        + "<w:abstractNum w:abstractNumId='6'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%1.'/>"
+        + "<w:pPr><w:ind w:left='720' w:hanging='360'/></w:pPr></w:lvl></w:abstractNum>"
+        + "<w:num w:numId='3'><w:abstractNumId w:val='3'/></w:num><w:num w:numId='4'><w:abstractNumId w:val='4'/></w:num>"
+        + "<w:num w:numId='6'><w:abstractNumId w:val='6'/></w:num>";
 
     private static string Item(int numId, string text, string style = "ListParagraph", string more = "", string mark = "") =>
         $"<w:p><w:pPr><w:pStyle w:val='{style}'/><w:numPr><w:ilvl w:val='0'/><w:numId w:val='{numId}'/></w:numPr>{more}"
@@ -232,7 +236,7 @@ internal static class ListIndentChecks
             .SelectMany(list => list.Items).Select(item => item.Blocks.OfType<Paragraph>().First().Style).ToList();
 
     /// <summary>The RTF of the paragraph that holds <paramref name="text"/>, from its \pard to the text.</summary>
-    private static string ParagraphOf(string rtf, string text)
+    internal static string ParagraphOf(string rtf, string text)
     {
         // (a paragraph starts on a line of its own; the \pard of its \listtext does not)
         var at = rtf.IndexOf(text, StringComparison.Ordinal);
@@ -240,14 +244,14 @@ internal static class ListIndentChecks
         return rtf[(start + 1)..at];
     }
 
-    private static string WriteRtf(PortableDocument document)
+    internal static string WriteRtf(PortableDocument document)
     {
         using var output = new MemoryStream();
         new RtfDocumentWriter().WriteAsync(document, output).GetAwaiter().GetResult();
         return Encoding.Latin1.GetString(output.ToArray());
     }
 
-    private static PortableDocument ReadRtf(string rtf) => new RtfDocumentReader().Read(new MemoryStream(Encoding.Latin1.GetBytes(rtf))).Document;
+    internal static PortableDocument ReadRtf(string rtf) => new RtfDocumentReader().Read(new MemoryStream(Encoding.Latin1.GetBytes(rtf))).Document;
 
     /// <summary>The document written to DOCX by the writer itself (without the source package it would copy from).</summary>
     private static byte[] Docx(PortableDocument document)
@@ -260,7 +264,7 @@ internal static class ListIndentChecks
         return package;
     }
 
-    private static string Part(PortableDocument document, string name)
+    internal static string Part(PortableDocument document, string name)
     {
         using var zip = new ZipArchive(new MemoryStream(Docx(document)), ZipArchiveMode.Read);
         using var reader = new StreamReader(zip.GetEntry(name)!.Open(), Encoding.UTF8);
@@ -269,7 +273,8 @@ internal static class ListIndentChecks
 
     private static string DocumentXml(PortableDocument document) => Part(document, "word/document.xml");
 
-    private static PortableDocument ReadDocx(string body)
+    /// <summary>A DOCX of <paramref name="body"/> with this suite's styles (and <paramref name="moreStyles"/>) and numbering, read.</summary>
+    internal static PortableDocument ReadDocx(string body, string moreStyles = "")
     {
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
@@ -294,7 +299,7 @@ internal static class ListIndentChecks
                 + "<Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles' Target='styles.xml'/>"
                 + "<Relationship Id='rId2' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering' Target='numbering.xml'/>"
                 + "</Relationships>");
-            Add("word/styles.xml", $"<w:styles {W}>{Styles}</w:styles>");
+            Add("word/styles.xml", $"<w:styles {W}>{Styles}{moreStyles}</w:styles>");
             Add("word/numbering.xml", $"<w:numbering {W}>{Numbering}</w:numbering>");
             Add("word/document.xml", $"<w:document {W}><w:body>{body}</w:body></w:document>");
         }
