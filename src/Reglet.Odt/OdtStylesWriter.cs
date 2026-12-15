@@ -104,6 +104,15 @@ internal static class OdtStylesWriter
         OdtShapes.WriteDashStyles(writer);
         WriteHeadingStyles(writer);
         WriteNamedStyles(writer, document.Styles, document.Defaults.FontSize.Points);
+        if (TableOfContentsScan.Contains(document) && !document.CharacterStyles.Any(style => style.Name == IndexLinkStyle))
+        {
+            // LibreOffice's index link style: a contents entry's link with no formatting of its own.
+            writer.WriteStartElement("style", "style", OdtNamespaces.Style);
+            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, IndexLinkStyle);
+            writer.WriteAttributeString("style", "display-name", OdtNamespaces.Style, "Index Link");
+            writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "text");
+            writer.WriteEndElement();
+        }
         WriteNamedCharacterStyles(writer, document.CharacterStyles, document.Defaults.FontSize.Points);
         WriteLineNumbering(writer, document);
 
@@ -410,6 +419,9 @@ internal static class OdtStylesWriter
         writer.WriteEndElement();
     }
 
+    /// <summary>The name of the index link style (LibreOffice's "Index Link").</summary>
+    internal const string IndexLinkStyle = "Index_20_Link";
+
     private static void WritePageLayout(XmlWriter writer, int index, Section section, DocumentDefaults defaults)
     {
         var landscape = section.Orientation == PageOrientation.Landscape;
@@ -490,16 +502,20 @@ internal static class OdtStylesWriter
             $"{border.Width.Points.ToString("0.##", CultureInfo.InvariantCulture)}pt {style} {color}");
     }
 
-    /// <summary>Page margin, minimum height and body spacing of an area.</summary>
-    private sealed record BandMetrics(Length PageMargin, Length MinHeight, Length Spacing);
+    /// <summary>
+    /// Page margin, minimum height and body spacing of an area; with dynamic spacing the minimum height includes the
+    /// spacing (as LibreOffice writes it).
+    /// </summary>
+    private sealed record BandMetrics(Length PageMargin, Length MinHeight, Length Spacing, bool DynamicSpacing = false);
 
     /// <summary>
     /// reproduces Word's rule: the body begins at max(page margin, distance + height of the
     /// area). The header fills the whole rest of the page margin as a minimum height for this;
     /// its content sits at the top and grows beyond the margin into the body only later. The
-    /// footer has one line of minimum height and the rest as fixed spacing, because ODF
-    /// aligns content at the top as well; this is exact for single-line footers, multi-line
-    /// shorten the body somewhat more than Word.
+    /// footer is the whole rest too, with all but one line of it as spacing above the content
+    /// (ODF aligns content at the top as well), and dynamic spacing (the minimum height includes
+    /// the spacing): Word, opening the .odt, takes the page margin plus the minimum height as its
+    /// bottom margin, and LibreOffice lets a taller footer use the spacing.
     /// </summary>
     private static BandMetrics? BandLayout(HeaderFooter? band, Length margin, Length? distance, DocumentDefaults defaults, bool isFooter)
     {
@@ -510,13 +526,14 @@ internal static class OdtStylesWriter
 
         var pageMargin = Math.Min((distance ?? Typography.HeaderFooterDistance).Points, margin.Points);
         var available = margin.Points - pageMargin;
-        var minHeight = isFooter
-            ? Math.Min(defaults.FontSize.Points * Typography.LineHeightFactor, available)
-            : available;
+        var spacing = isFooter
+            ? available - Math.Min(defaults.FontSize.Points * Typography.LineHeightFactor, available)
+            : 0;
         return new BandMetrics(
             Length.FromPoints(pageMargin),
-            Length.FromPoints(minHeight),
-            Length.FromPoints(available - minHeight));
+            Length.FromPoints(available),
+            Length.FromPoints(spacing),
+            DynamicSpacing: isFooter);
     }
 
     private static void WriteBandStyle(XmlWriter writer, string localName, BandMetrics metrics, string spacingAttribute)
@@ -526,8 +543,8 @@ internal static class OdtStylesWriter
         writer.WriteAttributeString("fo", "min-height", OdtNamespaces.Fo, PointsText(metrics.MinHeight));
         writer.WriteAttributeString("fo", spacingAttribute, OdtNamespaces.Fo, PointsText(metrics.Spacing));
 
-        // Without explicit spacing, LibreOffice actually reserves the spacing.
-        writer.WriteAttributeString("style", "dynamic-spacing", OdtNamespaces.Style, "false");
+        // (Without dynamic spacing LibreOffice reserves the spacing on top of the minimum height.)
+        writer.WriteAttributeString("style", "dynamic-spacing", OdtNamespaces.Style, metrics.DynamicSpacing ? "true" : "false");
         writer.WriteEndElement();
         writer.WriteEndElement();
     }

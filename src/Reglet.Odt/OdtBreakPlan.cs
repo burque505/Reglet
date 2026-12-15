@@ -38,15 +38,20 @@ internal sealed class OdtBreakPlan
             var blocks = document.Sections[index].Blocks;
             var number = index + 1;
 
-            // The first section has no master-page switch. A page-number start still needs a
-            // paragraph or table style that names the initial master page; the style then only
-            // carries the start number and no page break.
+            // The first section has no master-page switch. A page-number start still needs a paragraph or table
+            // style that names the initial master page; the style then only carries the start number and no page
+            // break. So do headers and footers: Word, opening the .odt, gives the pages of a text:section whose
+            // first block names no master page none.
             if (index == 0)
             {
-                if (document.Sections[0].PageNumberStart is { } start
+                var first = document.Sections[0];
+                var start = first.PageNumberStart;
+                var bands = first.Header ?? first.Footer ?? first.FirstHeader ?? first.FirstFooter ?? first.EvenHeader ?? first.EvenFooter;
+                if ((start is not null || bands is not null)
                     && blocks.Count > 0
                     && plan.TryTarget(blocks[0], new OdtBreak(
-                        OdtSectionNames.MasterPage(1), start, PageNumberOnly: true)))
+                        OdtSectionNames.MasterPage(1), start, PageNumberOnly: true))
+                    && start is not null)
                 {
                     plan._pageNumberStarts.Add(number);
                 }

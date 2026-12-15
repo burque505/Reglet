@@ -26,6 +26,8 @@ internal static class ContentsTemplateChecks
             EntriesKeepTheLevelsHangingAndTheirSpacing();
             OdtCopiesAreAsWordLaysThemOut();
             OdtContentsKeepTheDocumentsEntryStyles();
+            OdtContentsKeepTheirEntries();
+            OdtPagesKeepTheirFooterInWord();
             Console.WriteLine("Contents template copies: all checks passed.");
             return 0;
         }
@@ -171,6 +173,53 @@ internal static class ContentsTemplateChecks
         Require(!content.Contains("style:name=\"TOC2\"", StringComparison.Ordinal), "ODT: no automatic TOC2 hides the document's");
         Require(content.Contains("style:name=\"TOC1\"", StringComparison.Ordinal), "ODT: the missing TOC1 still written");
         Require(styles.Contains("style:name=\"TOC2\"", StringComparison.Ordinal), "ODT: the document's TOC2 written");
+    }
+
+    /// <summary>
+    /// A table of contents read with its entries (Word's last result) keeps them in the ODT: text, tab and page
+    /// number, linked to the heading through LibreOffice's index link style (no formatting of its own, so the entry
+    /// is not drawn as a blue underlined link), which styles.xml defines.
+    /// </summary>
+    private static void OdtContentsKeepTheirEntries()
+    {
+        var entry = new Paragraph([new Hyperlink("#_Toc1", [new TextRun("Foreword"), new TextRun("\t7")])])
+        {
+            Style = new ParagraphStyle { TabStops = [new TabStop(Length.FromPoints(400), TabStopAlignment.Right, TabStopLeader.Dot)] },
+        };
+        var document = PortableDocument.Create().Build() with
+        {
+            Sections = [new Section([new TableOfContents { Entries = [entry] }, new Heading(HeadingLevel.Level1, new TextRun("Foreword"))])],
+        };
+        var (content, styles, _) = Odt(document);
+        var body = Regex.Match(content, "<text:index-body>.*?</text:index-body>").Value;
+        Require(Regex.IsMatch(body, @"<text:a [^>]*text:style-name=""Index_20_Link"" text:visited-style-name=""Index_20_Link""[^>]*>Foreword<text:tab />7</text:a>"),
+            "ODT: the entry as read, linked through the index link style: " + body);
+        Require(Regex.IsMatch(styles, @"<style:style style:name=""Index_20_Link"" style:display-name=""Index Link"" style:family=""text"""),
+            "ODT: styles.xml defines the index link style");
+    }
+
+    /// <summary>
+    /// Word, opening the .odt, keeps a page's footer only when the first paragraph names the master page, and takes
+    /// the page margin plus the footer's minimum height as its bottom margin: the minimum height is the whole band,
+    /// its spacing within it (dynamic spacing).
+    /// </summary>
+    private static void OdtPagesKeepTheirFooterInWord()
+    {
+        var document = PortableDocument.Create().Paragraph("Body").Build();
+        document = document with
+        {
+            Sections = [document.Sections[0] with { Footer = new HeaderFooter([new Paragraph([new TextRun("Page "), new PageNumberField()])]) }],
+        };
+        var (content, styles, _) = Odt(document);
+        Require(Regex.IsMatch(content, @"<style:style style:name=""P\d+"" style:family=""paragraph""[^>]* style:master-page-name=""Standard"""),
+            "ODT: the first paragraph names the master page");
+        var band = Regex.Match(styles, @"<style:footer-style><style:header-footer-properties fo:min-height=""([\d.]+)pt"" fo:margin-top=""([\d.]+)pt"" style:dynamic-spacing=""true""");
+        var margin = Regex.Match(styles, @"<style:page-layout-properties [^>]*fo:margin-bottom=""([\d.]+)pt""");
+        Require(band.Success && margin.Success, "ODT: the footer band with dynamic spacing: " + styles);
+        var bottom = double.Parse(margin.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
+            + double.Parse(band.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Require(Math.Abs(bottom - document.Sections[0].Margins.Bottom.Points) < 0.01,
+            $"ODT: page margin plus the band is the section's bottom margin: {bottom} {document.Sections[0].Margins.Bottom}");
     }
 
     private static byte[] OdtBytes(PortableDocument document)

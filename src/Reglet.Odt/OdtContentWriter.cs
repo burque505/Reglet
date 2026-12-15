@@ -877,7 +877,7 @@ internal static class OdtContentWriter
                 WriteTableBlock(writer, table, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields);
                 break;
             case TableOfContents toc:
-                WriteTableOfContents(writer, toc, paragraphStyles, xmlBehavior);
+                WriteTableOfContents(writer, toc, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields);
                 break;
             case TableOfFigures figures:
                 WriteTableOfFigures(writer, figures, paragraphStyles, xmlBehavior);
@@ -1505,8 +1505,14 @@ internal static class OdtContentWriter
     private static void WriteTableOfContents(
         XmlWriter writer,
         TableOfContents toc,
+        IReadOnlyDictionary<OdtTextStyleKey, string> textStyles,
         OdtParagraphStyles paragraphStyles,
-        InvalidXmlCharacterBehavior xmlBehavior)
+        IReadOnlyDictionary<ImageBlock, OdtImageResource> images,
+        double availableWidth,
+        InvalidXmlCharacterBehavior xmlBehavior,
+        OdtBlockState state,
+        NumberingLookup numbering,
+        FieldContext? fields)
     {
         writer.WriteStartElement("text", "table-of-content", OdtNamespaces.Text);
         writer.WriteAttributeString("text", "name", OdtNamespaces.Text, "TOC");
@@ -1520,14 +1526,34 @@ internal static class OdtContentWriter
             WriteTocParagraph(writer, "TOCHeading", toc.Title!, xmlBehavior);
         }
 
-        foreach (var (level, text) in paragraphStyles.Headings)
+        if (toc.Entries is { Count: > 0 } entries)
         {
-            if (level > toc.MaxLevel)
+            // The entries as the source showed them (Word's last result): their styles, dotted tabs, page numbers
+            // and links to the headings, not only the headings' text.
+            paragraphStyles.InIndexEntries = true;
+            try
             {
-                continue;
+                foreach (var entry in entries)
+                {
+                    WriteBlock(writer, entry, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields);
+                }
             }
+            finally
+            {
+                paragraphStyles.InIndexEntries = false;
+            }
+        }
+        else
+        {
+            foreach (var (level, text) in paragraphStyles.Headings)
+            {
+                if (level > toc.MaxLevel)
+                {
+                    continue;
+                }
 
-            WriteTocParagraph(writer, "TOC" + Math.Min(level, 6).ToString(CultureInfo.InvariantCulture), text, xmlBehavior);
+                WriteTocParagraph(writer, "TOC" + Math.Min(level, 6).ToString(CultureInfo.InvariantCulture), text, xmlBehavior);
+            }
         }
 
         writer.WriteEndElement();
@@ -2240,6 +2266,12 @@ internal static class OdtContentWriter
                     writer.WriteStartElement("text", "a", OdtNamespaces.Text);
                     writer.WriteAttributeString("xlink", "href", OdtNamespaces.XLink, XmlText.Clean(hyperlink.Target, xmlBehavior));
                     writer.WriteAttributeString("xlink", "type", OdtNamespaces.XLink, "simple");
+                    if (paragraphStyles?.InIndexEntries == true)
+                    {
+                        writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, OdtStylesWriter.IndexLinkStyle);
+                        writer.WriteAttributeString("text", "visited-style-name", OdtNamespaces.Text, OdtStylesWriter.IndexLinkStyle);
+                    }
+
                     WriteInlines(writer, hyperlink.Inlines, textStyles, xmlBehavior, paragraphStyles, fields, paragraphStyle, baseFormat);
                     writer.WriteEndElement();
                     break;

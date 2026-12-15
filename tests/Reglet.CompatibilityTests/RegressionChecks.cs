@@ -732,8 +732,8 @@ internal static class RegressionChecks
             "Page margin reduced to the header/footer spacing.");
         Require(styles.Contains($"<style:header-style><style:header-footer-properties fo:min-height=\"{Pt(margin - distance)}\" fo:margin-bottom=\"0pt\" style:dynamic-spacing=\"false\"", StringComparison.Ordinal),
             "Header fills the remaining page margin.");
-        Require(styles.Contains($"<style:footer-style><style:header-footer-properties fo:min-height=\"{Pt(line)}\" fo:margin-top=\"{Pt(margin - distance - line)}\" style:dynamic-spacing=\"false\"", StringComparison.Ordinal),
-            "Footer: one line plus fixed spacing.");
+        Require(styles.Contains($"<style:footer-style><style:header-footer-properties fo:min-height=\"{Pt(margin - distance)}\" fo:margin-top=\"{Pt(margin - distance - line)}\" style:dynamic-spacing=\"true\"", StringComparison.Ordinal),
+            "Footer: fills the remaining page margin, all but one line of it as (dynamic) spacing.");
     }
 
     private static void OdtAttachesBreaksToFollowingBlock()

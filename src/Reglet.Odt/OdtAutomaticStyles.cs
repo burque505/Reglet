@@ -262,6 +262,13 @@ internal static class OdtAutomaticStyles
                     }
 
                     break;
+                case TableOfContents { Entries: { } tocEntries }:
+                    foreach (var entry in EnumerateTextRuns(tocEntries))
+                    {
+                        yield return entry;
+                    }
+
+                    break;
                 case DrawingShape { Content: { } content }:
                     foreach (var entry in EnumerateTextRuns(content))
                     {

@@ -97,6 +97,12 @@ internal sealed class OdtParagraphStyles
     /// </summary>
     public IReadOnlySet<string> BookmarkRanges { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// While a table of contents' entries are written: their links take the index link style (no formatting of its
+    /// own), so the runs look as they say, as in Word, not as LibreOffice's blue underlined link.
+    /// </summary>
+    public bool InIndexEntries { get; set; }
+
     /// <summary>The comments of the body (ADR-0026) with their annotation names.</summary>
     public Dictionary<Comment, string> CommentNames { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -301,6 +307,13 @@ internal sealed class OdtParagraphStyles
                         {
                             yield return key;
                         }
+                    }
+
+                    break;
+                case TableOfContents { Entries: { } tocEntries }:
+                    foreach (var key in Enumerate(tocEntries, spacing, breaks, styles, sourceStyles))
+                    {
+                        yield return key;
                     }
 
                     break;
