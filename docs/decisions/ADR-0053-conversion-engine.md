@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done). Amended 2026-12-15: flexbox (phase 14) is in
+scope, see [Phase 14](#phase-14-flexbox-amendment-2026-12-15); grid stays out until an amendment of its own.
 
 ## Context
 
@@ -39,7 +40,7 @@ model that is already there.
    | 7c | Rasterizer, images and transparency; DOCX/ODT/HTML to image through the PDF renderer | M |
    | 8 | XPS written from the same page layout as the PDF | M |
    | 9 | DOC (Word 97–2003) read: text, character and paragraph formatting, tables, images; not written | L |
-   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid | L–XL |
+   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid (flexbox added by phase 14) | L–XL |
 
    Phases 1 to 3 start once this ADR is accepted; 4 to 6 follow; from 7 on a phase starts only for a concrete need,
    since each one is as large as a whole format so far.
@@ -1222,7 +1223,42 @@ model that is already there.
   from the model's PDF). The CSS layout is optional for applications, not for the server: the tool package references
   `Reglet.Css`.
 
-## Consequences
+## Phase 14: flexbox (amendment, 2026-12-15)
+
+Phase 10 lays `display: flex` and `inline-flex` out as blocks and reports it. Page templates for invoices, reports
+and letters are mostly written with flexbox today (a header with the logo left and the address right, rows of
+labels and values, a footer bar), so they come out stacked. Phase 14 lays flex containers out as css-flexbox-1 says,
+inside the CSS layout of phase 10 (`Reglet.Css`), with the same rules: nothing new in the public API, each step
+checked against Chrome's print, a counter-check per test, hostile input, an audit and the Swift port.
+
+- **Steps:**
+
+  | Step | Content |
+  | --- | --- |
+  | 14a | One line: `display: flex`/`inline-flex`, `flex-direction` (also reversed), `flex-grow`, `flex-shrink`, `flex-basis` and the `flex` shorthand, resolving the flexible lengths (§9.7, the loop that freezes items at their limits), `justify-content`, `align-items`/`align-self` (with `stretch`), `gap`/`row-gap`/`column-gap`, auto margins, items made blocks (text directly in a container is an anonymous item) |
+  | 14b | Several lines: `flex-wrap` (also reversed), `align-content`, `order`, the automatic minimum size (`min-width`/`min-height: auto` is the content's minimum unless the item clips), `baseline` alignment |
+  | 14c | Pages: a column container breaks between its items and inside an item as a block does; a row container breaks between its lines, and a line higher than the rest of the page breaks inside its items as a table row breaks inside its cells; `break-before`/`break-after`/`break-inside` on items |
+  | 14d | Chrome comparison over a set of templates, the Swift port, hardening (deep nesting, many items, huge factors) |
+
+- **Decided:**
+  - **Sizes from the existing measurement:** an item's min-content and max-content width come from the
+    shrink-to-fit measurement floats and inline-blocks use (step 10c), once per box and available width, so nested
+    flex containers stay linear as nested floats do. A column container lays each item out once at its final width;
+    a row container lays an item out at most twice (for its hypothetical size and once stretched).
+  - **Lay out first, then break:** a container is laid out as if the page had no end, then its lines and items are
+    placed on the pages as table rows are (10b): grown or stretched sizes do not change at a page break. This keeps
+    one layout per container instead of a layout per page.
+  - **`order` and `*-reverse` move boxes, not the reading order:** the tagged PDF (10e) and the text order of the
+    content stream follow the document, as CSS asks for accessibility.
+  - **Baselines:** an item's baseline for `align-items: baseline` is its first line's (an inline-block's is its last,
+    10c); an item without a line uses its bottom content edge, a flex container its first item's baseline.
+  - **Limits:** items count against `MaxBlocks` as other boxes; `flex-grow` and `flex-shrink` are cut at 10^6 and
+    lengths at the phase 10 limits, so a hostile factor gives a big box, not an overflow; each container measures each
+    item at most a fixed number of times.
+  - **Left out, reported:** `visibility: collapse` on items (laid out as `hidden`), `writing-mode` and right-to-left
+    text (not in phase 10 either), `aspect-ratio`, and percentages against an indefinite height (taken as `auto`, as
+    in phase 10).
+
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.
 - The model will grow where RTF, DOC and EMF need what it lacks; such changes go into the phase that needs them.
