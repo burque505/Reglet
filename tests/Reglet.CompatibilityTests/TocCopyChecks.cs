@@ -187,10 +187,16 @@ internal static class TocCopyChecks
     private static void ReadsTheRtfEntriesBack()
     {
         var read = new RtfDocumentReader().Read(new MemoryStream(Encoding.Latin1.GetBytes(WriteRtf(ReadDocx(TocBody))))).Document;
-        var pages = read.Sections.SelectMany(section => section.Blocks).OfType<Paragraph>()
-            .SelectMany(paragraph => Flatten(paragraph.Inlines)).OfType<PageRefField>().ToList();
+        var blocks = read.Sections.SelectMany(section => section.Blocks).ToList();
+        var toc = blocks.OfType<TableOfContents>().SingleOrDefault()
+            ?? throw new InvalidOperationException("the RTF reads back a table of contents: " + string.Join(", ", blocks.Select(block => block.GetType().Name)));
+        Require(toc.Entries is { Count: 2 } && Text(toc.Entries[0]).StartsWith("Intro", StringComparison.Ordinal)
+            && Text(toc.Entries[1]).StartsWith("Detail", StringComparison.Ordinal),
+            "its entries: " + string.Join(" | ", toc.Entries?.Select(Text) ?? []));
+        var pages = toc.Entries!.SelectMany(entry => Flatten(entry.Inlines)).OfType<PageRefField>().ToList();
         Require(pages.Count == 2 && pages[0].Result == "3" && pages[1].Result == "4",
             "the entries' page numbers survive the round trip: " + string.Join(",", pages.Select(page => page.Result)));
+        Require(blocks.OfType<Paragraph>().All(paragraph => !Flatten(paragraph.Inlines).OfType<PageRefField>().Any()), "no entry is left outside it");
     }
 
     private static IEnumerable<Inline> Flatten(IEnumerable<Inline> inlines) =>

@@ -78,6 +78,10 @@ internal sealed class RtfReader
     private readonly Dictionary<string, HeaderFooter?> _inherited = new(StringComparer.Ordinal);
     private Context _body = new(ContextKind.Body);
 
+    // A table of contents whose field closed inside its last entry: the entry's paragraph ends it (context, paragraphs
+    // including that one, field code).
+    private (Context Context, int Paragraphs, string Instruction)? _openContents;
+
     // Tables: the row being defined and the last definition of each depth.
     private RowDefinition? _row;
     private CellDefinition _cell = new();
@@ -1525,6 +1529,29 @@ internal sealed class RtfReader
 
     private void EndParagraph(int? depth = null)
     {
+        EndParagraphCore(depth);
+        if (_openContents is { } contents && contents.Context == _state.Context)
+        {
+            _openContents = null;
+            GroupContents(contents.Context, contents.Paragraphs, contents.Instruction);
+        }
+    }
+
+    /// <summary>The last paragraphs, a TOC field's result, become a table of contents with them as its entries.</summary>
+    private void GroupContents(Context context, int paragraphs, string instruction)
+    {
+        if (context.Tables.Count > 0 || !context.Blocks.TryGroupParagraphs(paragraphs, entries =>
+        {
+            var kept = entries.Where(entry => entry.Inlines.Count > 0).ToList();
+            return new TableOfContents { MaxLevel = TocLevels(instruction), Entries = kept.Count > 0 ? kept : null };
+        }))
+        {
+            Warn("RTF: a table of contents is read as the text of its entries.");
+        }
+    }
+
+    private void EndParagraphCore(int? depth = null)
+    {
         var context = _state.Context;
         FlushRun(context);
         CloseRevision(context);
@@ -1777,16 +1804,21 @@ internal sealed class RtfReader
             return null;
         }
 
-        var words = FieldWords(field.Instruction);
+        return new TableOfContents { MaxLevel = TocLevels(field.Instruction) };
+    }
+
+    /// <summary>The deepest level of a TOC field code's <c>\o "1-3"</c> switch (1–6), or 3.</summary>
+    private static int TocLevels(string instruction)
+    {
+        var words = FieldWords(instruction);
         var index = words.FindIndex(word => word == "\\o");
-        var maxLevel = 3;
         if (index >= 0 && index + 1 < words.Count && words[index + 1].Split('-') is [_, var last]
             && int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
         {
-            maxLevel = Math.Clamp(parsed, 1, 6);
+            return Math.Clamp(parsed, 1, 6);
         }
 
-        return new TableOfContents { MaxLevel = maxLevel };
+        return 3;
     }
 
     private void Break(Block block)
@@ -2128,10 +2160,23 @@ internal sealed class RtfReader
         var instruction = field.Instruction.ToString().Trim();
         if (context.Paragraphs != field.Paragraphs || field.Start > context.Inlines.Count)
         {
-            // A result over several paragraphs (a table of contents with its entries) stays as its text.
+            // A result over several paragraphs: a table of contents holds them as its entries (as Word writes one, the
+            // field closes in the last entry, which its paragraph mark ends); any other field stays as its text.
             if (instruction.StartsWith("TOC", StringComparison.OrdinalIgnoreCase))
             {
-                Warn("RTF: a table of contents is read as the text of its entries.");
+                var ended = context.Paragraphs - field.Paragraphs;
+                if (context.Kind != ContextKind.Body || context.Tables.Count > 0)
+                {
+                    Warn("RTF: a table of contents is read as the text of its entries.");
+                }
+                else if (context.Inlines.Count > 0)
+                {
+                    _openContents = (context, ended + 1, instruction);
+                }
+                else
+                {
+                    GroupContents(context, ended, instruction);
+                }
             }
 
             return;

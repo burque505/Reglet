@@ -224,11 +224,19 @@ internal static class ListIndentChecks
 
     private static void WritesAPdf()
     {
-        // The PDF places the number at the first-line indent and the text right after it (nothing follows the number).
-        var document = ReadDocx(Item(2, "Formation", more: "<w:ind w:left='0'/>") + Item(1, "Level"));
+        // The PDF draws each item's number before its text: nothing follows the legacy number, Harvard's is upper Roman.
+        var document = ReadDocx(Item(2, "Formation", more: "<w:ind w:left='0'/>") + Item(1, "Level") + Item(4, "Harvard"));
         using var buffer = new MemoryStream();
         new PdfDocumentWriter().WriteAsync(document, buffer).GetAwaiter().GetResult();
-        Require(buffer.Length > 0, "a PDF");
+        var text = ListLabelChecks.PdfText(buffer.ToArray());
+        var parts = new[] { "1.", "Formation", "1.", "Level", "I.", "Harvard" };
+        var at = 0;
+        foreach (var part in parts)
+        {
+            var found = text.IndexOf(part, at, StringComparison.Ordinal);
+            Require(found >= 0, $"the PDF shows '{part}' after position {at}: {text}");
+            at = found + part.Length;
+        }
     }
 
     private static List<ParagraphStyle> Items(PortableDocument document) =>

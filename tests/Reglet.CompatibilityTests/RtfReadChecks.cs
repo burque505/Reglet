@@ -155,7 +155,10 @@ internal static class RtfReadChecks
         var contents = Read(@"{\rtf1\pard{\field{\*\fldinst TOC \\o ""1-2"" \\h}{\fldrslt }}\par}").Document.Sections[0].Blocks[0];
         Require(contents is TableOfContents { MaxLevel: 2 }, "an empty table of contents: " + contents);
         var entries = Read(@"{\rtf1\pard{\field{\*\fldinst TOC \\o ""1-3""}{\fldrslt entry one\par entry two}}\par}");
-        Require(entries.Document.Sections[0].Blocks.Count == 2 && entries.Warnings.Any(warning => warning.Message.Contains("table of contents", StringComparison.Ordinal)), "a table of contents with entries is their text");
+        Require(entries.Document.Sections[0].Blocks is [TableOfContents { MaxLevel: 3, Entries: [var one, var two] }]
+            && Text(one.Inlines).Trim() == "entry one" && Text(two.Inlines).Trim() == "entry two"
+            && !entries.Warnings.Any(warning => warning.Message.Contains("table of contents", StringComparison.Ordinal)),
+            "a table of contents holds its entries: " + string.Join(", ", entries.Document.Sections[0].Blocks));
     }
 
     private static void ReadsCommentsAtAPoint()
