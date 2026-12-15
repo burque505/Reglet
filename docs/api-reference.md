@@ -995,7 +995,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### ListItem
 
-`sealed record ListItem` — An item of a list.
+`sealed record ListItem` — An item of a list. The indents of its paragraphs are relative to the list level's: a paragraph's `ParagraphStyle.LeftIndent` adds to the level's `NumberingLevel.LeftIndent`, and the first paragraph's `ParagraphStyle.FirstLineIndent`, where set, replaces the level's `NumberingLevel.FirstLineIndent`. The DOCX, RTF, ODT and PDF writers all lay an item out so (up to 1.15 the DOCX writer took a numbered paragraph's own left indent as the whole indent).
 
 - `new ListItem(Block block)` — Creates a list item with exactly one block.
 - `new ListItem(IEnumerable<Block> blocks)` — Creates a list item with several blocks.
@@ -1138,7 +1138,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `bool NumberBold { get; init; }` — the number or the bullet is written in bold (phase AJ, AJ04); false means normal.
 - `ListSuffix Suffix { get; init; }` — what follows the marker before the text: a tab (default), a space or nothing. DOCX (`w:suff`), RTF (`\levelfollow`) and ODT (`text:label-followed-by`) keep it; the PDF starts the text after a tab at the item indent, else right after the marker.
 - `string? Label { get; init; }` — the marker's text. For a numbered level a pattern in which `%1` to `%9` stand for the current numbers of levels 1 to 9, each in its own level's format: `"%1.%2"`, `"(%3)"`, `"Section %1.%2"`, `"ARTICLE %1."`. For a bullet level the bullet character. Null (default) means the level's number with a dot (`"%N."`), or the writer's own bullet. DOCX (`w:lvlText`) and RTF (`\leveltext`) keep any pattern; ODT keeps the text before and after the numbers and how many levels are shown.
-- `bool LegalNumbering { get; init; }` — the numbers of the levels in `NumberingLevel.Label` are all written as Arabic numerals, whatever their own format (Word's legal numbering, `w:isLgl`: "Section 1.01" under "ARTICLE I"). False (default) uses each level's format.
+- `bool LegalNumbering { get; init; }` — the numbers of the levels above this one in `NumberingLevel.Label` are written as Arabic numerals, whatever their own format; this level's own number keeps its format, as Word shows it (Word's legal numbering, `w:isLgl`: "Section 1.01" under "ARTICLE I", the 01 being this level's zero-padded number). False (default) uses each level's format.
 - `Length? LeftIndent { get; init; }` — where the text of an item at this level starts, from the left edge of the text area (Word's `w:ind` of the level, RTF's `\li` of `\listlevel`, ODT's `fo:margin-left` of the level). Null (default) means 0.5 inch per level (36 pt for the first level, 72 pt for the second …). The paragraph of an item adds its own `ParagraphStyle.LeftIndent` to it.
 - `Length? FirstLineIndent { get; init; }` — where the first line of an item starts, the marker with it, relative to `NumberingLevel.LeftIndent`: negative hangs the marker to the left of the text (Word's hanging indent). Null (default) means −18 pt. The paragraph of an item can set its own `ParagraphStyle.FirstLineIndent`, which wins over this.
 
@@ -1324,7 +1324,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length? FontSize { get; init; }` — Font size of the runs; null means the document default.
 - `string? MarkFontFamily { get; init; }` — Font family of the paragraph mark (Word's `w:pPr/w:rPr`); null means `ParagraphStyle.FontFamily`, else the document default. The mark sets the height of a paragraph without visible text; as in Word, it does not raise a line with text. DOCX and PDF honour it; ODT has no paragraph mark.
 - `Length? MarkFontSize { get; init; }` — Font size of the paragraph mark; null means `ParagraphStyle.FontSize`, else the document default. See `ParagraphStyle.MarkFontFamily`.
-- `bool? MarkBold { get; init; }` — Whether the paragraph mark is bold (Word's `w:pPr/w:rPr/w:b`); null means `ParagraphStyle.Bold`. A list's number has the mark's formatting, as in Word: DOCX, RTF and PDF honour it; ODT has no paragraph mark.
+- `bool? MarkBold { get; init; }` — Whether the paragraph mark is bold (Word's `w:pPr/w:rPr/w:b`); null means `ParagraphStyle.Bold` (the paragraph's, else its style's). A list's number has the mark's formatting, as in Word: DOCX, RTF and PDF honour it; ODT has no paragraph mark.
 - `ParagraphBorder? TextBorder { get; init; }` — Border around the text (`ParagraphStyle.Borders` is the box of the paragraph).
 - `Length? Kerning { get; init; }` — Minimum font size for the kerning; null means no specification.
 - `Length? CharacterSpacing { get; init; }` — Additional character spacing; null means the default.
