@@ -35,7 +35,8 @@ internal static class OdtAutomaticStyles
             "T",
             nameStart,
             document.CharacterStyles,
-            document.Defaults.FontSize.Points);
+            document.Defaults.FontSize.Points,
+            document.Styles);
 
     /// <summary>
     /// Collects the text styles of the blocks; names are <paramref name="prefix"/> plus a counter. The
@@ -46,25 +47,32 @@ internal static class OdtAutomaticStyles
         string prefix,
         int nameStart = 0,
         IReadOnlyList<CharacterStyle>? characterStyles = null,
-        double defaultFontSize = 11.0)
+        double defaultFontSize = 11.0,
+        IReadOnlyList<ParagraphStyle>? namedStyles = null)
     {
         var styles = new Dictionary<OdtTextStyleKey, string>();
 
-        foreach (var (run, style, baseFormat) in EnumerateTextRuns(blocks))
+        foreach (var (run, style, ownBase, inParagraph) in EnumerateTextRuns(blocks))
         {
-            var resolved = run.CharacterStyleName is null && (style is null || !RunFormat.HasFormatting(style))
+            // A paragraph's style may state its mark's size (OdtParagraphMark): its runs then state the text's.
+            var markSized = inParagraph && OdtParagraphMark.Size(style, namedStyles, defaultFontSize) is not null;
+            var baseFormat = markSized ? OdtParagraphMark.Base(style!, namedStyles, defaultFontSize) : ownBase;
+            var plain = run.CharacterStyleName is null && (style is null || !RunFormat.HasFormatting(style)) && !markSized;
+            var resolved = plain
                 ? run
                 : RunFormatResolver.Resolve(
                     run,
                     style,
                     RunFormatResolver.Find(characterStyles ?? [], run.CharacterStyleName));
-            var effective = run.CharacterStyleName is null && (style is null || !RunFormat.HasFormatting(style))
+            var effective = plain
                 ? run
-                : RunFormat.Of(resolved).Difference(baseFormat).ToRun(run.Text, run.CharacterStyleName);
+                : OdtParagraphMark.WithTextSize(RunFormat.Of(resolved), markSized ? style : null, namedStyles, defaultFontSize)
+                    .Difference(baseFormat).ToRun(run.Text, run.CharacterStyleName);
             // ODF states the baseline shift as a percentage of the font size. The run itself may
             // inherit the size from its paragraph style or the document defaults, so the resolved
             // size is used instead of assuming 11 pt.
-            var fontSize = resolved.FontSize?.Points ?? defaultFontSize;
+            var fontSize = resolved.FontSize?.Points
+                ?? (markSized ? OdtParagraphMark.TextSize(style!, namedStyles, defaultFontSize) : defaultFontSize);
             if (KeyOf(effective, fontSize) is not { } key)
             {
                 continue;
@@ -103,7 +111,7 @@ internal static class OdtAutomaticStyles
 
         foreach (var blocks in BlockGroups(document))
         {
-            foreach (var (run, style, _) in EnumerateTextRuns(blocks))
+            foreach (var (run, style, _, _) in EnumerateTextRuns(blocks))
             {
                 var resolved = RunFormatResolver.Resolve(
                     run,
@@ -221,7 +229,7 @@ internal static class OdtAutomaticStyles
         return string.Create(CultureInfo.InvariantCulture, $"{border.Width.Points:0.##}pt {style} {border.Color}");
     }
 
-    private static IEnumerable<(TextRun Run, ParagraphStyle? Style, RunFormat Base)> EnumerateTextRuns(IEnumerable<Block> blocks)
+    private static IEnumerable<(TextRun Run, ParagraphStyle? Style, RunFormat Base, bool InParagraph)> EnumerateTextRuns(IEnumerable<Block> blocks)
     {
         foreach (var block in blocks)
         {
@@ -230,14 +238,14 @@ internal static class OdtAutomaticStyles
                 case Paragraph paragraph:
                     if (MarkRun(paragraph.Style) is { } mark)
                     {
-                        yield return (mark, null, RunFormat.Empty);
+                        yield return (mark, null, RunFormat.Empty, false);
                     }
 
                     foreach (var inline in paragraph.Inlines)
                     {
                         if (inline is TextRun run)
                         {
-                            yield return (run, paragraph.Style, RunFormat.HasFormatting(paragraph.Style) ? RunFormat.Of(paragraph.Style) : RunFormat.Empty);
+                            yield return (run, paragraph.Style, RunFormat.HasFormatting(paragraph.Style) ? RunFormat.Of(paragraph.Style) : RunFormat.Empty, true);
                         }
                     }
 
@@ -247,7 +255,7 @@ internal static class OdtAutomaticStyles
                     {
                         if (inline is TextRun run)
                         {
-                            yield return (run, heading.Style, RunFormat.Empty);
+                            yield return (run, heading.Style, RunFormat.Empty, false);
                         }
                     }
 

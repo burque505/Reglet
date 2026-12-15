@@ -84,7 +84,7 @@ internal static class OdtContentWriter
         WriteImageStyles(writer, images);
         OdtShapes.WriteStyles(writer, document);
         WriteParagraphStyles(writer, paragraphStyles, document.Defaults.FontSize.Points);
-        WriteListStyles(writer, document.Sections.SelectMany(section => ListScan.Collect(section.Blocks)), numbering);
+        WriteListStyles(writer, document.Sections.SelectMany(section => ListScan.Collect(section.Blocks)), numbering, textStyles, document.Defaults.FontSize.Points);
         if (TableOfContentsScan.Contains(document) || FigureIndexScan.HasListBlock(document))
         {
             WriteTocStyles(writer, document.Styles);
@@ -255,7 +255,8 @@ internal static class OdtContentWriter
                 bands.SelectMany(band => band.Blocks),
                 "MT",
                 characterStyles: document.CharacterStyles,
-                defaultFontSize: defaultFontSize),
+                defaultFontSize: defaultFontSize,
+                namedStyles: document.Styles),
             paragraphStyles,
             CollectColumnWidths(bands),
             bands.SelectMany(band => ListScan.Collect(band.Blocks)).ToList(),
@@ -267,7 +268,7 @@ internal static class OdtContentWriter
     {
         WriteTextStyles(writer, styles.TextStyles, xmlBehavior);
         WriteParagraphStyles(writer, styles.ParagraphStyles, styles.DefaultFontSize);
-        WriteListStyles(writer, styles.Lists, styles.Numbering);
+        WriteListStyles(writer, styles.Lists, styles.Numbering, styles.TextStyles, styles.DefaultFontSize);
         WriteColumnStyles(writer, styles.ColumnWidths);
         if (styles.ColumnWidths.Count > 0)
         {
@@ -528,7 +529,7 @@ internal static class OdtContentWriter
             writer.WriteEndElement();
 
             // ADR-0010: the run formatting of the paragraph style, so the spans only state deviations.
-            var format = RunFormat.HasFormatting(style) ? RunFormat.Of(style) : RunFormat.Empty;
+            var format = OdtParagraphMark.Base(style, paragraphStyles.Styles, defaultFontSize);
             if (!format.IsEmpty)
             {
                 writer.WriteStartElement("style", "text-properties", OdtNamespaces.Style);
@@ -1345,20 +1346,54 @@ internal static class OdtContentWriter
     /// styles carry kind, number format, start value, color and weight, so every level of the
     /// definition is in the file.
     /// </summary>
-    private static void WriteListStyles(XmlWriter writer, IEnumerable<ListBlock> lists, NumberingLookup numbering)
+    private static void WriteListStyles(
+        XmlWriter writer,
+        IEnumerable<ListBlock> lists,
+        NumberingLookup numbering,
+        IReadOnlyDictionary<OdtTextStyleKey, string>? textStyles = null,
+        double defaultFontSize = 12)
     {
-        var written = new HashSet<string>(StringComparer.Ordinal);
+        var definitions = new List<NumberingDefinition>();
+        var markStyles = new Dictionary<(string Definition, int Level), string>();
         foreach (var list in lists)
         {
             var definition = numbering.Definition(list);
-            if (written.Add(definition.Name))
+            if (!definitions.Any(known => known.Name == definition.Name))
             {
-                WriteListStyle(writer, definition);
+                definitions.Add(definition);
             }
+
+            // The level's number in its items' paragraph mark formatting (the first item that has one): Word, opening
+            // the .odt, takes it from here (LibreOffice from each paragraph's loext:marker-style-name).
+            var level = Math.Min(list.NestingLevel, NumberingDefinition.MaxLevels);
+            if (textStyles is not null && !markStyles.ContainsKey((definition.Name, level)))
+            {
+                foreach (var paragraph in list.Items.Select(item => item.Blocks.OfType<Paragraph>().FirstOrDefault()).OfType<Paragraph>())
+                {
+                    if (MarkStyleName(paragraph.Style, textStyles, defaultFontSize) is { } markStyle)
+                    {
+                        markStyles[(definition.Name, level)] = markStyle;
+                        break;
+                    }
+                }
+            }
+        }
+
+        foreach (var definition in definitions)
+        {
+            WriteListStyle(writer, definition, level => markStyles.GetValueOrDefault((definition.Name, level)));
         }
     }
 
-    private static void WriteListStyle(XmlWriter writer, NumberingDefinition definition)
+    /// <summary>The text style of a paragraph's mark formatting (bold, font, size), or null.</summary>
+    private static string? MarkStyleName(ParagraphStyle style, IReadOnlyDictionary<OdtTextStyleKey, string> textStyles, double defaultFontSize)
+        => OdtAutomaticStyles.MarkRun(style) is { } mark
+            && OdtAutomaticStyles.KeyOf(mark, mark.FontSize?.Points ?? defaultFontSize) is { } markKey
+            && textStyles.TryGetValue(markKey, out var markStyle)
+                ? markStyle
+                : null;
+
+    private static void WriteListStyle(XmlWriter writer, NumberingDefinition definition, Func<int, string?>? markStyle = null)
     {
         writer.WriteStartElement("text", "list-style", OdtNamespaces.Text);
         writer.WriteAttributeString("style", "name", OdtNamespaces.Style, OdtListStyles.StyleName(definition));
@@ -1370,6 +1405,11 @@ internal static class OdtContentWriter
             {
                 writer.WriteStartElement("text", "list-level-style-bullet", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
+                if (markStyle?.Invoke(level) is { } bulletStyle)
+                {
+                    writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, bulletStyle);
+                }
+
                 writer.WriteAttributeString(
                     "text", "bullet-char", OdtNamespaces.Text, properties.Label is { Length: > 0 } bullet ? bullet[..1] : OdtListStyles.BulletChar(level));
             }
@@ -1377,6 +1417,11 @@ internal static class OdtContentWriter
             {
                 writer.WriteStartElement("text", "list-level-style-number", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
+                if (markStyle?.Invoke(level) is { } numberStyle)
+                {
+                    writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, numberStyle);
+                }
+
                 // ODF has no free label pattern: the text before the first number, the text after the last, and how many
                 // levels' numbers are shown (joined by dots) keep most of one ("Section %1.%2", "(%3)", "%1.%2.%3").
                 var label = OdtListStyles.Label(properties.Label ?? ListNumbers.DefaultPattern(level - 1));
@@ -2046,7 +2091,7 @@ internal static class OdtContentWriter
         WriteImageStyles(writer, images);
         WriteParagraphStyles(writer, paragraphStyles, paragraphStyles.DefaultFontSize);
         var lookup = new NumberingLookup(numbering);
-        WriteListStyles(writer, lists ?? Array.Empty<ListBlock>(), lookup);
+        WriteListStyles(writer, lists ?? Array.Empty<ListBlock>(), lookup, textStyles, paragraphStyles.DefaultFontSize);
         WriteColumnStyles(writer, columnWidths);
         if (columnWidths.Count > 0)
         {
@@ -2107,9 +2152,7 @@ internal static class OdtContentWriter
         }
 
         // The paragraph mark's formatting, which a list number takes (as in Word): LibreOffice's marker style.
-        if (OdtAutomaticStyles.MarkRun(style) is { } mark
-            && OdtAutomaticStyles.KeyOf(mark, mark.FontSize?.Points ?? paragraphStyles.DefaultFontSize) is { } markKey
-            && textStyles.TryGetValue(markKey, out var markStyle))
+        if (MarkStyleName(style, textStyles, paragraphStyles.DefaultFontSize) is { } markStyle)
         {
             writer.WriteAttributeString("loext", "marker-style-name", OdtNamespaces.LibreOfficeExtension, markStyle);
         }
@@ -2124,7 +2167,7 @@ internal static class OdtContentWriter
             paragraphStyles,
             fields,
             style,
-            RunFormat.HasFormatting(style) ? RunFormat.Of(style) : RunFormat.Empty);
+            OdtParagraphMark.Base(style, paragraphStyles.Styles, paragraphStyles.DefaultFontSize));
         writer.WriteEndElement();
     }
 
@@ -2210,9 +2253,15 @@ internal static class OdtContentWriter
     {
         var defaultFontSize = paragraphStyles?.DefaultFontSize ?? 11.0;
 
+        // A paragraph style that states its mark's size (OdtParagraphMark; its base says so): the run states the text's.
+        var markSized = paragraphStyle is not null && baseFormat.FontSize is not null
+            && OdtParagraphMark.Size(paragraphStyle, paragraphStyles?.Styles, defaultFontSize) is { } markSize
+            && baseFormat.FontSize == markSize;
+
         // The common case: nothing to resolve, so no temporary objects.
         if (run.CharacterStyleName is null
-            && (paragraphStyle is null || !RunFormat.HasFormatting(paragraphStyle)))
+            && (paragraphStyle is null || !RunFormat.HasFormatting(paragraphStyle))
+            && !markSized)
         {
             fontSizeForPosition = run.FontSize?.Points ?? paragraphStyle?.FontSize?.Points ?? defaultFontSize;
             return run;
@@ -2222,8 +2271,10 @@ internal static class OdtContentWriter
             ? null
             : RunFormatResolver.Find(paragraphStyles.CharacterStyles, run.CharacterStyleName);
         var resolved = RunFormatResolver.Resolve(run, paragraphStyle, characterStyle);
-        fontSizeForPosition = resolved.FontSize?.Points ?? defaultFontSize;
-        return RunFormat.Of(resolved).Difference(baseFormat).ToRun(run.Text, run.CharacterStyleName);
+        fontSizeForPosition = resolved.FontSize?.Points
+            ?? (markSized ? OdtParagraphMark.TextSize(paragraphStyle!, paragraphStyles?.Styles, defaultFontSize) : defaultFontSize);
+        return OdtParagraphMark.WithTextSize(RunFormat.Of(resolved), markSized ? paragraphStyle : null, paragraphStyles?.Styles, defaultFontSize)
+            .Difference(baseFormat).ToRun(run.Text, run.CharacterStyleName);
     }
 
     internal static void WriteInlines(

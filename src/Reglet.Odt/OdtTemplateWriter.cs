@@ -160,7 +160,8 @@ internal static class OdtTemplateWriter
             insertedBlocks,
             textPrefix,
             characterStyles: document.CharacterStyles,
-            defaultFontSize: document.Defaults.FontSize.Points);
+            defaultFontSize: document.Defaults.FontSize.Points,
+            namedStyles: document.Styles);
         var paragraphStyles = OdtParagraphStyles.Collect(
             new[] { insertedBlocks },
             paragraphPrefix,

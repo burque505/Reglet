@@ -28,6 +28,7 @@ internal static class ContentsTemplateChecks
             OdtContentsKeepTheDocumentsEntryStyles();
             OdtContentsKeepTheirEntries();
             OdtPagesKeepTheirFooterInWord();
+            OdtNumbersAndMarksAsWordShowsThem();
             Console.WriteLine("Contents template copies: all checks passed.");
             return 0;
         }
@@ -220,6 +221,34 @@ internal static class ContentsTemplateChecks
             + double.Parse(band.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         Require(Math.Abs(bottom - document.Sections[0].Margins.Bottom.Points) < 0.01,
             $"ODT: page margin plus the band is the section's bottom margin: {bottom} {document.Sections[0].Margins.Bottom}");
+    }
+
+    /// <summary>
+    /// Word, opening the .odt, ignores loext:marker-style-name: it takes a number's formatting from its list level's
+    /// text style, and a paragraph mark's (last line's) size from the paragraph style. So the level names the items'
+    /// mark style, the paragraph style states the mark's size, and a run without a size of its own states the text's.
+    /// </summary>
+    private static void OdtNumbersAndMarksAsWordShowsThem()
+    {
+        var document = ListIndentChecks.ReadDocx(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='6'/></w:numPr>"
+            + "<w:rPr><w:b/><w:sz w:val='20'/></w:rPr></w:pPr>"
+            + "<w:r><w:rPr><w:b/><w:sz w:val='20'/></w:rPr><w:t>Formation.</w:t></w:r><w:r><w:t>Plain text</w:t></w:r></w:p>");
+        var item = document.Sections[0].Blocks.OfType<ListBlock>().Single().Items[0].Blocks.OfType<Paragraph>().Single();
+        var textSize = item.Style.FontSize?.Points ?? document.Defaults.FontSize.Points;
+        Require(item.Style.MarkFontSize?.Points == 10 && Math.Abs(textSize - 10) > 0.01, $"the mark is 10 pt, the text {textSize} pt");
+
+        var (content, _, _) = Odt(document);
+        var marker = Regex.Match(content, @"loext:marker-style-name=""(T\d+)""").Groups[1].Value;
+        Require(marker.Length > 0 && Regex.IsMatch(content, $@"<text:list-level-style-number text:level=""1"" text:style-name=""{marker}"""),
+            "ODT: the level's number takes the mark style");
+        var paragraphStyle = Regex.Match(content, @"<text:p text:style-name=""(P\d+)"" loext:marker").Groups[1].Value;
+        Require(Regex.IsMatch(content, $@"<style:style style:name=""{paragraphStyle}""[^>]*>.*?<style:text-properties [^>]*fo:font-size=""10pt""[^>]*/></style:style>"),
+            "ODT: the paragraph style states the mark's size");
+        var plain = Regex.Match(content, @"<text:span text:style-name=""(T\d+)"">Plain<text:s />text</text:span>").Groups[1].Value;
+        var size = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{textSize:0.##}pt");
+        Require(plain.Length > 0 && Regex.IsMatch(content, $@"<style:style style:name=""{plain}""[^>]*><style:text-properties [^>]*fo:font-size=""{size}"""),
+            $"ODT: the run without a size states the text's ({size})");
     }
 
     private static byte[] OdtBytes(PortableDocument document)
