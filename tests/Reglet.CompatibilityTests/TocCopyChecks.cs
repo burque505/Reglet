@@ -20,6 +20,7 @@ internal static class TocCopyChecks
         {
             ReadsATableOfContentsOverParagraphs();
             KeepsTheRestOfAnUnfinishedField();
+            ReadsManyUnfinishedFieldsInLinearTime();
             WritesRtfEntriesInsideTheField();
             ReadsTheRtfEntriesBack();
             NamesTheHyperlinkStyle();
@@ -84,6 +85,26 @@ internal static class TocCopyChecks
         var blocks = ReadDocx(body).Sections[0].Blocks;
         Require(!blocks.OfType<TableOfContents>().Any(), "no table of contents from an unfinished field");
         Require(blocks.OfType<Paragraph>().Any(paragraph => Text(paragraph) == "Body text"), "nothing is lost after an unfinished field");
+    }
+
+    private static void ReadsManyUnfinishedFieldsInLinearTime()
+    {
+        // Each paragraph opens a TOC field that never ends (a hostile file): finding where tables of contents end must
+        // not scan forward from every one of them (32,000 took 27 s before).
+        const string Open = "<w:p><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText xml:space='preserve'> TOC \\o </w:instrText></w:r>"
+            + "<w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t>x</w:t></w:r></w:p>";
+        var body = new StringBuilder();
+        for (var i = 0; i < 32_000; i++)
+        {
+            body.Append(Open);
+        }
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var blocks = ReadDocx(body.ToString()).Sections[0].Blocks;
+        stopwatch.Stop();
+        Require(!blocks.OfType<TableOfContents>().Any() && blocks.OfType<Paragraph>().Count() == 32_000,
+            $"the unfinished fields' paragraphs as they are: {blocks.Count}");
+        Require(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"read in linear time: {stopwatch.Elapsed.TotalSeconds:0.0} s");
     }
 
     private static void WritesRtfEntriesInsideTheField()

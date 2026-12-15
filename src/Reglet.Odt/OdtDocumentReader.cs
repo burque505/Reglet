@@ -158,6 +158,7 @@ public sealed class OdtDocumentReader : IDocumentReader
             SourceBlockOrigins = context.BlockOrigins.Origins,
             SourceHasUnmodelledContent = warnings.Count > 0,
             SourceUnmodelledWarnings = warnings.Select(warning => warning.Message).ToArray(),
+            OdfStyleNames = true,
         };
     }
 

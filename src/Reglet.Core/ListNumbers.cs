@@ -52,11 +52,29 @@ internal static class ListNumbers
     }
 
     /// <summary>
+    /// The longest label a reader keeps (Word's and RTF's limit for a level's text): a label is copied into every item's
+    /// marker, so a longer one from a file is cut.
+    /// </summary>
+    public const int MaxLabelLength = 255;
+
+    /// <summary>
     /// a numbered label pattern as the model keeps it: null when it is the level's default (<c>"%N."</c>), so a file
-    /// with ordinary numbering reads as before.
+    /// with ordinary numbering reads as before; at most <see cref="MaxLabelLength"/> characters.
     /// </summary>
     public static string? PatternOrNull(string? pattern, int level)
-        => string.IsNullOrEmpty(pattern) || pattern == DefaultPattern(level) ? null : pattern;
+        => string.IsNullOrEmpty(pattern) || pattern == DefaultPattern(level) ? null : Capped(pattern);
+
+    /// <summary>A label cut to <see cref="MaxLabelLength"/> characters, not inside a surrogate pair.</summary>
+    private static string Capped(string label)
+    {
+        if (label.Length <= MaxLabelLength)
+        {
+            return label;
+        }
+
+        var length = char.IsHighSurrogate(label[MaxLabelLength - 1]) ? MaxLabelLength - 1 : MaxLabelLength;
+        return label[..length];
+    }
 
     /// <summary>
     /// a bullet as Unicode text: the private-use characters of the symbol fonts (Word writes U+F0B7 in Symbol for its
@@ -107,7 +125,7 @@ internal static class ListNumbers
 
     /// <summary>A bullet as the model keeps it: null when it is the writers' default bullet of the level (0-based).</summary>
     public static string? BulletOrNull(string? text, string? font, int level)
-        => BulletText(text, font) is { } bullet && bullet != DefaultBullet(level) ? bullet : null;
+        => BulletText(text, font) is { } bullet && bullet != DefaultBullet(level) ? Capped(bullet) : null;
 
     /// <summary>The bullet the writers give a level (0-based) of their own: three characters in rotation.</summary>
     public static string DefaultBullet(int level) => (level % 3) switch

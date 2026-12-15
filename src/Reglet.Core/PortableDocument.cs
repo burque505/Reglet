@@ -158,6 +158,12 @@ public sealed record PortableDocument
     /// <summary>The reader warnings that explain which source content was not modelled.</summary>
     internal IReadOnlyList<string>? SourceUnmodelledWarnings { get; init; }
 
+    /// <summary>
+    /// Whether the style names are those of an ODT file (set by the ODT reader): LibreOffice's names for Word's built-in
+    /// styles ("Quotations", "Footnote") then become Word's ids in DOCX; in any other document they are names of their own.
+    /// </summary>
+    internal bool OdfStyleNames { get; init; }
+
     /// <summary>Creates a new fluent builder for a document.</summary>
     public static PortableDocumentBuilder Create() => new();
 

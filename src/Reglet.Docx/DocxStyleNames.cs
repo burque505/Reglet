@@ -9,10 +9,16 @@ namespace Reglet;
 /// "a6") and are kept as they are. Names read from ODT are ODF-encoded ("Text_20_body": _20_ is a space) and LibreOffice
 /// gives some of Word's built-in styles names of its own ("Text body", "Quotations", "Contents 1"): those become Word's
 /// built-in style, so Word and other editors treat them as theirs, and any other encoded name becomes an id of its
-/// letters and digits with the decoded name as its display name.
+/// letters and digits with the decoded name as its display name. A name that could be a Word id (one word, nothing
+/// encoded: "Quotations", "Footnote") is taken as LibreOffice's only while a document read from ODT is written
+/// (<see cref="For"/>); in any other document it is a style of its own and keeps its id.
 /// </summary>
 internal static partial class DocxStyleNames
 {
+    // Whether the document being written on this thread has ODT style names (the writers set it for one write).
+    [ThreadStatic]
+    private static bool s_odf;
+
     // LibreOffice's names (decoded) for styles Word has built in: Word's id and name.
     private static readonly Dictionary<string, (string Id, string Name)> LibreOffice = new(StringComparer.Ordinal)
     {
@@ -62,11 +68,22 @@ internal static partial class DocxStyleNames
     [GeneratedRegex("^TOC([1-9])$")]
     private static partial Regex TocId();
 
+    /// <summary>
+    /// Takes the style names of <paramref name="document"/> as ODT's or Word's until the result is disposed: the DOCX
+    /// writers call it once per write, which runs on one thread.
+    /// </summary>
+    public static IDisposable For(PortableDocument document)
+    {
+        var scope = new Scope(s_odf);
+        s_odf = document.OdfStyleNames;
+        return scope;
+    }
+
     /// <summary>The Word style id of a model style name.</summary>
     public static string Id(string name)
     {
         var decoded = Decode(name);
-        if (LibreOffice.TryGetValue(decoded, out var known))
+        if (Known(name, decoded) is { } known)
         {
             return known.Id;
         }
@@ -97,7 +114,7 @@ internal static partial class DocxStyleNames
     public static string Name(string name)
     {
         var decoded = Decode(name);
-        if (LibreOffice.TryGetValue(decoded, out var known))
+        if (Known(name, decoded) is { } known)
         {
             return known.Name;
         }
@@ -113,6 +130,19 @@ internal static partial class DocxStyleNames
         }
 
         return WordNames.TryGetValue(name, out var word) ? word : decoded;
+    }
+
+    /// <summary>
+    /// Word's id and name for LibreOffice's name of a built-in style: for a name that cannot be a Word id (encoded, or
+    /// with a space) always, for any other only in a document read from ODT.
+    /// </summary>
+    private static (string Id, string Name)? Known(string name, string decoded)
+        => (s_odf || decoded != name || name.Contains(' ', StringComparison.Ordinal))
+            && LibreOffice.TryGetValue(decoded, out var known) ? known : null;
+
+    private sealed class Scope(bool previous) : IDisposable
+    {
+        public void Dispose() => s_odf = previous;
     }
 
     /// <summary>An ODF-encoded name decoded: _20_ is a space, _xx_ the character with that hexadecimal code.</summary>

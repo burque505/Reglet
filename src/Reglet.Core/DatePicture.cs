@@ -87,6 +87,7 @@ internal static class DatePicture
             }
         }
 
-        return result.ToString();
+        // One letter alone is a .NET standard format ("d" is the short date): % makes it the custom one (the day).
+        return result.Length == 1 ? "%" + result : result.ToString();
     }
 }

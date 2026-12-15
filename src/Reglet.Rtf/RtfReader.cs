@@ -1554,8 +1554,9 @@ internal sealed class RtfReader
 
         if (inlines.Count > 0 && HeadingOf(format) is { } heading)
         {
-            // (a heading the outline level alone makes keeps its formatting as it is: no heading style of the file stands behind it)
-            target.Add(new Heading((HeadingLevel)heading, inlines) { Style = style.StyleName is null ? style : style with { StyleName = Heading.StyleNameFor((HeadingLevel)heading) } });
+            // The paragraph keeps the style it names, as the DOCX reader does: its runs state only what differs from that
+            // style, so a custom heading style (an outline level on "Chapter Title") keeps its formatting.
+            target.Add(new Heading((HeadingLevel)heading, inlines) { Style = style });
             context.ListIndent = null;
             return;
         }

@@ -21,6 +21,7 @@ internal static class OdtImportChecks
             WritesTableOfContentsEntriesAsTheFieldResult();
             ReadsTheTitleRegletWrites();
             MapsLibreOfficeStyleNames();
+            KeepsWordIdsThatAreLibreOfficeNames();
             SkipsListLevelsPastNine();
             KeepsDateFormats();
             ShowsDatePictures();
@@ -111,6 +112,37 @@ internal static class OdtImportChecks
         Require(styles.Elements(W + "style").Count(style => (string?)style.Attribute(W + "styleId") == "FootnoteText") == 1, "Footnote is FootnoteText, once");
     }
 
+    private static void KeepsWordIdsThatAreLibreOfficeNames()
+    {
+        // From ODT, LibreOffice's Quotations is Word's Quote.
+        var fromOdt = ReadOdt(
+            "<text:p text:style-name='Quotations'>Quoted</text:p>",
+            "<style:style style:name='Quotations' style:family='paragraph'><style:paragraph-properties fo:margin-left='0.4in'/></style:style>");
+        var (odtBody, _) = DocxParts(fromOdt);
+        Require(StyleOf(odtBody.Descendants(W + "p").Single()) == "Quote", "ODT Quotations is Quote: " + StyleOf(odtBody.Descendants(W + "p").Single()));
+
+        // A Word document's own Quotations and Word's Quote are two styles.
+        var word = new PortableDocument(new DocumentMetadata(), new Section([
+            new Paragraph(new TextRun("Own")) { Style = ParagraphStyle.Default with { StyleName = "Quotations" } },
+            new Paragraph(new TextRun("Word's")) { Style = ParagraphStyle.Default with { StyleName = "Quote" } },
+            new Paragraph(new TextRun("Note")) { Style = ParagraphStyle.Default with { StyleName = "Footnote" } },
+        ]))
+        {
+            Styles =
+            [
+                ParagraphStyle.Default with { StyleName = "Quotations", Italic = true },
+                ParagraphStyle.Default with { StyleName = "Quote", LeftIndent = Length.FromPoints(36) },
+                ParagraphStyle.Default with { StyleName = "Footnote", FontSize = Length.FromPoints(8) },
+            ],
+        };
+        var (body, styles) = DocxParts(word);
+        var used = body.Descendants(W + "p").Select(StyleOf).ToList();
+        Require(used.SequenceEqual(["Quotations", "Quote", "Footnote"]), "each paragraph keeps its own style: " + string.Join(" | ", used));
+        var ids = styles.Elements(W + "style").Select(style => (string?)style.Attribute(W + "styleId")).ToList();
+        Require(ids.Contains("Quotations") && ids.Contains("Quote") && ids.Contains("Footnote"),
+            "every style is written under its own id: " + string.Join(", ", ids));
+    }
+
     private static void SkipsListLevelsPastNine()
     {
         // LibreOffice writes ten levels; the tenth must not replace the first.
@@ -160,6 +192,14 @@ internal static class OdtImportChecks
             ("HH:mm AM/PM", "14:07 PM"),
             ("d 'de' MMMM", "5 de March"),
             ("yyyy-MM-dd", "2026-03-05"),
+            ("d", "5"),
+            ("D", "5"),
+            ("M", "3"),
+            ("h", "2"),
+            ("H", "14"),
+            ("m", "7"),
+            ("s", "0"),
+            ("y", "26"),
         })
         {
             var shown = Shown(value, picture);
