@@ -9,11 +9,6 @@ namespace Reglet;
 /// </summary>
 internal sealed class PdfBlockRenderer
 {
-    /// <summary>Text indent per list level; the marker hangs <see cref="ListHanging"/> before the text (Word: w:ind left 720, hanging 360).</summary>
-    private const double ListIndent = 36;
-
-    private const double ListHanging = 18;
-
     /// <summary>Baseline shift superscript, relative to the font size.</summary>
     private const double SuperscriptShiftFactor = 0.33;
 
@@ -1755,7 +1750,7 @@ internal sealed class PdfBlockRenderer
                     : BulletOf(spec, level),
                 markerX,
                 spec.NumberColor,
-                spec.NumberBold || firstStyle.MarkBold == true,
+                spec.NumberBold || (firstStyle.MarkBold ?? firstStyle.Bold) == true,
                 spec.Suffix);
 
             for (var index = 0; index < item.Blocks.Count; index++)
@@ -4563,14 +4558,14 @@ internal sealed class PdfBlockRenderer
         return atoms;
     }
 
-    /// <summary>
-    /// The bullet of a list level as in DOCX and ODT (•, ◦, ▪); a font that cannot encode it (the
-    /// WinAnsi standard fonts lack ◦ and ▪) keeps •.
-    /// </summary>
     /// <summary>A bullet level's own character when the font can draw it, else the default bullet of the level.</summary>
     private string BulletOf(NumberingLevel spec, int level)
         => spec.Label is { } own && _page.Fonts.GetFont(null, bold: false, italic: false).CanEncode(own) ? own : Bullet(level);
 
+    /// <summary>
+    /// The bullet of a list level as in DOCX and ODT (•, ◦, ▪); a font that cannot encode it (the
+    /// WinAnsi standard fonts lack ◦ and ▪) keeps •.
+    /// </summary>
     private string Bullet(int level)
     {
         var symbol = ((level - 1) % 3) switch
@@ -4583,11 +4578,18 @@ internal sealed class PdfBlockRenderer
     }
 
     /// <summary>
-    /// Lists in a table cell become paragraphs with a hanging indent: the marker ("•", "1.") hangs
-    /// <see cref="ListHanging"/> before the text, a tab leads to the text and the text is indented
-    /// <see cref="ListIndent"/> per level, as in the page body; wrapped lines align with the text.
+    /// Lists in a table cell become paragraphs with a hanging indent, laid out as <see cref="RenderListAsync"/> lays out
+    /// a list in the body: the text at the level's indent and the item's own (<see cref="ListIndents"/>), the marker at
+    /// its first-line indent, the label with the numbers of the levels above (counted through the cell), the level's
+    /// suffix (a tab to the text, a space or nothing) and the mark's bold; an item that only holds nested lists has no
+    /// marker of its own. Further paragraphs of an item line up with its text.
     /// </summary>
     private IEnumerable<Block> FlattenCellLists(IEnumerable<Block> blocks, int parentLevel, NumberingLookup numbering, Func<int, string> bullet)
+        => FlattenCellLists(blocks, parentLevel, parentIndent: 0, numbering, bullet, new Dictionary<(string?, int), int>());
+
+    private IEnumerable<Block> FlattenCellLists(
+        IEnumerable<Block> blocks, int parentLevel, double parentIndent, NumberingLookup numbering, Func<int, string> bullet,
+        Dictionary<(string?, int), int> counters)
     {
         foreach (var block in blocks)
         {
@@ -4603,10 +4605,7 @@ internal sealed class PdfBlockRenderer
                     var style = StyleOf(paragraph);
                     yield return new Paragraph(paragraph.Inlines)
                     {
-                        Style = style with
-                        {
-                            LeftIndent = Length.FromPoints((style.LeftIndent?.Points ?? 0) + (parentLevel * ListIndent)),
-                        },
+                        Style = style with { LeftIndent = Length.FromPoints((style.LeftIndent?.Points ?? 0) + parentIndent) },
                     };
                 }
 
@@ -4618,31 +4617,56 @@ internal sealed class PdfBlockRenderer
             var spec = numbering.Level(list, level);
             var definition = numbering.Definition(list);
             var levelIndex = Math.Clamp(level, 1, NumberingDefinition.MaxLevels) - 1;
-            var number = spec.Start;
+            var contentIndent = ListIndents.Left(spec, levelIndex);
+            var counter = (list.NumberingName, level);
+            var number = counters.TryGetValue(counter, out var previous) ? previous : spec.Start - 1;
             foreach (var item in list.Items)
             {
-                // (the levels above count as their start here: the cell's lists are drawn one by one)
-                var current = number;
-                var marker = new TextRun((spec.Kind == ListKind.Number
-                    ? ListNumbers.Label(definition, levelIndex, at => at == levelIndex ? current : definition.Levels[at].Start)
-                    : spec.Label is null ? bullet(level) : BulletOf(spec, level)) + "\t")
+                if (item.Blocks.Count > 0 && item.Blocks.All(inner => inner is ListBlock))
                 {
-                    Bold = spec.NumberBold,
+                    foreach (var flattened in FlattenCellLists(item.Blocks, level, contentIndent, numbering, bullet, counters))
+                    {
+                        yield return flattened;
+                    }
+
+                    continue;
+                }
+
+                number++;
+                for (var deeper = level + 1; deeper <= NumberingDefinition.MaxLevels; deeper++)
+                {
+                    counters.Remove((list.NumberingName, deeper));
+                }
+
+                if (spec.Kind == ListKind.Number)
+                {
+                    counters[counter] = number;
+                }
+
+                var current = number;
+                var firstStyle = item.Blocks.FirstOrDefault() is Paragraph firstParagraph ? StyleOf(firstParagraph) : ParagraphStyle.Default;
+                var label = spec.Kind == ListKind.Number
+                    ? ListNumbers.Label(definition, levelIndex, at => at == levelIndex
+                        ? current
+                        : counters.TryGetValue((list.NumberingName, at + 1), out var above) ? above : definition.Levels[at].Start)
+                    : spec.Label is null ? bullet(level) : BulletOf(spec, level);
+                var marker = new TextRun(label + spec.Suffix switch { ListSuffix.Tab => "\t", ListSuffix.Space => " ", _ => string.Empty })
+                {
+                    Bold = spec.NumberBold || (firstStyle.MarkBold ?? firstStyle.Bold) == true,
                     Color = spec.NumberColor,
                 };
-                number++;
 
                 // The marker goes onto the item's first paragraph; an item starting with something
                 // else (a nested list, an image) gets the marker on a line of its own.
-                var inner = FlattenCellLists(item.Blocks, level, numbering, bullet).ToList();
+                var inner = FlattenCellLists(item.Blocks, level, contentIndent, numbering, bullet, counters).ToList();
                 if (item.Blocks.FirstOrDefault() is Paragraph && inner.Count > 0 && inner[0] is Paragraph first)
                 {
-                    inner[0] = Hanging(first, marker);
+                    inner[0] = Hanging(first, marker, ListIndents.ItemFirstLine(spec, firstStyle));
                 }
                 else
                 {
-                    var itemStyle = new ParagraphStyle { LeftIndent = Length.FromPoints(level * ListIndent) };
-                    inner.Insert(0, Hanging(new Paragraph([]) { Style = itemStyle }, marker));
+                    var itemStyle = new ParagraphStyle { LeftIndent = Length.FromPoints(contentIndent) };
+                    inner.Insert(0, Hanging(new Paragraph([]) { Style = itemStyle }, marker, ListIndents.FirstLine(spec)));
                 }
 
                 foreach (var flattened in inner)
@@ -4650,16 +4674,22 @@ internal sealed class PdfBlockRenderer
                     yield return flattened;
                 }
             }
+
+            // A later list of the same definition in the cell continues the count.
+            if (spec.Kind == ListKind.Number)
+            {
+                counters[counter] = number;
+            }
         }
 
-        Paragraph Hanging(Paragraph paragraph, TextRun marker)
+        Paragraph Hanging(Paragraph paragraph, TextRun marker, double firstLine)
         {
             var style = StyleOf(paragraph);
             return new Paragraph([marker, .. paragraph.Inlines])
             {
                 Style = style with
                 {
-                    FirstLineIndent = Length.FromPoints(-ListHanging),
+                    FirstLineIndent = Length.FromPoints(firstLine),
                     TabStops = [new TabStop(style.LeftIndent ?? Length.Zero), .. style.TabStops ?? []],
                 },
             };

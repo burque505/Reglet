@@ -192,8 +192,9 @@ public sealed record ParagraphStyle
     }
 
     /// <summary>
-    /// Whether the paragraph mark is bold (Word's <c>w:pPr/w:rPr/w:b</c>); null means <see cref="Bold"/>. A list's
-    /// number has the mark's formatting, as in Word: DOCX, RTF and PDF honour it; ODT has no paragraph mark.
+    /// Whether the paragraph mark is bold (Word's <c>w:pPr/w:rPr/w:b</c>); null means <see cref="Bold"/> (the
+    /// paragraph's, else its style's). A list's number has the mark's formatting, as in Word: DOCX, RTF and PDF honour
+    /// it; ODT has no paragraph mark.
     /// </summary>
     public bool? MarkBold { get; init; }
 

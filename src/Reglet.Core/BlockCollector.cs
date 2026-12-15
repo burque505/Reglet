@@ -98,6 +98,29 @@ internal sealed class BlockCollector
         _blocks.Add(block);
     }
 
+    /// <summary>
+    /// Replaces the last <paramref name="count"/> blocks with the block <paramref name="make"/> gives for them, when they
+    /// are all paragraphs of their own (no list open): a field result over several paragraphs, such as a table of
+    /// contents with its entries. False, and nothing changed, otherwise.
+    /// </summary>
+    public bool TryGroupParagraphs(int count, Func<IReadOnlyList<Paragraph>, Block> make)
+    {
+        if (_open.Count > 0 || count <= 0 || count > _blocks.Count)
+        {
+            return false;
+        }
+
+        var tail = _blocks.GetRange(_blocks.Count - count, count);
+        if (tail.Any(block => block is not Paragraph))
+        {
+            return false;
+        }
+
+        _blocks.RemoveRange(_blocks.Count - count, count);
+        _blocks.Add(make(tail.Cast<Paragraph>().ToList()));
+        return true;
+    }
+
     /// <summary>Whether nothing has been added.</summary>
     public bool IsEmpty => _blocks.Count == 0 && _open.Count == 0;
 

@@ -1240,7 +1240,9 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                 }
             }
 
-            if (!marked)
+            // An item that only holds nested lists (as Word writes deeper ODT levels) has no number of its own, as in
+            // DOCX and PDF: an empty numbered paragraph would count and shift the later numbers.
+            if (!marked && !(item.Blocks.Count > 0 && item.Blocks.All(block => block is ListBlock)))
             {
                 Paragraph(ListStyle(ParagraphStyle.Default, spec, ilvl, hanging: true), [], compact: true, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
             }

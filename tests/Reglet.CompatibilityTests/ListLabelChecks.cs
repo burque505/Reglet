@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using Reglet;
 
 /// <summary>
@@ -177,8 +178,22 @@ internal static class ListLabelChecks
     private static void WritesPdf()
     {
         var pdf = Write(new PdfDocumentWriter(), Sample());
-        Require(pdf.Length > 0, "the PDF is written");
+        RequireInOrder(PdfText(pdf), Expected.Where(part => part != "\u27A2"), "PDF text");
+
+        // The same lists in a table cell: the labels count the levels above ("Section 2.01" under ARTICLE II).
+        var sample = Sample();
+        var cell = new TableBlock([new TableRow([new TableCell(sample.Sections[0].Blocks)])]);
+        var inCell = Write(new PdfDocumentWriter(), sample with { Sections = [new Section([cell])] });
+        RequireInOrder(PdfText(inCell), Expected.Where(part => part != "\u27A2"), "PDF text in a table cell");
     }
+
+    // The text shown with ( … ) Tj, escapes resolved ("\(a\)" is "(a)"), runs of spaces as one.
+    internal static string PdfText(byte[] pdf)
+        => Regex.Replace(
+            string.Join(" ", Regex.Matches(PdfStreams.Decompress(pdf), @"\(((?:\\.|[^\\)])*)\) Tj")
+                .Select(match => Regex.Replace(match.Groups[1].Value, @"\\(.)", "$1"))),
+            " +",
+            " ");
 
     private static void SameLabels(PortableDocument read, string format, bool keepsLegal, bool keepsZero)
     {

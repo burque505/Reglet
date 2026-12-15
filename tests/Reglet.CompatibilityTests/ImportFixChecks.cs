@@ -126,10 +126,20 @@ internal static class ImportFixChecks
             new NumberingLevel { Kind = ListKind.Number, Format = ListNumberFormat.LowerLetter },
         ]);
         var inner = new ListBlock("Nested", [new ListItem(new Paragraph(new TextRun("Inner")))]);
-        var outer = new ListBlock("Nested", [new ListItem(new Paragraph(new TextRun("First"))), new ListItem(inner)]);
-        var body = DocumentXml(new PortableDocument(new DocumentMetadata(), new Section([outer])) { Numbering = [definition] });
+        var outer = new ListBlock("Nested", [new ListItem(new Paragraph(new TextRun("First"))), new ListItem(inner), new ListItem(new Paragraph(new TextRun("Second")))]);
+        var document = new PortableDocument(new DocumentMetadata(), new Section([outer])) { Numbering = [definition] };
+        var body = DocumentXml(document);
         var numbered = body.Descendants(W + "p").Where(paragraph => paragraph.Descendants(W + "numPr").Any()).Select(Text).ToList();
-        Require(numbered.SequenceEqual(["First", "Inner"]), "only the items with text are numbered: " + string.Join(" | ", numbered));
+        Require(numbered.SequenceEqual(["First", "Inner", "Second"]), "only the items with text are numbered: " + string.Join(" | ", numbered));
+
+        // RTF too: no empty numbered paragraph, so the item after the nested list is 2.
+        using var rtf = new MemoryStream();
+        new RtfDocumentWriter().WriteAsync(document, rtf).GetAwaiter().GetResult();
+        var read = new RtfDocumentReader().Read(new MemoryStream(rtf.ToArray())).Document;
+        using var text = new MemoryStream();
+        new TextDocumentWriter().WriteAsync(read, text).GetAwaiter().GetResult();
+        var lines = Encoding.UTF8.GetString(text.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Require(lines.SequenceEqual(["1.\tFirst", "a.\tInner", "2.\tSecond"]), "RTF numbers: " + string.Join(" | ", lines));
     }
 
     private static void ReadsWordOdtNestedLists()

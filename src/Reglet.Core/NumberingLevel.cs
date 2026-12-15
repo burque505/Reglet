@@ -89,8 +89,10 @@ public sealed record NumberingLevel
     public string? Label { get; init; }
 
     /// <summary>
-    /// the numbers of the levels in <see cref="Label"/> are all written as Arabic numerals, whatever their own format
-    /// (Word's legal numbering, <c>w:isLgl</c>: "Section 1.01" under "ARTICLE I"). False (default) uses each level's format.
+    /// the numbers of the levels above this one in <see cref="Label"/> are written as Arabic numerals, whatever their own
+    /// format; this level's own number keeps its format, as Word shows it (Word's legal numbering, <c>w:isLgl</c>:
+    /// "Section 1.01" under "ARTICLE I", the 01 being this level's zero-padded number). False (default) uses each level's
+    /// format.
     /// </summary>
     public bool LegalNumbering { get; init; }
 

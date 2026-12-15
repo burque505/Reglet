@@ -1,5 +1,53 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### List labels and legal numbering
+
+`NumberingLevel.Label` keeps a level's marker text: for a numbered level a pattern in which `%1` to `%9` stand for the
+numbers of levels 1 to 9 (`"ARTICLE %1."`, `"Section %1.%2"`, `"(%3)"`), for a bullet level the bullet character.
+`NumberingLevel.LegalNumbering` is Word's legal numbering (`w:isLgl`: the numbers of the levels above in Arabic,
+"Section 1.01" under "ARTICLE I"), `ListNumberFormat.DecimalZero` gives 01, 02, 10. Null keeps `"%N."` and the
+writer's bullets, so ordinary numbering reads and writes as before. DOCX (`w:lvlText`, `w:isLgl`, `decimalZero`) and
+RTF (`\leveltext`, `\levellegal`, `\levelnfc22`) keep everything; ODT keeps the text around the numbers, the levels
+shown and the bullet (ODF has no legal numbering). The PDF, RTF and plain text draw the labels, also in table cells.
+Bullets Word draws from Symbol or Wingdings private-use characters become the Unicode characters they show. A level
+text is cut to 255 characters when read.
+
+### List indents as Word lays them out
+
+`NumberingLevel.LeftIndent` and `FirstLineIndent` keep a level's own indents (DOCX `w:ind`, RTF `\listlevel \li\fi`,
+ODT list-level margins); null means 0.5 inch per level with a 0.25 inch hanging indent. **Changed:** the paragraphs of
+a `ListItem` state their indents against the level's: a paragraph's `LeftIndent` adds to the level's and a first-line
+indent replaces the level's, in the DOCX, RTF, ODT and PDF writers alike. Up to 1.15 the DOCX writer took a numbered
+paragraph's own left indent as its whole indent (further paragraphs of the item already added the level's). Also: a
+list that names a list style (`w:numStyleLink`) takes that style's levels, Word 6 legacy numbering (`w:legacy`) keeps
+what follows the number, `ParagraphStyle.MarkBold` makes the number bold as Word's paragraph mark does, an item that
+only holds nested lists has no number of its own (DOCX, RTF, PDF), and an item goes to the list of its own level when a
+list starts at a deeper level.
+
+### Tables of contents
+
+`TableOfContents.Entries` holds the entries a document showed: the DOCX reader reads a TOC field over several
+paragraphs (also with many unfinished fields, in one pass), the RTF reader one written so, the ODT reader
+`text:table-of-content`. DOCX and RTF write the entries as the field's result, so a copy shows
+the entries and page numbers the source showed until the field is updated. `PageRefField.Result` keeps a cached page
+number through DOCX, RTF and ODT. `Section.PageNumberFormat` (DOCX `w:pgNumType`, RTF `\pgnlcrm` and kin) numbers
+pages i, ii, iii and the like, also in the PDF.
+
+### Import and conversion fixes
+
+- RTF: the style sheet's paragraph styles are kept as named styles, and paragraphs state only what differs from their
+  style; a heading keeps the style it names. Character styles are written to the style sheet and referred to with `\cs`.
+- `DocumentDefaults.AddParagraphSpacing`: whether the space after a paragraph and the space before the next add up
+  (DOCX `w:doNotUseHTMLParagraphAutoSpacing`, RTF `\htmautsp`); false is the larger of the two, as Word lays out a
+  document without the setting.
+- ODT: LibreOffice's names for Word's built-in styles ("Text body", "Quotations", "Contents 1") become Word's styles
+  in DOCX; a Word document's own style of such a name keeps its id. A tenth list level no longer replaces the first.
+- `DateField.Format` keeps the date picture (DOCX `\@`, ODT date styles); bookmark references keep their number format.
+- DOCX: no empty `w:tabs`; an empty tab list clears the stops of the paragraph's style.
+- Flat OPC to DOCX gives the zip entries the fixed time, so the same file always gives the same bytes.
+
 ## 1.15.0
 
 ### PDF/UA

@@ -225,10 +225,6 @@ public sealed class DocxDocumentReader : IDocumentReader
     }
 
     /// <summary>
-    /// The document-wide run defaults (<c>w:docDefaults/w:rPrDefault</c>): the root of the run
-    /// formatting that styles and runs inherit.
-    /// </summary>
-    /// <summary>
     /// Whether the document's settings say the spaces between paragraphs add up (<c>w:doNotUseHTMLParagraphAutoSpacing</c>
     /// in <c>w:compat</c>); without it Word uses the larger of the two.
     /// </summary>
@@ -236,6 +232,10 @@ public sealed class DocxDocumentReader : IDocumentReader
         => settings?.Element(W + "compat")?.Element(W + "doNotUseHTMLParagraphAutoSpacing") is { } setting
             && (string?)setting.Attribute(W + "val") is null or "1" or "true" or "on";
 
+    /// <summary>
+    /// The document-wide run defaults (<c>w:docDefaults/w:rPrDefault</c>): the root of the run
+    /// formatting that styles and runs inherit.
+    /// </summary>
     private static DocumentDefaults ReadDocumentDefaults(XElement? styles)
     {
         var defaults = DocumentDefaults.Default;
