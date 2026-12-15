@@ -41,6 +41,15 @@ public sealed record DocumentDefaults
             : throw new ArgumentOutOfRangeException(nameof(FontSize), "Font size must be positive.");
     }
 
+    /// <summary>
+    /// Whether the space after a paragraph and the space before the next add up, as Word lays out a document whose
+    /// settings say so (<c>w:doNotUseHTMLParagraphAutoSpacing</c>, which documents Word makes carry). False, the
+    /// default, means the larger of the two is the gap: Word's layout of a document without that setting, and the PDF
+    /// layout's. The DOCX reader and writer keep the setting; the RTF writer writes <c>\htmautsp</c> when this is
+    /// false and the RTF reader reads it. The PDF layout always uses the larger of the two.
+    /// </summary>
+    public bool AddParagraphSpacing { get; init; }
+
     /// <summary>Default text color.</summary>
     public Color TextColor { get; init; } = Color.Black;
 

@@ -17,4 +17,7 @@ public enum ListNumberFormat
 
     /// <summary>Uppercase letters: A, B, C.</summary>
     UpperLetter,
+
+    /// <summary>Arabic numerals, below 10 with a leading zero: 01, 02, 10 (Word's decimalZero, ODT's "01, 02, 03, ...").</summary>
+    DecimalZero,
 }

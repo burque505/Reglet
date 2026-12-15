@@ -19,6 +19,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     private readonly Dictionary<Color, int> _colorIndex = [];
     private readonly List<string> _authors = ["Unknown"];
     private readonly Dictionary<string, int> _styleIndex = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _characterStyleIndex = new(StringComparer.Ordinal);
     private readonly List<NumberingDefinition> _lists = [];
     private readonly Dictionary<string, int> _listIndex = new(StringComparer.Ordinal);
     private readonly ListCounters _counters = new();
@@ -72,6 +73,13 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             }
         }
 
+        // Character styles are numbered after the paragraph styles (one number space in RTF).
+        var nextStyle = _styleIndex.Values.Max() + 1;
+        foreach (var style in document.CharacterStyles)
+        {
+            _characterStyleIndex.TryAdd(style.Name, nextStyle + _characterStyleIndex.Count);
+        }
+
         var body = Body();
         var styles = StyleSheet();
         var lists = ListTables();
@@ -111,6 +119,17 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             .Append(@"\margl").Append(Twips(first.Margins.Left)).Append(@"\margr").Append(Twips(first.Margins.Right))
             .Append(@"\margt").Append(Twips(first.Margins.Top)).Append(@"\margb").Append(Twips(first.Margins.Bottom))
             .Append(@"\deftab720\widowctrl\ftnbj\aenddoc\fet2");
+        if (!document.Defaults.AddParagraphSpacing)
+        {
+            // The gap between two paragraphs is the larger of their spaces, as Word lays out a DOCX without
+            // w:doNotUseHTMLParagraphAutoSpacing (and writes this word for it); without it Word adds them up.
+            rtf.Append(@"\htmautsp");
+        }
+
+        // The tab after a list number goes to the item's hanging indent, as Word lays out a DOCX (and writes this word
+        // for it); without it Word takes the next tab stop, a right-aligned one at the end of a contents line included.
+        rtf.Append(@"\noindnmbrts");
+
         if (_evenAndOdd)
         {
             rtf.Append(@"\facingp");
@@ -215,6 +234,14 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             sheet.Append(@"\sbasedon0\snext0 ").Append(Name(name)).Append(";}\n");
         }
 
+        foreach (var (name, number) in _characterStyleIndex)
+        {
+            if (RunFormatResolver.Find(document.CharacterStyles, name) is { } style)
+            {
+                sheet.Append(@"{\*\cs").Append(number).Append(@"\additive").Append(CharacterStyleProperties(style)).Append(' ').Append(Name(style.Name)).Append(";}\n");
+            }
+        }
+
         return sheet.Append("}\n").ToString();
     }
 
@@ -239,14 +266,20 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     ListNumberFormat.LowerRoman => 2,
                     ListNumberFormat.UpperLetter => 3,
                     ListNumberFormat.LowerLetter => 4,
+                    ListNumberFormat.DecimalZero => 22,
                     _ => 0,
                 };
                 table.Append(@"{\listlevel\levelnfc").Append(format).Append(@"\levelnfcn").Append(format)
                     .Append(@"\leveljc0\leveljcn0\levelfollow").Append((int)spec.Suffix)
                     .Append(@"\levelstartat").Append(bullet ? 1 : spec.Start);
+                if (!bullet && spec.LegalNumbering)
+                {
+                    table.Append(@"\levellegal1");
+                }
+
                 table.Append(bullet
-                    ? @"{\leveltext\'01" + Escape(BulletText(level)) + ";}{\\levelnumbers;}"
-                    : @"{\leveltext\'02\'" + level.ToString("x2", CultureInfo.InvariantCulture) + ".;}{\\levelnumbers\\'01;}");
+                    ? @"{\leveltext\'01" + Escape(spec.Label ?? BulletText(level)) + ";}{\\levelnumbers;}"
+                    : LevelText(spec.Label ?? ListNumbers.DefaultPattern(level)));
                 if (spec.NumberBold)
                 {
                     table.Append(@"\b");
@@ -257,7 +290,8 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     table.Append(@"\cf").Append(ColorIndex(color));
                 }
 
-                table.Append(@"\fi-360\li").Append((level + 1) * 720).Append('}');
+                table.Append(@"\fi").Append(Twips(Length.FromPoints(ListIndents.FirstLine(spec))))
+                    .Append(@"\li").Append(Twips(Length.FromPoints(ListIndents.Left(spec, level)))).Append('}');
             }
 
             table.Append(@"\listid").Append(index + 1).Append("}");
@@ -317,6 +351,15 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         {
             _out.Append(@"\pgnrestart\pgnstarts").Append(start);
         }
+
+        _out.Append(section.PageNumberFormat switch
+        {
+            ListNumberFormat.LowerRoman => @"\pgnlcrm",
+            ListNumberFormat.UpperRoman => @"\pgnucrm",
+            ListNumberFormat.LowerLetter => @"\pgnlcltr",
+            ListNumberFormat.UpperLetter => @"\pgnucltr",
+            _ => string.Empty,
+        });
 
         if (section.TextColumns is > 1 and var columns)
         {
@@ -434,7 +477,27 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Paragraph(ParagraphStyle.Default with { Bold = true, FontSize = Typography.HeadingSize(HeadingLevel.Level1) }, [new TextRun(title)], compact: false, null);
                 }
 
-                Paragraph(ParagraphStyle.Default, [new Field($"TOC \\o \"1-{contents.MaxLevel}\" \\h \\z \\u", string.Empty)], compact: false, null);
+                var tocCode = $"TOC \\o \"1-{contents.MaxLevel}\" \\h \\z \\u";
+                if (contents.Entries is { Count: > 0 } entries)
+                {
+                    // The entries the source showed are the field's result, as Word writes it: the field opens in the
+                    // first entry and closes after the last.
+                    for (var index = 0; index < entries.Count; index++)
+                    {
+                        var entry = entries[index];
+                        Paragraph(
+                            StyleOf(entry),
+                            entry.Inlines,
+                            _spacing.IsCompact(entry),
+                            null,
+                            before: index == 0 ? @"{\field{\*\fldinst " + Escape(tocCode) + @"}{\fldrslt " : null,
+                            after: index == entries.Count - 1 ? "}}" : null);
+                    }
+
+                    break;
+                }
+
+                Paragraph(ParagraphStyle.Default, [new Field(tocCode, string.Empty)], compact: false, null);
                 Notice("a table of contents is written as a field without entries; Word fills it when the fields are updated.");
                 break;
             case PageBreak:
@@ -482,9 +545,10 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     };
 
     /// <summary>A paragraph; <c>marker</c> holds the list (table index, level) and marker text of a list item's first paragraph.</summary>
-    private void Paragraph(ParagraphStyle style, IReadOnlyList<Inline> inlines, bool compact, (int List, int Level, string Text, NumberingLevel Spec)? marker, int? outline = null)
+    private void Paragraph(ParagraphStyle style, IReadOnlyList<Inline> inlines, bool compact, (int List, int Level, string Text, NumberingLevel Spec)? marker, int? outline = null, string? before = null, string? after = null)
     {
         _afterTable = false;
+        var start = _out.Length;
         _out.Append(@"\pard\plain");
         if (_tableDepth > 0)
         {
@@ -508,13 +572,26 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         ParagraphProperties(_out, style, compact);
         if (marker is { } list)
         {
+            // A list paragraph states even a zero indent, as Word does: without it a reader may take the level's.
+            if ((style.LeftIndent?.Points ?? 0) == 0)
+            {
+                _out.Append(@"\li0");
+            }
+
+            if ((style.FirstLineIndent?.Points ?? 0) == 0)
+            {
+                _out.Append(@"\fi0");
+            }
+
             _out.Append(@"\ls").Append(list.List).Append(@"\ilvl").Append(list.Level);
         }
 
-        // The paragraph mark takes the paragraph's run formatting (its size sets the height of an empty line).
-        var mark = RunFormatResolver.Resolve(new TextRun(string.Empty), style, null);
+        // The paragraph mark takes the paragraph's run formatting under its own font (its size sets the height of an
+        // empty line); a list's number has the mark's formatting, as in Word.
+        var mark = RunFormatResolver.Resolve(new TextRun(string.Empty) { FontFamily = style.MarkFontFamily, FontSize = style.MarkFontSize, Bold = style.MarkBold }, style, null);
         RunProperties(_out, mark);
         _out.Append(' ');
+        var properties = _out.ToString(start, _out.Length - start);
         if (marker is { } item)
         {
             // The marker as text for readers without list tables; RTF readers that know them skip \listtext.
@@ -540,7 +617,15 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             _pendingBreak = null;
         }
 
+        // (before and after: the start and end of a field whose result runs over several paragraphs)
+        _out.Append(before);
         Inlines(inlines, style);
+        if (after is not null)
+        {
+            // The field's group began in an earlier paragraph: closing it restores that paragraph's formatting, so
+            // this one's is stated again before its mark, as Word writes it.
+            _out.Append(after).Append(properties);
+        }
 
         // A tracked change without an end ends with its paragraph.
         _openRevisions.RemoveAll(open => !_revisions.EndedIds.Contains(open.Id));
@@ -651,6 +736,25 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
 
         // RTF limits a border to 75 twips (3.75 pt).
         output.Append(@"\brdrw").Append(Math.Clamp(Twips(border.Width), 1, 75)).Append(@"\brdrcf").Append(ColorIndex(border.Color));
+    }
+
+    /// <summary>The formatting a character style sets (font and size only when it sets them).</summary>
+    private string CharacterStyleProperties(CharacterStyle style)
+    {
+        var properties = new StringBuilder();
+        RunProperties(properties, RunFormatResolver.Resolve(new TextRun(string.Empty), null, style));
+        var text = properties.ToString();
+        // RunProperties begins with \fN\fsN: a style that sets neither leaves them to the run.
+        var fontEnd = text.IndexOf(@"\fs", StringComparison.Ordinal);
+        var sizeEnd = fontEnd + 3;
+        while (sizeEnd < text.Length && char.IsAsciiDigit(text[sizeEnd]))
+        {
+            sizeEnd++;
+        }
+
+        return (RunFormatResolver.FontName(style.FontFamily) is null ? string.Empty : text[..fontEnd])
+            + (style.FontSize is null ? string.Empty : text[fontEnd..sizeEnd])
+            + text[sizeEnd..];
     }
 
     private void RunProperties(StringBuilder output, TextRun run)
@@ -781,7 +885,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     var instruction = target.StartsWith('#')
                         ? "HYPERLINK \\l \"" + FieldText(target[1..]) + "\""
                         : "HYPERLINK \"" + FieldText(target) + "\"";
-                    _out.Append(@"{\field{\*\fldinst ").Append(Escape(instruction)).Append(@"}{\fldrslt ");
+                    // A link to a bookmark carries an empty data field, as Word writes it: without one, Word rebuilds
+                    // the field while it reads the file, and a page reference inside it (a table of contents entry)
+                    // is calculated before there are pages and shows 1.
+                    _out.Append(@"{\field{\*\fldinst ").Append(Escape(instruction))
+                        .Append(target.StartsWith('#') ? @"{\*\datafield }" : string.Empty).Append(@"}{\fldrslt ");
                     Inlines(link.Inlines, style);
                     _out.Append("}}");
                     break;
@@ -809,7 +917,10 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Field("NUMPAGES", "1", style);
                     break;
                 case DateField date:
-                    Field("DATE", (date.Value ?? DateTimeOffset.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), style);
+                    Field(
+                        DatePicture.Instruction(date),
+                        DatePicture.Format(date.Value ?? DateTimeOffset.Now, date.Format),
+                        style);
                     break;
                 case DocPropertyField property:
                     Field("DOCPROPERTY " + FieldArgument(property.Name), document.Metadata.CustomProperties?.GetValueOrDefault(property.Name), style);
@@ -818,7 +929,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Field("DOCVARIABLE " + FieldArgument(variable.Name), document.Metadata.Variables?.GetValueOrDefault(variable.Name), style);
                     break;
                 case PageRefField pageRef:
-                    Field("PAGEREF " + FieldArgument(pageRef.BookmarkName) + " \\h", "1", style);
+                    Field("PAGEREF " + FieldArgument(pageRef.BookmarkName) + " \\h", pageRef.Result ?? "1", style);
                     break;
                 case Field field:
                     Field(field.Instruction.Trim(), field.Result, style);
@@ -869,8 +980,15 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         }
 
         var run = RunFormatResolver.Resolve(raw, style, RunFormatResolver.Find(document.CharacterStyles, raw.CharacterStyleName));
-        // \plain: a run states its own formatting and inherits nothing switched on at the paragraph mark.
+        // \plain: a run states its own formatting and inherits nothing switched on at the paragraph mark. Its
+        // character style is named as well (Word, for one, does not show the Hyperlink style of a table of
+        // contents entry, but does show the same formatting given directly).
         _out.Append(@"{\plain");
+        if (raw.CharacterStyleName is { } characterStyle && _characterStyleIndex.TryGetValue(characterStyle, out var number))
+        {
+            _out.Append(@"\cs").Append(number);
+        }
+
         RunProperties(_out, run);
         Revision();
         _out.Append(' ').Append(Escape(run.Text)).Append('}');
@@ -1108,13 +1226,13 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             {
                 if (!marked && block is Paragraph paragraph)
                 {
-                    Paragraph(ListStyle(StyleOf(paragraph), ilvl, hanging: true), paragraph.Inlines, _spacing.IsCompact(paragraph), (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
+                    Paragraph(ListStyle(StyleOf(paragraph), spec, ilvl, hanging: true), paragraph.Inlines, _spacing.IsCompact(paragraph), (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
                     marked = true;
                 }
                 else if (block is Paragraph continuation)
                 {
                     // Further paragraphs of the item line up with its text.
-                    Paragraph(ListStyle(StyleOf(continuation), ilvl, hanging: false), continuation.Inlines, _spacing.IsCompact(continuation), null);
+                    Paragraph(ListStyle(StyleOf(continuation), spec, ilvl, hanging: false), continuation.Inlines, _spacing.IsCompact(continuation), null);
                 }
                 else
                 {
@@ -1122,20 +1240,53 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                 }
             }
 
-            if (!marked)
+            // An item that only holds nested lists (as Word writes deeper ODT levels) has no number of its own, as in
+            // DOCX and PDF: an empty numbered paragraph would count and shift the later numbers.
+            if (!marked && !(item.Blocks.Count > 0 && item.Blocks.All(block => block is ListBlock)))
             {
-                Paragraph(ListStyle(ParagraphStyle.Default, ilvl, hanging: true), [], compact: true, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
+                Paragraph(ListStyle(ParagraphStyle.Default, spec, ilvl, hanging: true), [], compact: true, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
             }
         }
 
         _listLevel = parent;
     }
 
-    private static ParagraphStyle ListStyle(ParagraphStyle style, int level, bool hanging) => style with
+    /// <summary>
+    /// The indents of an item's paragraph at its level (<see cref="ListIndents"/>): the numbered one takes the level's
+    /// first-line indent unless it has its own; further paragraphs line up with the item's text.
+    /// </summary>
+    private static ParagraphStyle ListStyle(ParagraphStyle style, NumberingLevel spec, int level, bool hanging) => style with
     {
-        LeftIndent = Length.FromPoints((style.LeftIndent?.Points ?? 0) + ((level + 1) * 36.0)),
-        FirstLineIndent = hanging ? style.FirstLineIndent ?? Length.FromPoints(-18) : style.FirstLineIndent,
+        LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, level, style)),
+        FirstLineIndent = hanging ? Length.FromPoints(ListIndents.ItemFirstLine(spec, style)) : style.FirstLineIndent,
     };
+
+    /// <summary>
+    /// a numbered level's \leveltext and \levelnumbers: the pattern's %1 to %9 become the characters 0 to 8, and
+    /// \levelnumbers gives where each stands (the length character being 0).
+    /// </summary>
+    private static string LevelText(string pattern)
+    {
+        var text = new StringBuilder();
+        var numbers = new StringBuilder();
+        var length = 0;
+        for (var index = 0; index < pattern.Length && length < 255; index++)
+        {
+            var character = pattern[index];
+            length++;
+            if (character == '%' && index + 1 < pattern.Length && pattern[index + 1] is >= '1' and <= '9')
+            {
+                text.Append(@"\'").Append((pattern[++index] - '1').ToString("x2", CultureInfo.InvariantCulture));
+                numbers.Append(@"\'").Append(length.ToString("x2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                text.Append(Escape(character.ToString()));
+            }
+        }
+
+        return @"{\leveltext\'" + length.ToString("x2", CultureInfo.InvariantCulture) + text + ";}{\\levelnumbers" + numbers + ";}";
+    }
 
     private static string BulletText(int level) => (level % 3) switch
     {

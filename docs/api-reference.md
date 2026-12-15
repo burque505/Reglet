@@ -359,6 +359,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new DateField(DateTimeOffset? value = null)` — Creates a date field.
 - `DateTimeOffset? Value { get; }` — The value of the field; `null` means the current date.
+- `string? Format { get; init; }` — How the date is shown, as a Word date picture (`M/d/yy`, `MMMM d, yyyy`, `dddd`, `h:mm am/pm`; text in single quotes). Null: `yyyy-MM-dd`, and an application that updates the field shows its own default.
 
 #### Diagram
 
@@ -403,6 +404,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `string FontFamily { get; init; }` — Default font family.
 - `string? EastAsianFontFamily { get; init; }` — The default font for East Asian characters (`TextRun.EastAsianFontFamily`); null means `DocumentDefaults.FontFamily`. DOCX writes it to `w:docDefaults`, ODT to the default style.
 - `Length FontSize { get; init; }` — Default font size.
+- `bool AddParagraphSpacing { get; init; }` — Whether the space after a paragraph and the space before the next add up, as Word lays out a document whose settings say so (`w:doNotUseHTMLParagraphAutoSpacing`, which documents Word makes carry). False, the default, means the larger of the two is the gap: Word's layout of a document without that setting, and the PDF layout's. The DOCX reader and writer keep the setting; the RTF writer writes `\htmautsp` when this is false and the RTF reader reads it. The PDF layout always uses the larger of the two.
 - `Color TextColor { get; init; }` — Default text color.
 - `ParagraphStyle ParagraphStyle { get; init; }` — Default paragraph style. Readers fill it from `w:docDefaults/w:pPrDefault` or the ODT default style; DOCX and ODT write it and the PDF layout applies it to a document built from the model.
 
@@ -1015,6 +1017,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `UpperRoman = 2` — Uppercase Roman numerals: I, II, III.
 - `LowerLetter = 3` — Lowercase letters: a, b, c.
 - `UpperLetter = 4` — Uppercase letters: A, B, C.
+- `DecimalZero = 5` — Arabic numerals, below 10 with a leading zero: 01, 02, 10 (Word's decimalZero, ODT's "01, 02, 03, ...").
 
 #### ListSuffix
 
@@ -1133,7 +1136,11 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `int Start { get; init; }` — First number of a numbered level (default 1). Ignored for bullet levels.
 - `Color? NumberColor { get; init; }` — the color of the number or of the bullet (phase AJ, AJ04); null means the color of the text. The formats that have no list styles per list (ODT) report the value.
 - `bool NumberBold { get; init; }` — the number or the bullet is written in bold (phase AJ, AJ04); false means normal.
-- `ListSuffix Suffix { get; init; }` — what follows the marker before the text: a tab (default), a space or nothing. DOCX (`w:suff`) and ODT (`text:label-followed-by`) keep it; the PDF always starts the text at the item indent.
+- `ListSuffix Suffix { get; init; }` — what follows the marker before the text: a tab (default), a space or nothing. DOCX (`w:suff`), RTF (`\levelfollow`) and ODT (`text:label-followed-by`) keep it; the PDF starts the text after a tab at the item indent, else right after the marker.
+- `string? Label { get; init; }` — the marker's text. For a numbered level a pattern in which `%1` to `%9` stand for the current numbers of levels 1 to 9, each in its own level's format: `"%1.%2"`, `"(%3)"`, `"Section %1.%2"`, `"ARTICLE %1."`. For a bullet level the bullet character. Null (default) means the level's number with a dot (`"%N."`), or the writer's own bullet. DOCX (`w:lvlText`) and RTF (`\leveltext`) keep any pattern; ODT keeps the text before and after the numbers and how many levels are shown.
+- `bool LegalNumbering { get; init; }` — the numbers of the levels in `NumberingLevel.Label` are all written as Arabic numerals, whatever their own format (Word's legal numbering, `w:isLgl`: "Section 1.01" under "ARTICLE I"). False (default) uses each level's format.
+- `Length? LeftIndent { get; init; }` — where the text of an item at this level starts, from the left edge of the text area (Word's `w:ind` of the level, RTF's `\li` of `\listlevel`, ODT's `fo:margin-left` of the level). Null (default) means 0.5 inch per level (36 pt for the first level, 72 pt for the second …). The paragraph of an item adds its own `ParagraphStyle.LeftIndent` to it.
+- `Length? FirstLineIndent { get; init; }` — where the first line of an item starts, the marker with it, relative to `NumberingLevel.LeftIndent`: negative hangs the marker to the left of the text (Word's hanging indent). Null (default) means −18 pt. The paragraph of an item can set its own `ParagraphStyle.FirstLineIndent`, which wins over this.
 
 #### PageBorders
 
@@ -1199,6 +1206,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new PageRefField(string bookmarkName)` — Creates a page reference field.
 - `string BookmarkName { get; }` — Name of the referenced bookmark.
+- `string? Result { get; init; }` — The page number the source document showed (the field's cached result), kept until the application updates the field. Null: no cached result.
 
 #### PageSize
 
@@ -1316,6 +1324,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length? FontSize { get; init; }` — Font size of the runs; null means the document default.
 - `string? MarkFontFamily { get; init; }` — Font family of the paragraph mark (Word's `w:pPr/w:rPr`); null means `ParagraphStyle.FontFamily`, else the document default. The mark sets the height of a paragraph without visible text; as in Word, it does not raise a line with text. DOCX and PDF honour it; ODT has no paragraph mark.
 - `Length? MarkFontSize { get; init; }` — Font size of the paragraph mark; null means `ParagraphStyle.FontSize`, else the document default. See `ParagraphStyle.MarkFontFamily`.
+- `bool? MarkBold { get; init; }` — Whether the paragraph mark is bold (Word's `w:pPr/w:rPr/w:b`); null means `ParagraphStyle.Bold`. A list's number has the mark's formatting, as in Word: DOCX, RTF and PDF honour it; ODT has no paragraph mark.
 - `ParagraphBorder? TextBorder { get; init; }` — Border around the text (`ParagraphStyle.Borders` is the box of the paragraph).
 - `Length? Kerning { get; init; }` — Minimum font size for the kerning; null means no specification.
 - `Length? CharacterSpacing { get; init; }` — Additional character spacing; null means the default.
@@ -1456,6 +1465,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `HeaderFooter? EvenHeader { get; init; }` — Optional header of even pages.
 - `HeaderFooter? EvenFooter { get; init; }` — Optional footer of even pages.
 - `int? PageNumberStart { get; init; }` — First page number of the section; null means continuous.
+- `ListNumberFormat? PageNumberFormat { get; init; }` — how the section's page numbers are shown (Word's `w:pgNumType w:fmt`, RTF's `\pgnlcrm` …): i, ii, iii for `ListNumberFormat.LowerRoman`. Null (default) means Arabic numerals.
 - `LineNumbering? LineNumbering { get; init; }` — the line numbering of the section; null means no line numbers (phase D).
 - `SectionStartType StartType { get; init; }` — How the section starts (the break before it); `SectionStartType.NextPage` is the default.
 - `int? TextColumns { get; init; }` — Number of text columns (1 = single-column); null means single-column.
@@ -1621,6 +1631,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new TableOfContents()`
 - `string? Title { get; init; }` — Optional title above the entries.
+- `IReadOnlyList<Paragraph>? Entries { get; init; }` — The entries as the source document showed them (the field's last result: entry text, page numbers, links to the headings). Null: a writer makes the entries from the headings.
 - `int MaxLevel { get; init; }` — Deepest heading level that appears (1–6; default 3).
 
 #### TableOfFigures

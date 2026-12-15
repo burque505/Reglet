@@ -120,6 +120,12 @@ public sealed record Section
     }
 
     /// <summary>
+    /// how the section's page numbers are shown (Word's <c>w:pgNumType w:fmt</c>, RTF's <c>\pgnlcrm</c> …): i, ii, iii for
+    /// <see cref="ListNumberFormat.LowerRoman"/>. Null (default) means Arabic numerals.
+    /// </summary>
+    public ListNumberFormat? PageNumberFormat { get; init; }
+
+    /// <summary>
     /// the line numbering of the section; null means no line numbers (phase D).
     /// </summary>
     public LineNumbering? LineNumbering { get; init; }

@@ -43,6 +43,7 @@ internal static class DocxPackageBuilder
 
         cancellationToken.ThrowIfCancellationRequested();
         DocumentLimits.Enforce(document, options.Limits);
+        using var styleNames = DocxStyleNames.For(document);
 
         // OF-C03: an internal link or a page reference whose bookmark is missing, or that points
         // into a header or footer, is written as it is but leads nowhere. Word shows an error for
@@ -228,7 +229,7 @@ internal static class DocxPackageBuilder
             && DocxFontEmbedding.Embed(package, document, embeddedFonts, ref nextRelationshipIndex, handler);
         package.WriteXmlPart(
             DocxConstants.SettingsPart,
-            writer => WriteSettings(writer, evenAndOddHeaders, options.Protection, options.ProtectionPassword, document.Metadata.Variables, xmlBehavior, document.SourcePackage, options.AutoHyphenation, options.HyphenationZone, fontsEmbedded));
+            writer => WriteSettings(writer, evenAndOddHeaders, options.Protection, options.ProtectionPassword, document.Metadata.Variables, xmlBehavior, document.SourcePackage, options.AutoHyphenation, options.HyphenationZone, fontsEmbedded, document.Defaults.AddParagraphSpacing));
 
         // AF05: carry over source package parts the builder does not generate (comments, theme,
         // glossary, embeddings, unknown custom parts, …) so they survive a read→write round trip.
@@ -1094,11 +1095,12 @@ internal static class DocxPackageBuilder
         ReadOnlyMemory<byte>? sourcePackage,
         bool autoHyphenation = false,
         Length? hyphenationZone = null,
-        bool embedFonts = false)
+        bool embedFonts = false,
+        bool addParagraphSpacing = false)
     {
         if (ReadSourceSettings(sourcePackage) is { } settings)
         {
-            MergeSettings(settings, evenAndOddHeaders, protection, password, variables, xmlBehavior, autoHyphenation, hyphenationZone);
+            MergeSettings(settings, evenAndOddHeaders, protection, password, variables, xmlBehavior, autoHyphenation, hyphenationZone, addParagraphSpacing);
             settings.WriteTo(writer);
             return;
         }
@@ -1149,6 +1151,13 @@ internal static class DocxPackageBuilder
         }
 
         writer.WriteStartElement("w", "compat", DocxConstants.WordprocessingML);
+        if (addParagraphSpacing)
+        {
+            // The spaces between paragraphs add up; without this Word uses the larger of the two.
+            writer.WriteStartElement("w", "doNotUseHTMLParagraphAutoSpacing", DocxConstants.WordprocessingML);
+            writer.WriteEndElement();
+        }
+
         writer.WriteStartElement("w", "compatSetting", DocxConstants.WordprocessingML);
         WriteWAttribute(writer, "name", "compatibilityMode");
         WriteWAttribute(writer, "uri", DocxConstants.WordCompatibilityUri);
@@ -1251,7 +1260,8 @@ internal static class DocxPackageBuilder
         IReadOnlyDictionary<string, string>? variables,
         InvalidXmlCharacterBehavior xmlBehavior,
         bool autoHyphenation = false,
-        Length? hyphenationZone = null)
+        Length? hyphenationZone = null,
+        bool? addParagraphSpacing = null)
     {
         XNamespace w = DocxConstants.WordprocessingML;
         var existingProtection = settings.Elements(w + "documentProtection").ToList();
@@ -1311,6 +1321,11 @@ internal static class DocxPackageBuilder
                     new XAttribute(w + "val", DocxConstants.CompatibilityMode))));
         }
 
+        if (addParagraphSpacing is { } add)
+        {
+            SetParagraphSpacing(settings.Element(w + "compat")!, add);
+        }
+
         // The model's variables replace the source's (the reader maps them into the model);
         // without variables in the model the source's stay untouched.
         if (variables is not null)
@@ -1330,6 +1345,50 @@ internal static class DocxPackageBuilder
                 {
                     settings.Add(docVars);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The CT_Compat elements that come after <c>w:doNotUseHTMLParagraphAutoSpacing</c> (ISO/IEC 29500-1, 17.15.3): it
+    /// goes before the first of them.
+    /// </summary>
+    private static readonly HashSet<string> AfterParagraphSpacing = new(StringComparer.Ordinal)
+    {
+        "layoutRawTableWidth", "layoutTableRowsApart", "useWord97LineBreakRules", "doNotBreakWrappedTables",
+        "doNotSnapToGridInCell", "selectFldWithFirstOrLastChar", "applyBreakingRules", "doNotWrapTextWithPunct",
+        "doNotUseEastAsianBreakRules", "useWord2002TableStyleRules", "growAutofit", "useFELayout", "useNormalStyleForList",
+        "doNotUseIndentAsNumberingTabStop", "useAltKinsokuLineBreakRules", "allowSpaceOfSameStyleInTable",
+        "doNotSuppressIndentation", "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "underlineTabInNumList",
+        "displayHangulFixedWidth", "splitPgBreakAndParaMark", "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable",
+        "doNotVertAlignInTxbx", "useAnsiKerningPairs", "cachedColBalance", "compatSetting",
+    };
+
+    /// <summary>
+    /// States in <c>w:compat</c> whether the spaces between paragraphs add up (<c>w:doNotUseHTMLParagraphAutoSpacing</c>),
+    /// leaving a setting that already says so as it is.
+    /// </summary>
+    private static void SetParagraphSpacing(XElement compat, bool add)
+    {
+        XNamespace w = DocxConstants.WordprocessingML;
+        var settings = compat.Elements(w + "doNotUseHTMLParagraphAutoSpacing").ToList();
+        var adds = settings.FirstOrDefault() is { } setting && (string?)setting.Attribute(w + "val") is null or "1" or "true" or "on";
+        if (adds == add)
+        {
+            return;
+        }
+
+        settings.Remove();
+        if (add)
+        {
+            var element = new XElement(w + "doNotUseHTMLParagraphAutoSpacing");
+            if (compat.Elements().FirstOrDefault(child => AfterParagraphSpacing.Contains(child.Name.LocalName)) is { } following)
+            {
+                following.AddBeforeSelf(element);
+            }
+            else
+            {
+                compat.Add(element);
             }
         }
     }
@@ -1875,7 +1934,9 @@ internal static class DocxPackageBuilder
         XmlWriter writer,
         Paragraph paragraph,
         DocxWriteContext context,
-        bool compact = false)
+        bool compact = false,
+        Action<XmlWriter>? before = null,
+        Action<XmlWriter>? after = null)
     {
         ParagraphStyleResolver.TryResolve(
             paragraph.Style,
@@ -1884,7 +1945,7 @@ internal static class DocxPackageBuilder
             context.SourceStyles,
             out var effective,
             out var inheritedBase);
-        WriteParagraph(writer, effective, paragraph.Inlines, context, compact: compact, inheritedBase: inheritedBase);
+        WriteParagraph(writer, effective, paragraph.Inlines, context, compact: compact, inheritedBase: inheritedBase, before: before, after: after);
     }
 
     private static void WriteParagraph(
@@ -1894,10 +1955,14 @@ internal static class DocxPackageBuilder
         DocxWriteContext context,
         (int Ilvl, int NumId)? numbering = null,
         bool compact = false,
-        ParagraphStyle? inheritedBase = null)
+        ParagraphStyle? inheritedBase = null,
+        Action<XmlWriter>? before = null,
+        Action<XmlWriter>? after = null)
     {
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
         WriteParagraphProperties(writer, style, numbering, compact, inheritedBase, markContext: context);
+        // (runs outside the content, as the start of a field whose result runs over several paragraphs)
+        before?.Invoke(writer);
 
         var previousParagraph = context.Paragraph;
         context.Paragraph = style;
@@ -1909,6 +1974,7 @@ internal static class DocxPackageBuilder
         }
 
         DocxRevisions.Suspend(writer, context);
+        after?.Invoke(writer);
         context.Paragraph = previousParagraph;
         writer.WriteEndElement();
     }
@@ -1939,6 +2005,7 @@ internal static class DocxPackageBuilder
         var parentLevel = context.ListLevel;
         context.ListLevel = level;
         using var spacing = context.Spacing.EnterList(list);
+        var spec = context.Numbering.Definition(list).Levels[ilvl];
 
         foreach (var item in list.Items)
         {
@@ -1948,8 +2015,12 @@ internal static class DocxPackageBuilder
             {
                 if (!wroteContent && block is Paragraph paragraph)
                 {
+                    // The item's left indent adds to the level's (ListIndents); w:ind states the sum.
+                    var itemStyle = paragraph.Style.LeftIndent is null
+                        ? paragraph.Style
+                        : paragraph.Style with { LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, ilvl, paragraph.Style)) };
                     WriteParagraph(
-                        writer, paragraph.Style, paragraph.Inlines, context, (ilvl, numId),
+                        writer, itemStyle, paragraph.Inlines, context, (ilvl, numId),
                         compact: context.Spacing.IsCompact(paragraph));
                     wroteContent = true;
                 }
@@ -1958,7 +2029,7 @@ internal static class DocxPackageBuilder
                     // Further paragraphs of the item line up with its text.
                     ParagraphStyleResolver.TryResolve(
                         continuation.Style, continuation.SourceStyleBase, context.Styles, context.SourceStyles, out var effective, out var inherited);
-                    var indented = effective with { LeftIndent = Length.FromPoints((effective.LeftIndent?.Points ?? 0) + ((ilvl + 1) * 36.0)) };
+                    var indented = effective with { LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, ilvl, effective)) };
                     WriteParagraph(writer, indented, continuation.Inlines, context, compact: context.Spacing.IsCompact(continuation), inheritedBase: inherited);
                 }
                 else
@@ -1967,7 +2038,9 @@ internal static class DocxPackageBuilder
                 }
             }
 
-            if (!wroteContent)
+            // An item that only carries a nested list (ODT writes deeper levels so: a text:list-item holding a text:list) has
+            // no paragraph and no number of its own; an empty numbered paragraph after the nested list would be one more item.
+            if (!wroteContent && !(item.Blocks.Count > 0 && item.Blocks.All(block => block is ListBlock)))
             {
                 WriteParagraph(writer, ParagraphStyle.Default, Array.Empty<Inline>(), context, (ilvl, numId), compact: true);
             }
@@ -2101,9 +2174,34 @@ internal static class DocxPackageBuilder
         }
 
         // TOC field so that Word fills in the page numbers on update.
+        var instruction = $" TOC \\o \"1-{toc.MaxLevel}\" \\h \\z \\u ";
+        if (toc.Entries is { Count: > 0 } entries)
+        {
+            // The entries the source showed are the field's result, as Word writes it: the field
+            // begins in the first entry and ends in the last.
+            void Begin(XmlWriter fieldWriter)
+            {
+                WriteFieldRun(fieldWriter, "begin", null);
+                WriteFieldRun(fieldWriter, null, instruction);
+                WriteFieldRun(fieldWriter, "separate", null);
+            }
+
+            for (var index = 0; index < entries.Count; index++)
+            {
+                WriteParagraph(
+                    writer,
+                    entries[index],
+                    context,
+                    before: index == 0 ? Begin : null,
+                    after: index == entries.Count - 1 ? fieldWriter => WriteFieldRun(fieldWriter, "end", null) : null);
+            }
+
+            return;
+        }
+
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
         WriteFieldRun(writer, "begin", null);
-        WriteFieldRun(writer, null, $" TOC \\o \"1-{toc.MaxLevel}\" \\h \\z \\u ");
+        WriteFieldRun(writer, null, instruction);
         WriteFieldRun(writer, "separate", null);
         writer.WriteEndElement();
 
@@ -2641,7 +2739,7 @@ internal static class DocxPackageBuilder
 
         if (!string.IsNullOrEmpty(style.StyleName))
         {
-            WriteValElement(writer, "pStyle", style.StyleName);
+            WriteValElement(writer, "pStyle", DocxStyleNames.Id(style.StyleName));
         }
 
         // ADR-0011: a paragraph that references a named style states only its direct formatting;
@@ -2689,8 +2787,15 @@ internal static class DocxPackageBuilder
             WriteParagraphShading(writer, background);
         }
 
+        // w:tabs needs at least one w:tab: an explicit empty list clears the stops it would inherit (from the source base,
+        // else from its named style), and with none to clear nothing is written.
+        var clearBasis = inheritedBase?.TabStops
+            ?? (string.IsNullOrEmpty(style.StyleName) || markContext is null
+                ? null
+                : markContext.Styles.FirstOrDefault(item => item.StyleName == style.StyleName)?.TabStops);
         if (style.TabStops is { } tabStops
-            && (inheritedBase is null || !ParagraphStyleResolver.SameTabStops(style.TabStops, inheritedBase.TabStops)))
+            && (inheritedBase is null || !ParagraphStyleResolver.SameTabStops(style.TabStops, inheritedBase.TabStops))
+            && (tabStops.Count > 0 || clearBasis?.Any(tab => !ContainsTabStopAt(tabStops, tab.Position)) == true))
         {
             writer.WriteStartElement("w", "tabs", DocxConstants.WordprocessingML);
             foreach (var tab in tabStops)
@@ -2702,7 +2807,7 @@ internal static class DocxPackageBuilder
                 writer.WriteEndElement();
             }
 
-            ClearInheritedTabStops(writer, tabStops, inheritedBase?.TabStops);
+            ClearInheritedTabStops(writer, tabStops, clearBasis);
             writer.WriteEndElement();
         }
 
@@ -2812,6 +2917,7 @@ internal static class DocxPackageBuilder
             {
                 FontFamily = style.MarkFontFamily ?? (Overrides(style.FontFamily, inheritedBase?.FontFamily) ? style.FontFamily : null),
                 FontSize = style.MarkFontSize ?? (Overrides(style.FontSize, inheritedBase?.FontSize) ? style.FontSize : null),
+                Bold = style.MarkBold,
             };
             if (!mark.IsEmpty)
             {
@@ -2984,8 +3090,8 @@ internal static class DocxPackageBuilder
                 break;
             case DateField dateField:
                 WriteField(
-                    writer, " DATE ",
-                    dateField.Value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), context);
+                    writer, " " + DatePicture.Instruction(dateField) + " ",
+                    dateField.Value is { } dateValue ? DatePicture.Format(dateValue, dateField.Format) : null, context);
                 break;
             case DocPropertyField docProperty:
                 WriteField(writer, $" DOCPROPERTY {FieldArgument(docProperty.Name)} ", context.Fields?.Properties.GetValueOrDefault(docProperty.Name), context);
@@ -3018,7 +3124,7 @@ internal static class DocxPackageBuilder
                 writer.WriteEndElement();
                 break;
             case PageRefField pageRef:
-                WriteField(writer, $" PAGEREF {context.BookmarkName(pageRef.BookmarkName)} \\h ", result: null, context);
+                WriteField(writer, $" PAGEREF {context.BookmarkName(pageRef.BookmarkName)} \\h ", pageRef.Result, context);
                 break;
             case Field field:
             {
@@ -3349,7 +3455,7 @@ internal static class DocxPackageBuilder
         writer.WriteStartElement("w", "rPr", DocxConstants.WordprocessingML);
         if (!string.IsNullOrEmpty(run.CharacterStyleName))
         {
-            WriteValElement(writer, "rStyle", run.CharacterStyleName);
+            WriteValElement(writer, "rStyle", DocxStyleNames.Id(run.CharacterStyleName));
         }
 
         WriteRunFormat(writer, format, context.XmlBehavior, context.Handler);
@@ -3808,10 +3914,27 @@ internal static class DocxPackageBuilder
             writer.WriteEndElement();
         }
 
-        if (section.PageNumberStart is { } pageNumberStart)
+        if (section.PageNumberStart is not null || section.PageNumberFormat is not null)
         {
             writer.WriteStartElement("w", "pgNumType", DocxConstants.WordprocessingML);
-            WriteWAttribute(writer, "start", pageNumberStart.ToString(CultureInfo.InvariantCulture));
+            if (section.PageNumberFormat is { } pageNumberFormat)
+            {
+                WriteWAttribute(writer, "fmt", pageNumberFormat switch
+                {
+                    ListNumberFormat.LowerRoman => "lowerRoman",
+                    ListNumberFormat.UpperRoman => "upperRoman",
+                    ListNumberFormat.LowerLetter => "lowerLetter",
+                    ListNumberFormat.UpperLetter => "upperLetter",
+                    ListNumberFormat.DecimalZero => "decimalZero",
+                    _ => "decimal",
+                });
+            }
+
+            if (section.PageNumberStart is { } pageNumberStart)
+            {
+                WriteWAttribute(writer, "start", pageNumberStart.ToString(CultureInfo.InvariantCulture));
+            }
+
             writer.WriteEndElement();
         }
 
@@ -3995,19 +4118,26 @@ internal static class DocxPackageBuilder
             WriteWAttribute(writer, "ilvl", level.ToString(CultureInfo.InvariantCulture));
             WriteValElement(writer, "start", isBullet ? "1" : spec.Start.ToString(CultureInfo.InvariantCulture));
             WriteValElement(writer, "numFmt", isBullet ? "bullet" : NumberFormatName(spec.Format));
+            if (spec.LegalNumbering && !isBullet)
+            {
+                // CT_Lvl: w:isLgl comes before w:suff and w:lvlText.
+                WriteEmptyElement(writer, "isLgl");
+            }
+
             if (spec.Suffix != ListSuffix.Tab)
             {
                 // CT_Lvl: w:suff comes before w:lvlText.
                 WriteValElement(writer, "suff", spec.Suffix == ListSuffix.Space ? "space" : "nothing");
             }
 
-            WriteValElement(writer, "lvlText", isBullet ? BulletText(level) : $"%{level + 1}.");
+            WriteValElement(writer, "lvlText", spec.Label ?? (isBullet ? BulletText(level) : ListNumbers.DefaultPattern(level)));
             WriteValElement(writer, "lvlJc", "left");
 
             writer.WriteStartElement("w", "pPr", DocxConstants.WordprocessingML);
             writer.WriteStartElement("w", "ind", DocxConstants.WordprocessingML);
-            WriteWAttribute(writer, "left", (long)((level + 1) * 720));
-            WriteWAttribute(writer, "hanging", 360L);
+            WriteWAttribute(writer, "left", (long)Math.Round(ListIndents.Left(spec, level) * 20));
+            var firstLine = (long)Math.Round(ListIndents.FirstLine(spec) * 20);
+            WriteWAttribute(writer, firstLine < 0 ? "hanging" : "firstLine", Math.Abs(firstLine));
             writer.WriteEndElement();
             writer.WriteEndElement();
 
@@ -4040,6 +4170,7 @@ internal static class DocxPackageBuilder
         ListNumberFormat.UpperRoman => "upperRoman",
         ListNumberFormat.LowerLetter => "lowerLetter",
         ListNumberFormat.UpperLetter => "upperLetter",
+        ListNumberFormat.DecimalZero => "decimalZero",
         _ => "decimal",
     };
 
@@ -4381,6 +4512,13 @@ internal static class DocxPackageBuilder
                                 yield return target;
                             }
                         }
+                    }
+
+                    break;
+                case TableOfContents { Entries: { } entries }:
+                    foreach (var target in EnumerateHyperlinks(entries))
+                    {
+                        yield return target;
                     }
 
                     break;
@@ -4789,8 +4927,9 @@ internal static class DocxPackageBuilder
         WriteDocDefaults(writer, defaults, language, xmlBehavior);
 
         // A style of the model replaces the built-in one of the same id: an id can exist only once.
-        var ownIds = namedStyles.Select(style => style.StyleName ?? string.Empty)
-            .Concat(characterStyles.Select(style => style.Name))
+        var ownIds = namedStyles.Where(style => !string.IsNullOrEmpty(style.StyleName))
+            .Select(style => DocxStyleNames.Id(style.StyleName!))
+            .Concat(characterStyles.Select(style => DocxStyleNames.Id(style.Name)))
             .ToHashSet(StringComparer.Ordinal);
 
         if (!ownIds.Contains("Normal"))
@@ -4818,32 +4957,38 @@ internal static class DocxPackageBuilder
             WriteTableStyle(writer, tableStyle);
         }
 
+        // (two model names can give one Word id, as LibreOffice's "Text body" and a Word "BodyText": the first is written)
+        var writtenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var characterStyle in characterStyles)
         {
-            WriteCharacterStyle(writer, characterStyle, xmlBehavior);
+            if (writtenIds.Add(DocxStyleNames.Id(characterStyle.Name)))
+            {
+                WriteCharacterStyle(writer, characterStyle, xmlBehavior);
+            }
         }
 
         foreach (var namedStyle in namedStyles)
         {
-            if (string.IsNullOrEmpty(namedStyle.StyleName))
+            if (string.IsNullOrEmpty(namedStyle.StyleName) || !writtenIds.Add(DocxStyleNames.Id(namedStyle.StyleName)))
             {
                 continue;
             }
 
+            var styleId = DocxStyleNames.Id(namedStyle.StyleName);
             writer.WriteStartElement("w", "style", DocxConstants.WordprocessingML);
             WriteWAttribute(writer, "type", "paragraph");
-            if (namedStyle.StyleName == "Normal")
+            if (styleId == "Normal")
             {
                 WriteWAttribute(writer, "default", "1");
             }
 
-            WriteWAttribute(writer, "styleId", namedStyle.StyleName);
+            WriteWAttribute(writer, "styleId", styleId);
 
             // Word recognizes a heading style by this name, which carries its outline level.
-            WriteStyleName(writer, namedStyle.StyleName is { Length: 8 } id && id.StartsWith("Heading", StringComparison.Ordinal) && id[^1] is >= '1' and <= '6'
+            WriteStyleName(writer, styleId is { Length: 8 } id && id.StartsWith("Heading", StringComparison.Ordinal) && id[^1] is >= '1' and <= '6'
                 ? "heading " + id[^1]
-                : namedStyle.StyleName);
-            WriteStyleLink(writer, namedStyle.LinkedStyleName);
+                : DocxStyleNames.Name(namedStyle.StyleName));
+            WriteStyleLink(writer, namedStyle.LinkedStyleName is { } linked ? DocxStyleNames.Id(linked) : null);
             WriteParagraphProperties(writer, namedStyle with { StyleName = null });
             var format = RunFormat.Of(namedStyle);
             if (!format.IsEmpty)
@@ -4865,9 +5010,9 @@ internal static class DocxPackageBuilder
     {
         writer.WriteStartElement("w", "style", DocxConstants.WordprocessingML);
         WriteWAttribute(writer, "type", "character");
-        WriteWAttribute(writer, "styleId", style.Name);
-        WriteStyleName(writer, style.Name);
-        WriteStyleLink(writer, style.LinkedStyleName);
+        WriteWAttribute(writer, "styleId", DocxStyleNames.Id(style.Name));
+        WriteStyleName(writer, DocxStyleNames.Name(style.Name));
+        WriteStyleLink(writer, style.LinkedStyleName is { } linked ? DocxStyleNames.Id(linked) : null);
 
         var format = RunFormat.Of(style);
         if (!format.IsEmpty)

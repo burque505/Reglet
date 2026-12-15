@@ -1367,15 +1367,31 @@ internal static class OdtContentWriter
                 writer.WriteStartElement("text", "list-level-style-bullet", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
                 writer.WriteAttributeString(
-                    "text", "bullet-char", OdtNamespaces.Text, OdtListStyles.BulletChar(level));
+                    "text", "bullet-char", OdtNamespaces.Text, properties.Label is { Length: > 0 } bullet ? bullet[..1] : OdtListStyles.BulletChar(level));
             }
             else
             {
                 writer.WriteStartElement("text", "list-level-style-number", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
+                // ODF has no free label pattern: the text before the first number, the text after the last, and how many
+                // levels' numbers are shown (joined by dots) keep most of one ("Section %1.%2", "(%3)", "%1.%2.%3").
+                var label = OdtListStyles.Label(properties.Label ?? ListNumbers.DefaultPattern(level - 1));
                 writer.WriteAttributeString(
-                    "style", "num-format", OdtNamespaces.Style, OdtListStyles.NumberedFormat(properties.Format));
-                writer.WriteAttributeString("style", "num-suffix", OdtNamespaces.Style, ".");
+                    "style", "num-format", OdtNamespaces.Style, label.Levels == 0 ? string.Empty : OdtListStyles.NumberedFormat(properties.Format));
+                if (label.Prefix.Length > 0)
+                {
+                    writer.WriteAttributeString("style", "num-prefix", OdtNamespaces.Style, label.Prefix);
+                }
+
+                if (label.Suffix.Length > 0)
+                {
+                    writer.WriteAttributeString("style", "num-suffix", OdtNamespaces.Style, label.Suffix);
+                }
+
+                if (label.Levels > 1)
+                {
+                    writer.WriteAttributeString("text", "display-levels", OdtNamespaces.Text, OdtListStyles.Number(label.Levels));
+                }
                 if (properties.Start != 1)
                 {
                     writer.WriteAttributeString(
@@ -1383,10 +1399,10 @@ internal static class OdtContentWriter
                 }
             }
 
-            // Same geometry as DOCX (w:ind left = level * 720, hanging 360) and PDF: the text is
-            // indented 36 pt per level, the label hangs 18 pt before it and a tab leads to the text.
+            // Same geometry as DOCX and PDF (ListIndents): by default the text is indented 36 pt per
+            // level, the label hangs 18 pt before it and a tab leads to the text.
             // label-alignment is the mode LibreOffice writes itself; it also mirrors right to left.
-            var textIndent = PointsText(Length.FromPoints(level * 36));
+            var textIndent = PointsText(Length.FromPoints(ListIndents.Left(properties, level - 1)));
             writer.WriteStartElement("style", "list-level-properties", OdtNamespaces.Style);
             writer.WriteAttributeString("text", "list-level-position-and-space-mode", OdtNamespaces.Text, "label-alignment");
             writer.WriteStartElement("style", "list-level-label-alignment", OdtNamespaces.Style);
@@ -1397,7 +1413,7 @@ internal static class OdtContentWriter
                 _ => "listtab",
             });
             writer.WriteAttributeString("text", "list-tab-stop-position", OdtNamespaces.Text, textIndent);
-            writer.WriteAttributeString("fo", "text-indent", OdtNamespaces.Fo, PointsText(Length.FromPoints(-18)));
+            writer.WriteAttributeString("fo", "text-indent", OdtNamespaces.Fo, PointsText(Length.FromPoints(ListIndents.FirstLine(properties))));
             writer.WriteAttributeString("fo", "margin-left", OdtNamespaces.Fo, textIndent);
             writer.WriteEndElement();
             writer.WriteEndElement();
@@ -2264,7 +2280,7 @@ internal static class OdtContentWriter
                     writer.WriteAttributeString(
                         "text", "date-value", OdtNamespaces.Text,
                         dateValue.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture));
-                    writer.WriteString(dateValue.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    writer.WriteString(DatePicture.Format(dateValue, dateField.Format));
                     writer.WriteEndElement();
                     break;
                 case DocPropertyField docProperty:
@@ -2306,6 +2322,11 @@ internal static class OdtContentWriter
                     writer.WriteStartElement("text", "bookmark-ref", OdtNamespaces.Text);
                     writer.WriteAttributeString("text", "ref-name", OdtNamespaces.Text, pageRef.BookmarkName);
                     writer.WriteAttributeString("text", "reference-format", OdtNamespaces.Text, "page");
+                    if (pageRef.Result is { } shownPage)
+                    {
+                        writer.WriteString(XmlText.Clean(shownPage, xmlBehavior));
+                    }
+
                     writer.WriteEndElement();
                     break;
                 case Field field:

@@ -51,6 +51,7 @@ Legend:
 | Header/footer with page number | supported | supported | supported |
 | Header/footer: first/even pages | supported | supported | supported |
 | Starting page number per section | supported | supported | supported |
+| Page number format per section (`Section.PageNumberFormat`: i, ii …; A, B …) | supported (`w:pgNumType w:fmt`; RTF `\pgnlcrm` …) | – (written as Arabic numerals) | supported |
 | Line numbering (every n-th line, start, distance, restart) | supported (`w:lnNumType`) | supported (document-wide `text:linenumbering-configuration`) | supported (numbers in the left margin; empty lines are not counted) |
 | Page border of a section (`Section.PageBorders`, AJ05) | supported (`w:pgBorders`) | supported (`fo:border-top` and the other sides in the page layout, ODF 1.3) | supported (drawn around the text area) |
 | Automatic hyphenation (BJ01) | supported (`w:autoHyphenation` with `DocxWriteOptions.AutoHyphenation`; the soft hyphens of the text are break opportunities) | supported (`OdtWriteOptions.AutoHyphenation` sets `fo:hyphenate` on the default style; LibreOffice uses its own dictionary, the soft hyphens of the text are break opportunities) | supported (soft hyphens and, with `PdfWriteOptions.Hyphenation`, the words are broken with the patterns of the caller) |
@@ -106,7 +107,7 @@ Legend:
 | Bookmarks / PDF outline | supported (bookmark starts read and written as anchors) | supported (bookmarks and bookmark starts read as anchors) | supported (`/Outlines`, named destinations) |
 | Cross-reference that leads nowhere (`#bookmark` link, page reference or `REF` field whose bookmark is missing, or which only a band or only a note declares) | reported (the reference is written as it is; a `REF` field resolves the bookmark text) | reported (as in DOCX; the field result stays text) | a reference to a band bookmark reaches its first page and a bookmark in a note reaches the note's first line, so only a missing target is reported |
 | Bookmark ranges | supported (`w:bookmarkStart`/`w:bookmarkEnd` with paired ids; a bookmark without an end closes right after its start) | supported (`text:bookmark-start`/`text:bookmark-end`, `text:bookmark` for a point) | the start is a named destination; the end adds nothing |
-| Table of contents | supported (`TOC` field) | supported (`text:table-of-content`) | supported (dot leaders, right-aligned page numbers from a layout pass, entries link to their heading) |
+| Table of contents | supported (`TOC` field; the entries an ODT showed are its result) | supported (`text:table-of-content`; read with its entries) | supported (dot leaders, right-aligned page numbers from a layout pass, entries link to their heading) |
 | Table of figures (`TableOfFigures`, captions are paragraphs with a `SEQ` field) | supported (`TOC \c` field over the label, cached entries are the caption texts) | supported (`text:illustration-index`, `text:table-index` for the label "Table") | supported (dot leaders, pages from a layout pass, entries link to the caption) |
 | Alphabetical index (`AlphabeticalIndex`, `IndexEntry` marks) | supported (`INDEX` field, hidden `XE` fields; the application fills in the pages) | supported (`text:alphabetical-index`, `text:alphabetical-index-mark` with `key1` for a sub entry) | supported (letter groups, sort without case and accents, pages of all marks, entries link to the first mark) |
 | Footnotes and endnotes | supported (`w:footnote`/`w:endnote`) | supported (`text:note`) | supported (footnotes at the page end, endnotes at the document end) |
@@ -117,7 +118,9 @@ Legend:
 | Feature | DOCX | ODT | PDF |
 | --- | --- | --- | --- |
 | Bullet and numbered lists (start value and number format configurable) | supported | supported | supported |
-| Character after the marker (`NumberingLevel.Suffix`: tab, space, nothing) | supported (`w:suff`) | supported (`text:label-followed-by`) | approximated (always at the item indent) |
+| Character after the marker (`NumberingLevel.Suffix`: tab, space, nothing) | supported (`w:suff`; Word 6's `w:legacy` read: no legacy indent = nothing, as Word lays it out) | supported (`text:label-followed-by`) | supported (a tab to the item indent, else right after the marker) |
+| List indents (`NumberingLevel.LeftIndent`/`FirstLineIndent`; a list paragraph's left indent adds to the level's, its first-line indent replaces it) | supported (`w:lvl/w:pPr/w:ind`; a list paragraph's indent read as Word lays it out: its own `w:ind` over the level's over the style's; RTF `\listlevel \li \fi`, the paragraph's `\li \fi` stated whole) | supported (`fo:margin-left`/`fo:text-indent` of the level; a paragraph's own indent written and read whole) | supported (the marker at the first-line indent) |
+| List paragraph formatting (spacing, alignment; the number has the mark's font, size and bold, `ParagraphStyle.MarkBold`) | supported (`w:contextualSpacing` leaves the spacing to the list's) | supported (no paragraph mark: the number's own formatting) | supported |
 | Lists: color/format per level | supported (AJ04, the color and the weight of the number) | supported (AJ04, the color and the weight of the number) | supported (AJ04, the color and the weight of the number) |
 | Lists: one definition continues across separate lists (OF-B02) | supported (one `w:numId` per definition) | supported (`xml:id` + `text:continue-list`) | supported (counter per definition and level) |
 | List nesting (several levels) | supported | supported | supported (36 pt indent and bullet •/◦/▪ per level; WinAnsi standard fonts keep •) |
@@ -208,7 +211,8 @@ as runs, deleted text (`w:del`) is not. `w:tab` and `w:br` become `\t` and `\n`.
 in the middle of a normal paragraph splits it into two paragraphs with a page break between them.
 PAGE fields become the page number field; their cached result is dropped. `NUMPAGES`, `DATE`,
 `DOCPROPERTY`, `DOCVARIABLE` and `PAGEREF` become the matching field inlines (their cached result
-is dropped, AF19); any other field (`TOC`, `SEQ`, `REF`, `IF`, `TITLE`, …) becomes a `Field` with its
+is dropped, AF19, except the page number of `PAGEREF`; `DATE` keeps its `\@` picture as
+`DateField.Format`); any other field (`TOC`, `SEQ`, `REF`, `IF`, `TITLE`, …) becomes a `Field` with its
 code and cached result, like in the ODT reader, so it survives a rewrite.
 Direct run formatting and named character styles also include underline style and color, shading,
 character borders, character spacing, horizontal scaling, kerning threshold and baseline position
@@ -216,8 +220,20 @@ where these have model equivalents.
 
 **ODT when reading:** `text:note` becomes a `Footnote` (footnote/endnote), and `text:page-number`,
 `text:page-count`, `text:date`, `text:user-defined`, `text:user-field-get` and `text:bookmark-ref`
-become their typed field inlines (`PageNumberField`, `PageCountField`, `DateField`,
-`DocPropertyField`, `DocVariableField`, `PageRefField`); the cached result is dropped. The writer
+(page format) become their typed field inlines (`PageNumberField`, `PageCountField`, `DateField`,
+`DocPropertyField`, `DocVariableField`, `PageRefField`); the cached result is dropped, except the
+page number of a page reference. A date keeps its data style (`number:date-style`) as a Word picture
+(`DateField.Format`, written as `DATE \@ "M/d/yy"`). A reference to a bookmark's text or paragraph
+number becomes `REF` (`\r`, `\n`, `\w`, `\p` for the number formats and above/below); chapter, caption
+and value references keep their text. `text:table-of-content` becomes a `TableOfContents` with its
+title and its entries as the document showed them (`TableOfContents.Entries`): an entry's page number
+becomes a `PageRefField` to the bookmark its link names, and the DOCX writer writes the entries as the
+`TOC` field's result, as Word does. The other indexes (alphabetical, illustrations, tables, objects,
+user, bibliography) are read as their title and entries, with a warning; a section inside another
+section, a list or a cell is read in place. LibreOffice's style names become Word's when written to
+DOCX (`Text_20_body` is `BodyText` "Body Text", `Contents_20_1` is `TOC1`, `Heading_20_1` is
+`Heading1`), and a style of the document replaces the writer's built-in one of the same id. A list
+level past nine (LibreOffice writes ten) is left out. The writer
 puts the built-in properties (`Title`, `Subject`, `Author`, `Keywords`) of a `DocPropertyField` into
 the document information fields (`text:title`, …), which read back as `Field("TITLE")` and so on.
 Image graphic styles inherit wrapping and crop properties from their parent styles.

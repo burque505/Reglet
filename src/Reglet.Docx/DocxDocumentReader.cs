@@ -107,6 +107,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             HeadingStyles = ReadHeadingStyles(stylesPart),
             TableStyles = ReadTableStyles(stylesPart),
             ParagraphDefaults = paragraphDefaults,
+            DefaultParagraphStyleId = DefaultStyleId(stylesPart, "paragraph", paragraphLinks),
             ParagraphStyleFormats = paragraphStyles,
             ParagraphStyleFormatsWithDefaults = WithParagraphDefaults(paragraphDefaults, paragraphStyles),
             ParagraphRunFormats = paragraphRunFormats,
@@ -139,8 +140,10 @@ public sealed class DocxDocumentReader : IDocumentReader
             .ToList();
         return new PortableDocument(metadata, sections)
         {
-            Defaults = ReadDocumentDefaults(stylesPart),
-            Numbering = numbering.Values.ToList(),
+            Defaults = ReadDocumentDefaults(stylesPart) with { AddParagraphSpacing = AddsParagraphSpacing(ReadXml(zip, DocxConstants.SettingsPart)) },
+            // Level indents that are both the defaults are left unset in the model (null means the default; our
+            // writer always states them). The items were read against the levels as written (ItemStyle).
+            Numbering = numbering.Values.Select(WithoutDefaultIndents).ToList(),
             Styles = namedStyles,
             SourceStyles = namedStyles,
             CharacterStyles = namedCharacterStyles,
@@ -176,6 +179,12 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         /// <summary>The paragraph defaults (<c>w:docDefaults/w:pPrDefault</c>), the root of the inheritance.</summary>
         public XElement? ParagraphDefaults { get; init; }
+
+        /// <summary>
+        /// The id of the default paragraph style (<c>w:default="1"</c>, usually Normal): a paragraph without
+        /// <c>w:pStyle</c> has its formatting, as in Word.
+        /// </summary>
+        public string? DefaultParagraphStyleId { get; init; }
 
         /// <summary>The effective paragraph formatting per style id (own properties over the inherited ones).</summary>
         public IReadOnlyDictionary<string, XElement?> ParagraphStyleFormats { get; init; } =
@@ -214,6 +223,14 @@ public sealed class DocxDocumentReader : IDocumentReader
         /// <summary>The next model id for a tracked change (ADR-0027); every <c>w:ins</c>/<c>w:del</c> element is a change of its own.</summary>
         public int NextRevisionId { get; set; }
     }
+
+    /// <summary>
+    /// Whether the document's settings say the spaces between paragraphs add up (<c>w:doNotUseHTMLParagraphAutoSpacing</c>
+    /// in <c>w:compat</c>); without it Word uses the larger of the two.
+    /// </summary>
+    private static bool AddsParagraphSpacing(XElement? settings)
+        => settings?.Element(W + "compat")?.Element(W + "doNotUseHTMLParagraphAutoSpacing") is { } setting
+            && (string?)setting.Attribute(W + "val") is null or "1" or "true" or "on";
 
     /// <summary>
     /// The document-wide run defaults (<c>w:docDefaults/w:rPrDefault</c>): the root of the run
@@ -435,6 +452,26 @@ public sealed class DocxDocumentReader : IDocumentReader
                 Override(merged, own);
                 return merged;
             });
+    }
+
+    /// <summary>
+    /// The id of the default style of one kind (<c>w:default="1"</c>, ISO/IEC 29500-1 17.7.4.17), or null when the
+    /// document marks none or the marked style is not among <paramref name="links"/>. Several marked: the first one.
+    /// </summary>
+    private static string? DefaultStyleId(XElement? styles, string type, IReadOnlyDictionary<string, StyleLink> links)
+    {
+        foreach (var style in styles?.Elements(W + "style") ?? [])
+        {
+            if ((string?)style.Attribute(W + "type") == type
+                && (string?)style.Attribute(W + "default") is "1" or "true" or "on"
+                && (string?)style.Attribute(W + "styleId") is { Length: > 0 } id
+                && links.ContainsKey(id))
+            {
+                return id;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Linkage of a style: the parent style and its direct formatting.</summary>
@@ -919,7 +956,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         // Only the last element before the body's sectPr can be the closing paragraph; checking every child was quadratic.
         var closing = body.Elements().LastOrDefault(element => element.Name != W + "sectPr") is { } last && IsBodyClosingParagraph(last) ? last : null;
 
-        foreach (var child in body.Elements())
+        foreach (var child in WithTablesOfContents(body.Elements()))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -969,6 +1006,8 @@ public sealed class DocxDocumentReader : IDocumentReader
                 PageBorders = p.PageBorders,
                 HeaderDistance = p.HeaderDistance,
                 FooterDistance = p.FooterDistance,
+                PageNumberStart = p.PageNumberStart,
+                PageNumberFormat = p.PageNumberFormat,
             };
         }
 
@@ -1079,10 +1118,14 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
         else if (element.Name == W + "sdt" && element.Element(W + "sdtContent") is { } content)
         {
-            foreach (var child in content.Elements())
+            foreach (var child in WithTablesOfContents(content.Elements()))
             {
                 ParseBodyElement(child, blocks, numbering, resources, warnings);
             }
+        }
+        else if (element.Name == TocGroup)
+        {
+            ReadTableOfContents(element, blocks, numbering, resources, warnings);
         }
         else if (element.Name == W + "customXml")
         {
@@ -1091,6 +1134,171 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ParseBodyElement(child, blocks, numbering, resources, warnings);
             }
         }
+    }
+
+    /// <summary>The element that holds the paragraphs of a table of contents field (<see cref="WithTablesOfContents"/>).</summary>
+    private static readonly XName TocGroup = XName.Get("table-of-contents", "urn:reglet:docx-reader");
+
+    /// <summary>
+    /// The elements with the paragraphs of a <c>TOC</c> field that runs over several paragraphs (as Word writes one: it
+    /// begins in the first entry and ends in the last) held together in one <see cref="TocGroup"/> element, so they
+    /// become one <see cref="TableOfContents"/> with its entries. A field that ends in its own paragraph, or one with a
+    /// section break or something other than paragraphs inside, stays as it is.
+    /// </summary>
+    private static IEnumerable<XElement> WithTablesOfContents(IEnumerable<XElement> elements)
+    {
+        var list = elements.ToList();
+        var closes = TocCloses(list);
+        for (var index = 0; index < list.Count; index++)
+        {
+            if (closes[index] is var end and > 0)
+            {
+                yield return new XElement(TocGroup, list.Skip(index).Take(end - index + 1));
+                index = end;
+                continue;
+            }
+
+            yield return list[index];
+        }
+    }
+
+    /// <summary>
+    /// For each paragraph that opens a <c>TOC</c> field, the index of the paragraph that closes it (the first after it
+    /// where the fields begun since are all ended and one more), when that comes before a section break or anything
+    /// other than a paragraph; otherwise -1. One pass: each paragraph's field count is taken once, and the open TOC
+    /// fields wait in a heap by the depth that closes them (a file can hold many that never close).
+    /// </summary>
+    private static int[] TocCloses(List<XElement> list)
+    {
+        var closes = new int[list.Count];
+        Array.Fill(closes, -1);
+        var open = new PriorityQueue<int, long>(); // index, by the depth that closes it (deepest first)
+        long depth = 0; // fields begun less ended, over the paragraphs so far
+        for (var index = 0; index < list.Count; index++)
+        {
+            var element = list[index];
+            if (element.Name != W + "p" || element.Element(W + "pPr")?.Element(W + "sectPr") is not null)
+            {
+                open.Clear();
+                depth = 0;
+                continue;
+            }
+
+            depth += FieldDepthChange(element);
+            while (open.TryPeek(out var start, out var negativeClose) && depth <= -negativeClose)
+            {
+                open.Dequeue();
+                closes[start] = index;
+            }
+
+            if (OpenTocBegin(element) is not null)
+            {
+                // Closed where the depth after this paragraph falls by one.
+                open.Enqueue(index, -(depth - 1));
+            }
+        }
+
+        return closes;
+    }
+
+    /// <summary>
+    /// The run (a child of the paragraph) that begins a <c>TOC</c> field the paragraph leaves open, when that is the
+    /// only field it leaves open; otherwise null.
+    /// </summary>
+    private static XElement? OpenTocBegin(XElement paragraph)
+    {
+        var open = new List<(XElement Run, StringBuilder Code)>();
+        foreach (var node in paragraph.Descendants())
+        {
+            if (node.Name == W + "fldChar")
+            {
+                switch ((string?)node.Attribute(W + "fldCharType"))
+                {
+                    case "begin":
+                        open.Add((node.Parent!, new StringBuilder()));
+                        break;
+                    case "end" when open.Count > 0:
+                        open.RemoveAt(open.Count - 1);
+                        break;
+                }
+            }
+            else if (node.Name == W + "instrText" && open.Count > 0)
+            {
+                open[^1].Code.Append(node.Value);
+            }
+        }
+
+        return open.Count == 1 && open[0].Run.Parent == paragraph && open[0].Run.Name == W + "r"
+            && open[0].Code.ToString().TrimStart().StartsWith("TOC", StringComparison.OrdinalIgnoreCase)
+                ? open[0].Run
+                : null;
+    }
+
+    /// <summary>The fields a paragraph begins less the fields it ends.</summary>
+    private static int FieldDepthChange(XElement paragraph)
+        => paragraph.Descendants(W + "fldChar").Sum(node => (string?)node.Attribute(W + "fldCharType") switch
+        {
+            "begin" => 1,
+            "end" => -1,
+            _ => 0,
+        });
+
+    /// <summary>
+    /// A <c>TOC</c> field over several paragraphs: its entries as the document shows them, without the field's begin,
+    /// code and separator (first paragraph) and its end (last paragraph), each read as a paragraph.
+    /// </summary>
+    private static void ReadTableOfContents(
+        XElement group,
+        BlockCollector blocks,
+        IReadOnlyDictionary<string, NumberingDefinition> numbering,
+        DocxResources resources,
+        List<ReadWarning> warnings)
+    {
+        var paragraphs = group.Elements().Select(paragraph => new XElement(paragraph)).ToList();
+        var first = paragraphs[0];
+        var runs = first.Elements(W + "r").ToList();
+        var begin = runs.IndexOf(OpenTocBegin(first)!);
+        var separate = runs.FindIndex(begin, run => (string?)run.Element(W + "fldChar")?.Attribute(W + "fldCharType") == "separate");
+        var code = string.Concat(runs.Skip(begin).Take(separate < 0 ? runs.Count : separate - begin).Select(run => string.Concat(run.Elements(W + "instrText").Select(text => text.Value))));
+        var fieldRuns = separate < 0 ? runs.Skip(begin) : runs.Skip(begin).Take(separate - begin + 1);
+        foreach (var run in fieldRuns.ToList())
+        {
+            run.Remove();
+        }
+
+        // The field's end: the last end in the last paragraph.
+        paragraphs[^1].Descendants(W + "fldChar").LastOrDefault(node => (string?)node.Attribute(W + "fldCharType") == "end")?.Parent?.Remove();
+
+        var collected = new BlockCollector();
+        foreach (var paragraph in paragraphs)
+        {
+            ParseParagraph(paragraph, collected, numbering, resources, warnings);
+        }
+
+        var read = collected.ToList();
+        if (separate < 0 || read.Any(block => block is not Paragraph))
+        {
+            // Not entries a table of contents can hold (no result, or a list or heading inside): the paragraphs as
+            // they are, without the field.
+            foreach (var block in read)
+            {
+                blocks.Add(block);
+            }
+
+            return;
+        }
+
+        var entries = read.Cast<Paragraph>().Where(entry => entry.Inlines.Count > 0).ToList();
+        blocks.Add(new TableOfContents { MaxLevel = TocLevels(code), Entries = entries.Count > 0 ? entries : null });
+    }
+
+    /// <summary>The deepest level of a TOC field code's <c>\o "1-3"</c> switch (1–6), or 3.</summary>
+    private static int TocLevels(string code)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(code, @"\\o\s*""?\s*\d+\s*-\s*(\d+)");
+        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+            ? Math.Clamp(level, 1, 6)
+            : 3;
     }
 
     /// <summary>
@@ -1102,7 +1310,8 @@ public sealed class DocxDocumentReader : IDocumentReader
     private static void ParseParagraph(XElement p, BlockCollector blocks, IReadOnlyDictionary<string, NumberingDefinition> numbering, DocxResources resources, List<ReadWarning> warnings)
     {
         var pPr = p.Element(W + "pPr");
-        var styleName = pPr?.Element(W + "pStyle")?.Attribute(W + "val")?.Value;
+        // A paragraph without w:pStyle has the default paragraph style (usually Normal), as one that names it.
+        var styleName = pPr?.Element(W + "pStyle")?.Attribute(W + "val")?.Value ?? resources.DefaultParagraphStyleId;
         // The formatting of the referenced style counts for the paragraph; its own properties win.
         var effective = EffectiveParagraphProperties(pPr, styleName, resources);
         // ADR-0010: the run formatting of the paragraph style stays on the style, the runs carry
@@ -1137,9 +1346,10 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             var inlines = Merge(segments, warnings);
 
-            // A list item keeps the run formatting of its paragraph style; the list provides the
-            // indent, so the paragraph formatting of the style is not applied (unchanged).
-            var itemStyle = runFormat?.ApplyTo(ParagraphStyle.Default) ?? ParagraphStyle.Default;
+            // A list item keeps the formatting of its paragraph (style and own) with the run formatting of its style;
+            // its indent is the one Word lays it out with, stated against the level's (ItemStyle).
+            var itemStyle = ItemStyle(pPr, styleName, effective, list.Definition.Levels[Math.Min(list.Level, NumberingDefinition.MaxLevels - 1)], Math.Min(list.Level, NumberingDefinition.MaxLevels - 1), resources);
+            itemStyle = runFormat?.ApplyTo(itemStyle) ?? itemStyle;
             blocks.AddListItem(
                 list.Definition,
                 list.Level,
@@ -1153,6 +1363,18 @@ public sealed class DocxDocumentReader : IDocumentReader
         {
             var style = RunFormatOf(styleName, resources)?.ApplyTo(ReadParagraphStyle(effective))
                 ?? ReadParagraphStyle(effective);
+            if (styleName is not null && resources.HeadingStyles.ContainsKey(styleName))
+            {
+                // The document defines its heading style: what it leaves unset is off or zero, as in Word, not the
+                // writers' heading defaults (bold, space before, kept with the next paragraph).
+                style = style with
+                {
+                    Bold = style.Bold ?? false,
+                    SpaceBefore = style.SpaceBefore ?? Length.Zero,
+                    KeepWithNext = style.KeepWithNext ?? false,
+                };
+            }
+
             blocks.Add(new Heading((HeadingLevel)level, Merge(segments, warnings))
             {
                 Style = style with { StyleName = styleName },
@@ -1285,6 +1507,44 @@ public sealed class DocxDocumentReader : IDocumentReader
         var merged = new XElement(inherited);
         Override(merged, pPr);
         return merged;
+    }
+
+    /// <summary>
+    /// The paragraph formatting of a list item. Its indent is the one Word lays the paragraph out with: the paragraph's
+    /// own <c>w:ind</c> over the numbering level's over the paragraph style's, attribute by attribute (ISO/IEC 29500-1,
+    /// 17.9.23). The model states it against the level's indent (<see cref="ListIndents"/>): the left indent as what the
+    /// item adds to the level's, the first-line indent only when it differs from the level's. Spacing that the style's
+    /// <c>w:contextualSpacing</c> takes away between list paragraphs is left to the writers' list spacing; a zero stays.
+    /// </summary>
+    private static ParagraphStyle ItemStyle(XElement? pPr, string? styleName, XElement? effective, NumberingLevel level, int index, DocxResources resources)
+    {
+        var style = ReadParagraphStyle(effective);
+        var inherited = styleName is null
+            ? resources.ParagraphDefaults
+            : resources.ParagraphStyleFormatsWithDefaults.GetValueOrDefault(styleName) ?? resources.ParagraphDefaults;
+        var (styleLeft, styleFirst) = IndentOf(inherited?.Element(W + "ind"));
+        var (ownLeft, ownFirst) = IndentOf(pPr?.Element(W + "ind"));
+        var left = ownLeft ?? level.LeftIndent?.Points ?? styleLeft ?? 0;
+        var first = ownFirst ?? level.FirstLineIndent?.Points ?? styleFirst ?? 0;
+        var added = left - ListIndents.Left(level, index);
+        style = style with
+        {
+            LeftIndent = Math.Abs(added) < 0.01 ? null : Length.FromPoints(added),
+            FirstLineIndent = Math.Abs(first - ListIndents.FirstLine(level)) < 0.01 ? null : Length.FromPoints(first),
+        };
+
+        if (effective?.Element(W + "contextualSpacing") is { } contextual && IsOn(contextual))
+        {
+            // A zero stays: there is nothing for the contextual spacing to take away, and unset would let a writer
+            // put its default spacing there.
+            style = style with
+            {
+                SpaceBefore = style.SpaceBefore is { Points: 0 } ? style.SpaceBefore : null,
+                SpaceAfter = style.SpaceAfter is { Points: 0 } ? style.SpaceAfter : null,
+            };
+        }
+
+        return style;
     }
 
     /// <summary>The style formatting with the paragraph defaults merged under it, resolved once per style.</summary>
@@ -1582,7 +1842,12 @@ public sealed class DocxDocumentReader : IDocumentReader
                         if (!InMappedFieldResult)
                         {
                             // A general field keeps its code and its cached result.
-                            _segments[^1].Add(inline is Field field ? new Field(field.Instruction, LimitedResult(child.Value)) : inline);
+                            _segments[^1].Add(inline switch
+                            {
+                                Field field => new Field(field.Instruction, LimitedResult(child.Value)),
+                                PageRefField pageRef when child.Value.Length > 0 => new PageRefField(pageRef.BookmarkName) { Result = LimitedResult(child.Value) },
+                                _ => inline,
+                            });
                         }
                     }
                     else
@@ -1794,8 +2059,10 @@ public sealed class DocxDocumentReader : IDocumentReader
                     if (field.General && field.Location is var (segment, index)
                         && segment < _segments.Count && index < _segments[segment].Count)
                     {
-                        _segments[segment][index] = new Field(
-                            field.Instruction.ToString().Trim(), field.InResult ? field.Result.ToString() : null);
+                        var result = field.InResult ? field.Result.ToString() : null;
+                        _segments[segment][index] = _segments[segment][index] is PageRefField pageRef
+                            ? new PageRefField(pageRef.BookmarkName) { Result = string.IsNullOrEmpty(result) ? null : result }
+                            : new Field(field.Instruction.ToString().Trim(), result);
                     }
 
                     break;
@@ -1814,7 +2081,8 @@ public sealed class DocxDocumentReader : IDocumentReader
             if (FieldFor(instruction) is { } inline)
             {
                 field.Mapped = true;
-                field.General = inline is Field;
+                // (a page reference keeps its cached page number as well)
+                field.General = inline is Field or PageRefField;
                 // When called, the field itself is not yet in the result part (or already removed);
                 // InMappedFieldResult therefore only affects enclosing fields.
                 if (!InMappedFieldResult)
@@ -1951,7 +2219,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             {
                 "PAGE" => new PageNumberField(),
                 "NUMPAGES" => new PageCountField(),
-                "DATE" or "CREATEDATE" or "SAVEDATE" => new DateField(),
+                "DATE" or "CREATEDATE" or "SAVEDATE" => new DateField { Format = DatePictureOf(instruction!) },
                 "DOCPROPERTY" when FirstArgument(instruction!, parts) is { } property => new DocPropertyField(property),
                 "DOCVARIABLE" when FirstArgument(instruction!, parts) is { } variable => new DocVariableField(variable),
                 "PAGEREF" when Argument(parts, 1) is { } bookmark => new PageRefField(bookmark),
@@ -1977,6 +2245,16 @@ public sealed class DocxDocumentReader : IDocumentReader
 
             return builder.ToString();
         }
+
+        /// <summary>The date picture of a date field code (<c>\@ "M/d/yy"</c>), or null.</summary>
+        private static string? DatePictureOf(string instruction)
+            => DatePictureSwitchPattern.Match(instruction) is { Success: true } match
+                && (match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value) is { Length: > 0 and <= DatePicture.MaxLength } picture
+                    ? picture
+                    : null;
+
+        private static readonly System.Text.RegularExpressions.Regex DatePictureSwitchPattern =
+            new("""\\@\s*(?:"([^"]*)"|(\S+))""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         private static string? Argument(string[] parts, int index)
             => parts.Length > index ? parts[index].Trim('"') : null;
@@ -2886,12 +3164,13 @@ public sealed class DocxDocumentReader : IDocumentReader
             } };
         }
 
-        // The paragraph mark: only its font and size are modelled (they set the height of an empty paragraph).
+        // The paragraph mark: its font and size (they set the height of an empty paragraph) and its weight (a list's
+        // number has it) are modelled.
         if (pPr.Element(W + "rPr") is { } markProperties
             && ReadTextRun(string.Empty, markProperties) is { } mark
-            && (mark.FontFamily is not null || mark.FontSize is not null))
+            && (mark.FontFamily is not null || mark.FontSize is not null || mark.Bold is not null))
         {
-            style = style with { MarkFontFamily = mark.FontFamily, MarkFontSize = mark.FontSize };
+            style = style with { MarkFontFamily = mark.FontFamily, MarkFontSize = mark.FontSize, MarkBold = mark.Bold };
         }
 
         if (pPr.Element(W + "spacing") is { } spacing)
@@ -2949,6 +3228,24 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
 
         return style;
+    }
+
+    /// <summary>
+    /// The left indent and the first-line indent (negative: hanging) a <c>w:ind</c> sets, in points; null for one it
+    /// does not set. A hanging indent wins over a first-line one (ISO/IEC 29500-1, 17.3.1.12).
+    /// </summary>
+    private static (double? Left, double? FirstLine) IndentOf(XElement? ind)
+    {
+        if (ind is null)
+        {
+            return (null, null);
+        }
+
+        double? left = TryPoints((ind.Attribute(W + "left") ?? ind.Attribute(W + "start"))?.Value, out var leftPoints) ? leftPoints : null;
+        double? firstLine = TryPoints(ind.Attribute(W + "hanging")?.Value, out var hanging) ? -hanging
+            : TryPoints(ind.Attribute(W + "firstLine")?.Value, out var first) ? first
+            : null;
+        return (left, firstLine);
     }
 
     /// <summary>Convert twips (1/20 pt) to points; false on an invalid value.</summary>
@@ -3441,10 +3738,28 @@ public sealed class DocxDocumentReader : IDocumentReader
         // abstractNumId → levels. Every level has its own format, start value and formatting of
         // the number (AJ04); the nesting depth selects the level.
         var levelsByAbstractId = new Dictionary<string, IReadOnlyList<NumberingLevel>>(StringComparer.Ordinal);
+
+        // A definition that only names a numbering style (w:numStyleLink, as a list of a "list style" is written) has the
+        // levels of the definition that defines that style (w:styleLink).
+        var styleDefinitions = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (var entry in numbering.Elements(W + "abstractNum"))
         {
+            if ((string?)entry.Element(W + "styleLink")?.Attribute(W + "val") is { Length: > 0 } styleName && entry.Elements(W + "lvl").Any())
+            {
+                styleDefinitions.TryAdd(styleName, entry);
+            }
+        }
+
+        foreach (var entry in numbering.Elements(W + "abstractNum"))
+        {
+            var source = !entry.Elements(W + "lvl").Any()
+                && (string?)entry.Element(W + "numStyleLink")?.Attribute(W + "val") is { Length: > 0 } linked
+                && styleDefinitions.TryGetValue(linked, out var definition)
+                    ? definition
+                    : entry;
+
             // Word uses nine levels; a malformed definition with more keeps the first nine.
-            var levels = entry.Elements(W + "lvl").Take(NumberingDefinition.MaxLevels).Select(ReadNumberingLevel).ToList();
+            var levels = source.Elements(W + "lvl").Take(NumberingDefinition.MaxLevels).Select(ReadNumberingLevel).ToList();
             if (levels.Count == 0)
             {
                 levels.Add(new NumberingLevel());
@@ -3525,17 +3840,43 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         // AJ04: the color and the weight of the number (the run properties of the level).
         var levelProperties = level.Element(W + "rPr");
+        var index = int.TryParse(level.Attribute(W + "ilvl")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ilvl)
+            ? Math.Clamp(ilvl, 0, NumberingDefinition.MaxLevels - 1)
+            : 0;
+        var text = level.Element(W + "lvlText")?.Attribute(W + "val")?.Value;
+        var fonts = levelProperties?.Element(W + "rFonts");
+        var (left, firstLine) = IndentOf(level.Element(W + "pPr")?.Element(W + "ind"));
+
+        // Word 6's numbering (w:legacy, kept by documents made from old ones): with a legacyIndent the text starts at
+        // the paragraph's indent as after a tab; without one it follows the number after legacySpace, with no tab, as
+        // Word lays it out (though its ListLevel.TrailingCharacter reports a tab). Word
+        // takes the indents from the paragraph and its style, not from legacyIndent.
+        var suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
+        {
+            "space" => ListSuffix.Space,
+            "nothing" => ListSuffix.Nothing,
+            _ => ListSuffix.Tab,
+        };
+        if (level.Element(W + "legacy") is { } legacy && legacy.Attribute(W + "legacy")?.Value is "1" or "true" or "on")
+        {
+            TryPoints(legacy.Attribute(W + "legacyIndent")?.Value, out var legacyIndent);
+            TryPoints(legacy.Attribute(W + "legacySpace")?.Value, out var legacySpace);
+            suffix = legacyIndent > 0 ? ListSuffix.Tab : legacySpace > 0 ? ListSuffix.Space : ListSuffix.Nothing;
+        }
+
         return new NumberingLevel
         {
+            LeftIndent = left is { } leftPoints ? Length.FromPoints(leftPoints) : null,
+            FirstLineIndent = firstLine is { } firstPoints ? Length.FromPoints(firstPoints) : null,
+            // The marker's text: Word's lvlText is the model's pattern ("%1.%2", "Section %1.%2"); a bullet becomes Unicode.
+            Label = isBullet
+                ? ListNumbers.BulletOrNull(text, (fonts?.Attribute(W + "ascii") ?? fonts?.Attribute(W + "hAnsi"))?.Value, index)
+                : ListNumbers.PatternOrNull(text, index),
+            LegalNumbering = !isBullet && level.Element(W + "isLgl") is { } legal && IsOn(legal),
             Kind = isBullet ? ListKind.Bullet : ListKind.Number,
             Format = isBullet ? ListNumberFormat.Decimal : NumberFormatOf(numberFormat),
             Start = NumberOf(level.Element(W + "start")),
-            Suffix = level.Element(W + "suff")?.Attribute(W + "val")?.Value switch
-            {
-                "space" => ListSuffix.Space,
-                "nothing" => ListSuffix.Nothing,
-                _ => ListSuffix.Tab,
-            },
+            Suffix = suffix,
             NumberColor = ParseHexColor(levelProperties?.Element(W + "color")?.Attribute(W + "val")?.Value),
             NumberBold = levelProperties?.Element(W + "b") is not null && IsOn(levelProperties.Element(W + "b")),
         };
@@ -3589,6 +3930,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         "lowerRoman" => ListNumberFormat.LowerRoman,
         "upperLetter" => ListNumberFormat.UpperLetter,
         "lowerLetter" => ListNumberFormat.LowerLetter,
+        "decimalZero" => ListNumberFormat.DecimalZero,
         _ => ListNumberFormat.Decimal,
     };
 
@@ -3628,8 +3970,40 @@ public sealed class DocxDocumentReader : IDocumentReader
             ReadStartType(sectPr),
             ReadPageBorders(sectPr),
             BandDistance(pgMar, "header"),
-            BandDistance(pgMar, "footer"));
+            BandDistance(pgMar, "footer"),
+            PageNumberStartOf(sectPr),
+            PageNumberFormatOf(sectPr));
     }
+
+    /// <summary>A numbering definition whose levels state the default indents (36 pt a level, hanging 18 pt) as unset.</summary>
+    private static NumberingDefinition WithoutDefaultIndents(NumberingDefinition definition)
+    {
+        var levels = definition.Levels
+            .Select((level, index) => ListIndents.AreDefault(level.LeftIndent?.Points, level.FirstLineIndent?.Points, index)
+                ? level with { LeftIndent = null, FirstLineIndent = null }
+                : level)
+            .ToList();
+        return levels.SequenceEqual(definition.Levels) ? definition : new NumberingDefinition(definition.Name, levels);
+    }
+
+    /// <summary>The first page number of a section (<c>w:pgNumType w:start</c>); null continues the numbering.</summary>
+    private static int? PageNumberStartOf(XElement sectPr)
+        => sectPr.Element(W + "pgNumType")?.Attribute(W + "start")?.Value is { } value
+            && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var start)
+                ? start
+                : null;
+
+    /// <summary>How a section shows its page numbers (<c>w:pgNumType w:fmt</c>); null for Arabic numerals or a format the model lacks.</summary>
+    private static ListNumberFormat? PageNumberFormatOf(XElement sectPr)
+        => sectPr.Element(W + "pgNumType")?.Attribute(W + "fmt")?.Value switch
+        {
+            "lowerRoman" => ListNumberFormat.LowerRoman,
+            "upperRoman" => ListNumberFormat.UpperRoman,
+            "lowerLetter" => ListNumberFormat.LowerLetter,
+            "upperLetter" => ListNumberFormat.UpperLetter,
+            "decimalZero" => ListNumberFormat.DecimalZero,
+            _ => null,
+        };
 
     /// <summary>The header or footer distance of <c>w:pgMar</c>; null for a missing value or Word's default 0.5 in.</summary>
     private static Length? BandDistance(XElement? pgMar, string name)
@@ -3770,5 +4144,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         SectionStartType StartType,
         PageBorders? PageBorders = null,
         Length? HeaderDistance = null,
-        Length? FooterDistance = null);
+        Length? FooterDistance = null,
+        int? PageNumberStart = null,
+        ListNumberFormat? PageNumberFormat = null);
 }

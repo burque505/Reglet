@@ -43,6 +43,8 @@ internal sealed class RtfReader
     private int _blue;
     private bool _colorSet;
     private readonly Dictionary<int, (string Name, int Outline)> _styles = [];
+    // The formatting a paragraph style of the style sheet gives (Word writes each style's whole formatting there).
+    private readonly Dictionary<int, (ParaFormat Para, CharFormat Char)> _styleFormats = [];
     private int _styleNumber;
     private bool _styleIsParagraph;
     private readonly Dictionary<int, ListEntry> _lists = [];
@@ -58,6 +60,7 @@ internal sealed class RtfReader
     private int _defaultSize = RtfDefaultSize;
     private int _language;
     private bool _facing;
+    private bool _htmlAutoSpacing;
 
     // Document properties.
     private readonly Dictionary<string, string> _info = new(StringComparer.Ordinal);
@@ -74,6 +77,10 @@ internal sealed class RtfReader
     private readonly Dictionary<string, HeaderFooter?> _bands = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HeaderFooter?> _inherited = new(StringComparer.Ordinal);
     private Context _body = new(ContextKind.Body);
+
+    // A table of contents whose field closed inside its last entry: the entry's paragraph ends it (context, paragraphs
+    // including that one, field code).
+    private (Context Context, int Paragraphs, string Instruction)? _openContents;
 
     // Tables: the row being defined and the last definition of each depth.
     private RowDefinition? _row;
@@ -512,6 +519,7 @@ internal sealed class RtfReader
                 if (_styleIsParagraph && name.Length > 0)
                 {
                     _styles[_styleNumber] = (name, closing.Para.Outline);
+                    _styleFormats[_styleNumber] = (closing.Para, closing.Char);
                 }
 
                 break;
@@ -543,6 +551,7 @@ internal sealed class RtfReader
             case Destination.ListLevel when _list is not null && _level is not null:
                 _level.Bold = closing.Char.Bold;
                 _level.Color = closing.Char.Color;
+                _level.Font = closing.Char.Font;
                 _list.Levels.Add(_level);
                 _level = null;
                 break;
@@ -661,6 +670,20 @@ internal sealed class RtfReader
             return;
         }
 
+        // A list level's indents and Word 6's numbering (\levelold: with a \levelindent the text starts at the
+        // paragraph's indent as after a tab, with none it follows the number after \levelspace).
+        if (_state.Destination == Destination.ListLevel && _level is not null)
+        {
+            switch (word)
+            {
+                case "li" or "lin": _level.Left = value; return;
+                case "fi": _level.First = value; return;
+                case "levelold": _level.Old = on; return;
+                case "levelindent": _level.OldIndent = value; return;
+                case "levelspace": _level.OldSpace = value; return;
+            }
+        }
+
         if (word is "up" or "dn" && parameter is null)
         {
             value = 6;
@@ -763,6 +786,9 @@ internal sealed class RtfReader
                 break;
             case "levelfollow" when _level is not null:
                 _level.Follow = value;
+                break;
+            case "levellegal" when _level is not null:
+                _level.Legal = value != 0;
                 break;
             case "pnlvlblt": _oldList = _oldList with { Active = true, Bullet = true }; break;
             case "pnlvlbody": _oldList = _oldList with { Active = true, Bullet = false }; break;
@@ -987,6 +1013,9 @@ internal sealed class RtfReader
                 return true;
             case "facingp":
                 _facing = true;
+                return true;
+            case "htmautsp":
+                _htmlAutoSpacing = true;
                 return true;
             case "paperw": _document = _document with { Width = value }; _section = _section with { Width = value }; return true;
             case "paperh": _document = _document with { Height = value }; _section = _section with { Height = value }; return true;
@@ -1244,6 +1273,11 @@ internal sealed class RtfReader
             case "lndscpsxn": _section = _section with { Landscape = true }; return true;
             case "pgnrestart": _section = _section with { PageRestart = true }; return true;
             case "pgnstarts": _section = _section with { PageStart = value }; return true;
+            case "pgndec": _section = _section with { PageFormat = null }; return true;
+            case "pgnlcrm": _section = _section with { PageFormat = ListNumberFormat.LowerRoman }; return true;
+            case "pgnucrm": _section = _section with { PageFormat = ListNumberFormat.UpperRoman }; return true;
+            case "pgnlcltr": _section = _section with { PageFormat = ListNumberFormat.LowerLetter }; return true;
+            case "pgnucltr": _section = _section with { PageFormat = ListNumberFormat.UpperLetter }; return true;
             case "cols": _section = _section with { Columns = value }; return true;
             case "linemod": _section = _section with { LineCountBy = value }; return true;
             case "linex": _section = _section with { LineDistance = value }; return true;
@@ -1405,13 +1439,45 @@ internal sealed class RtfReader
         return output.ToString();
     }
 
-    private TextRun MakeRun(string text, CharFormat format)
+    private TextRun MakeRun(string text, CharFormat format, bool relative = true)
     {
         var font = format.Font < 0 ? _defaultFont : format.Font;
         var family = _fonts.TryGetValue(font, out var entry) ? entry.Name : null;
         var defaultFamily = _fonts.TryGetValue(_defaultFont, out var standard) ? standard.Name : null;
         var size = format.Size == 0 ? _defaultSize : format.Size;
         var color = ColorAt(format.Color);
+
+        // In a paragraph of a named style, the run carries only what differs from the style's own run formatting, and
+        // that even where it is the default (not bold in a bold heading), so the text is not given the style's.
+        if (relative && _state?.Destination != Destination.StyleSheet && StyleFormatOf(_state?.Para.Style ?? 0) is { Char: var basis })
+        {
+            var basisFont = basis.Font < 0 ? _defaultFont : basis.Font;
+            var basisSize = basis.Size == 0 ? _defaultSize : basis.Size;
+            return new TextRun(text)
+            {
+                Bold = format.Bold == basis.Bold ? null : format.Bold,
+                Italic = format.Italic == basis.Italic ? null : format.Italic,
+                UnderlineStyle = format.Underline == basis.Underline ? null : format.Underline,
+                UnderlineColor = format.Underline != TextUnderlineStyle.None ? ColorAt(format.UnderlineColor) : null,
+                Strikethrough = format.Strike == basis.Strike ? null : format.Strike,
+                Baseline = format.Baseline != TextBaseline.Normal ? format.Baseline : null,
+                AllCaps = format.Caps == basis.Caps ? null : format.Caps,
+                SmallCaps = format.SmallCaps == basis.SmallCaps ? null : format.SmallCaps,
+                Hidden = format.Hidden == basis.Hidden ? null : format.Hidden,
+                Effects = format.Effects != TextEffects.None ? format.Effects : null,
+                Color = format.Color == basis.Color ? null : color ?? Color.Black,
+                Background = ColorAt(format.Background),
+                Highlight = ColorAt(format.Highlight),
+                FontFamily = font == basisFont ? null : family,
+                FontSize = size == basisSize ? null : Length.FromPoints(size / 2.0),
+                CharacterSpacing = format.Spacing == basis.Spacing ? null : Twips(format.Spacing),
+                HorizontalScaling = format.Scale != 0 ? format.Scale : null,
+                Position = format.Position != 0 ? Length.FromPoints(format.Position / 2.0) : null,
+                Kerning = format.Kerning > 0 ? Length.FromPoints(format.Kerning / 2.0) : null,
+                Border = format.Border is { Style: not BorderStyle.None } relativeBorder ? BorderOf(relativeBorder) : null,
+            };
+        }
+
         return new TextRun(text)
         {
             Bold = format.Bold ? true : null,
@@ -1463,6 +1529,29 @@ internal sealed class RtfReader
 
     private void EndParagraph(int? depth = null)
     {
+        EndParagraphCore(depth);
+        if (_openContents is { } contents && contents.Context == _state.Context)
+        {
+            _openContents = null;
+            GroupContents(contents.Context, contents.Paragraphs, contents.Instruction);
+        }
+    }
+
+    /// <summary>The last paragraphs, a TOC field's result, become a table of contents with them as its entries.</summary>
+    private void GroupContents(Context context, int paragraphs, string instruction)
+    {
+        if (context.Tables.Count > 0 || !context.Blocks.TryGroupParagraphs(paragraphs, entries =>
+        {
+            var kept = entries.Where(entry => entry.Inlines.Count > 0).ToList();
+            return new TableOfContents { MaxLevel = TocLevels(instruction), Entries = kept.Count > 0 ? kept : null };
+        }))
+        {
+            Warn("RTF: a table of contents is read as the text of its entries.");
+        }
+    }
+
+    private void EndParagraphCore(int? depth = null)
+    {
         var context = _state.Context;
         FlushRun(context);
         CloseRevision(context);
@@ -1474,10 +1563,11 @@ internal sealed class RtfReader
         var format = _state.Para;
         var level = depth ?? (format.InTable ? Math.Clamp(format.Depth == 0 ? 1 : format.Depth, 1, MaxTableDepth) : 0);
         var target = Align(context, level);
-        var style = Style(format);
+        var style = NamedStyle(format);
         if (format.List > 0 && Definition(format.List) is { } definition)
         {
-            target.AddListItem(definition, format.Level, new ListItem(new Paragraph(inlines) { Style = ItemStyle(style) }));
+            var index = Math.Clamp(format.Level, 0, NumberingDefinition.MaxLevels - 1);
+            target.AddListItem(definition, format.Level, new ListItem(new Paragraph(inlines) { Style = ItemStyle(style, format, definition.Levels[index], index) }));
             context.ListIndent = (format.Left, level);
             return;
         }
@@ -1491,6 +1581,8 @@ internal sealed class RtfReader
 
         if (inlines.Count > 0 && HeadingOf(format) is { } heading)
         {
+            // The paragraph keeps the style it names, as the DOCX reader does: its runs state only what differs from that
+            // style, so a custom heading style (an outline level on "Chapter Title") keeps its formatting.
             target.Add(new Heading((HeadingLevel)heading, inlines) { Style = style });
             context.ListIndent = null;
             return;
@@ -1515,6 +1607,132 @@ internal sealed class RtfReader
     }
 
     private static ParagraphStyle ItemStyle(ParagraphStyle style) => style with { LeftIndent = null, FirstLineIndent = null };
+
+    /// <summary>
+    /// A numbered paragraph's style: its indent (RTF states the whole of it on the paragraph, \li and \fi) as the model
+    /// keeps it, the left indent as what it adds to the level's and the first-line indent where it differs from the
+    /// level's (<see cref="ListIndents"/>).
+    /// </summary>
+    private static ParagraphStyle ItemStyle(ParagraphStyle style, ParaFormat format, NumberingLevel level, int index)
+    {
+        var added = (format.Left / 20.0) - ListIndents.Left(level, index);
+        var first = format.First / 20.0;
+        return style with
+        {
+            LeftIndent = Math.Abs(added) < 0.01 ? null : Length.FromPoints(added),
+            FirstLineIndent = Math.Abs(first - ListIndents.FirstLine(level)) < 0.01 ? null : Length.FromPoints(first),
+        };
+    }
+
+    /// <summary>
+    /// The style id a paragraph style of the style sheet takes in the model, as Word gives one: "heading 1" to "heading 6"
+    /// are the heading styles; any other name keeps its letters and digits ("Body Text 2" is BodyText2). Null for Normal
+    /// (\s0, or a style named so), for a number the style sheet does not have, and for a name with no letter or digit.
+    /// </summary>
+    private string? StyleIdOf(int number)
+    {
+        if (!_styles.TryGetValue(number, out var entry) || number == 0)
+        {
+            return null;
+        }
+
+        if (HeadingNumber(entry.Name) is { } level)
+        {
+            return Heading.StyleNameFor((HeadingLevel)level);
+        }
+
+        var id = new StringBuilder(entry.Name.Length);
+        foreach (var character in entry.Name)
+        {
+            if (char.IsLetterOrDigit(character))
+            {
+                id.Append(character);
+            }
+        }
+
+        return id.Length == 0 || id.ToString() == "Normal" ? null : id.ToString();
+    }
+
+    private static int? HeadingNumber(string name)
+        => name.StartsWith("heading ", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(name.AsSpan(8), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 6
+            ? number
+            : null;
+
+    /// <summary>The formatting of the paragraph style `number` names, when it is one the model names (see StyleIdOf).</summary>
+    private (ParaFormat Para, CharFormat Char)? StyleFormatOf(int number)
+        => StyleIdOf(number) is not null && _styleFormats.TryGetValue(number, out var formats) ? formats : null;
+
+    /// <summary>
+    /// A paragraph's style: the paragraph style of the style sheet it names, and as its own formatting only what differs
+    /// from that style. A value that differs is written even where it is the default (left alignment, no indent), so it is
+    /// not taken from the style.
+    /// </summary>
+    private ParagraphStyle NamedStyle(ParaFormat format)
+    {
+        var style = Style(format);
+        if (StyleFormatOf(format.Style) is not { Para: var basis })
+        {
+            return style;
+        }
+
+        return style with
+        {
+            StyleName = StyleIdOf(format.Style),
+            Alignment = format.Alignment == basis.Alignment ? null : format.Alignment,
+            LeftIndent = format.Left == basis.Left ? null : Twips(format.Left),
+            RightIndent = format.Right == basis.Right ? null : Twips(format.Right),
+            FirstLineIndent = format.First == basis.First ? null : Twips(format.First),
+            SpaceBefore = format.Before == basis.Before ? null : Twips(Math.Max(0, format.Before)),
+            SpaceAfter = format.After == basis.After ? null : Twips(Math.Max(0, format.After)),
+            LineSpacing = format.Line == basis.Line && format.LineMultiple == basis.LineMultiple ? null : style.LineSpacing ?? LineSpacing.Multiple(1),
+            KeepWithNext = format.KeepNext == basis.KeepNext ? null : format.KeepNext,
+            KeepTogether = format.Keep == basis.Keep ? null : format.Keep,
+            PageBreakBefore = format.PageBreakBefore == basis.PageBreakBefore ? null : format.PageBreakBefore,
+            WidowControl = format.Widows == basis.Widows ? null : style.WidowControl,
+            TabStops = SameTabs(format.Tabs, basis.Tabs) ? null : format.Tabs,
+            Borders = format.Top == basis.Top && format.LeftBorder == basis.LeftBorder && format.Bottom == basis.Bottom && format.RightBorder == basis.RightBorder
+                ? null : style.Borders,
+            Background = format.Background == basis.Background ? null : ColorAt(format.Background),
+            RightToLeft = format.RightToLeft == basis.RightToLeft ? null : format.RightToLeft,
+        };
+    }
+
+    private static bool SameTabs(IReadOnlyList<TabStop>? a, IReadOnlyList<TabStop>? b)
+        => (a is null || a.Count == 0) ? (b is null || b.Count == 0) : b is not null && a.SequenceEqual(b);
+
+    /// <summary>The paragraph styles of the style sheet the model names, each with its whole formatting (Normal stays the default).</summary>
+    private List<ParagraphStyle> StyleSheetStyles()
+    {
+        var styles = new List<ParagraphStyle>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var number in _styles.Keys.Order())
+        {
+            if (StyleIdOf(number) is not { } id || !ids.Add(id) || !_styleFormats.TryGetValue(number, out var formats))
+            {
+                continue;
+            }
+
+            var run = MakeRun(string.Empty, formats.Char, relative: false);
+            styles.Add(Style(formats.Para with { Style = 0 }) with
+            {
+                StyleName = id,
+                Bold = run.Bold,
+                Italic = run.Italic,
+                UnderlineStyle = run.UnderlineStyle,
+                Strikethrough = run.Strikethrough,
+                AllCaps = run.AllCaps,
+                SmallCaps = run.SmallCaps,
+                Hidden = run.Hidden,
+                TextColor = run.Color,
+                FontFamily = run.FontFamily,
+                FontSize = run.FontSize,
+                CharacterSpacing = run.CharacterSpacing,
+            });
+        }
+
+        return styles;
+    }
 
     private int? HeadingOf(ParaFormat format)
     {
@@ -1586,16 +1804,21 @@ internal sealed class RtfReader
             return null;
         }
 
-        var words = FieldWords(field.Instruction);
+        return new TableOfContents { MaxLevel = TocLevels(field.Instruction) };
+    }
+
+    /// <summary>The deepest level of a TOC field code's <c>\o "1-3"</c> switch (1–6), or 3.</summary>
+    private static int TocLevels(string instruction)
+    {
+        var words = FieldWords(instruction);
         var index = words.FindIndex(word => word == "\\o");
-        var maxLevel = 3;
         if (index >= 0 && index + 1 < words.Count && words[index + 1].Split('-') is [_, var last]
             && int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
         {
-            maxLevel = Math.Clamp(parsed, 1, 6);
+            return Math.Clamp(parsed, 1, 6);
         }
 
-        return new TableOfContents { MaxLevel = maxLevel };
+        return 3;
     }
 
     private void Break(Block block)
@@ -1652,9 +1875,10 @@ internal sealed class RtfReader
             return definition;
         }
 
-        var levels = entry.Levels.Take(NumberingDefinition.MaxLevels).Select(level =>
+        var levels = entry.Levels.Take(NumberingDefinition.MaxLevels).Select((level, index) =>
         {
             var bullet = level.Format is 23 or 255 || !level.Text.Any(character => character < '\u0009');
+            var text = LevelText(level.Text);
             return new NumberingLevel
             {
                 Kind = bullet ? ListKind.Bullet : ListKind.Number,
@@ -1664,15 +1888,25 @@ internal sealed class RtfReader
                     2 => ListNumberFormat.LowerRoman,
                     3 => ListNumberFormat.UpperLetter,
                     4 => ListNumberFormat.LowerLetter,
+                    22 => ListNumberFormat.DecimalZero,
                     _ => ListNumberFormat.Decimal,
                 },
+                // \leveltext: the marker's text, its numbers as \'00 to \'08 (the model's %1 to %9); a bullet in its font.
+                Label = bullet
+                    ? ListNumbers.BulletOrNull(text, _fonts.TryGetValue(level.Font < 0 ? _defaultFont : level.Font, out var font) ? font.Name : null, index)
+                    : ListNumbers.PatternOrNull(text, index),
+                LegalNumbering = !bullet && level.Legal,
                 Start = Math.Max(1, level.Start),
-                Suffix = level.Follow switch
-                {
-                    1 => ListSuffix.Space,
-                    2 => ListSuffix.Nothing,
-                    _ => ListSuffix.Tab,
-                },
+                Suffix = level.Old
+                    ? level.OldIndent > 0 ? ListSuffix.Tab : level.OldSpace > 0 ? ListSuffix.Space : ListSuffix.Nothing
+                    : level.Follow switch
+                    {
+                        1 => ListSuffix.Space,
+                        2 => ListSuffix.Nothing,
+                        _ => ListSuffix.Tab,
+                    },
+                LeftIndent = level.Left is { } left ? Twips(left) : null,
+                FirstLineIndent = level.First is { } first ? Twips(first) : null,
                 NumberBold = level.Bold,
                 NumberColor = ColorAt(level.Color),
             };
@@ -1683,6 +1917,34 @@ internal sealed class RtfReader
         }
 
         return _definitions[name] = new NumberingDefinition(name, levels);
+    }
+
+    /// <summary>
+    /// the marker text of a \leveltext as the model writes it: the first character is the length, then the text in
+    /// which the characters 0 to 8 stand for the numbers of levels 1 to 9 (%1 to %9); the closing ; is not part of it.
+    /// </summary>
+    private static string LevelText(string text)
+    {
+        if (text.Length < 2)
+        {
+            return string.Empty;
+        }
+
+        var length = Math.Min(text[0], text.Length - 1);
+        var pattern = new StringBuilder(length + 4);
+        foreach (var character in text.AsSpan(1, length))
+        {
+            if (character < '\u0009')
+            {
+                pattern.Append('%').Append((char)('1' + character));
+            }
+            else
+            {
+                pattern.Append(character);
+            }
+        }
+
+        return pattern.ToString();
     }
 
     private NumberingDefinition OldListDefinition()
@@ -1898,10 +2160,23 @@ internal sealed class RtfReader
         var instruction = field.Instruction.ToString().Trim();
         if (context.Paragraphs != field.Paragraphs || field.Start > context.Inlines.Count)
         {
-            // A result over several paragraphs (a table of contents with its entries) stays as its text.
+            // A result over several paragraphs: a table of contents holds them as its entries (as Word writes one, the
+            // field closes in the last entry, which its paragraph mark ends); any other field stays as its text.
             if (instruction.StartsWith("TOC", StringComparison.OrdinalIgnoreCase))
             {
-                Warn("RTF: a table of contents is read as the text of its entries.");
+                var ended = context.Paragraphs - field.Paragraphs;
+                if (context.Kind != ContextKind.Body || context.Tables.Count > 0)
+                {
+                    Warn("RTF: a table of contents is read as the text of its entries.");
+                }
+                else if (context.Inlines.Count > 0)
+                {
+                    _openContents = (context, ended + 1, instruction);
+                }
+                else
+                {
+                    GroupContents(context, ended, instruction);
+                }
             }
 
             return;
@@ -1970,7 +2245,7 @@ internal sealed class RtfReader
                     // As the DOCX reader: the date of the reading; a picture switch keeps the field with its result.
                     return [new DateField()];
                 case "PAGEREF" when words.Count > 1:
-                    return [new PageRefField(words[1])];
+                    return [new PageRefField(words[1]) { Result = text.Length > 0 ? text : null }];
                 case "DOCPROPERTY" when words.Count > 1:
                     return [new DocPropertyField(words[1])];
                 case "DOCVARIABLE" when words.Count > 1:
@@ -2250,6 +2525,7 @@ internal sealed class RtfReader
             FooterDistance = setup.FooterDistance > 0 ? Twips(setup.FooterDistance) : null,
             StartType = setup.Start,
             PageNumberStart = setup.PageRestart ? Math.Max(1, setup.PageStart) : null,
+            PageNumberFormat = setup.PageFormat,
             TextColumns = setup.Columns > 1 ? Math.Min(setup.Columns, 12) : null,
             LineNumbering = setup.LineCountBy > 0
                 ? new LineNumbering
@@ -2300,7 +2576,8 @@ internal sealed class RtfReader
             Variables = _variables.Count > 0 ? _variables : null,
         };
 
-        var defaults = new DocumentDefaults { FontSize = Length.FromPoints(_defaultSize / 2.0) };
+        // Without \htmautsp Word adds the space after a paragraph and the space before the next.
+        var defaults = new DocumentDefaults { FontSize = Length.FromPoints(_defaultSize / 2.0), AddParagraphSpacing = !_htmlAutoSpacing };
         if (_fonts.TryGetValue(_defaultFont, out var font) && font.Name.Length > 0)
         {
             defaults = defaults with { FontFamily = font.Name };
@@ -2309,6 +2586,7 @@ internal sealed class RtfReader
         var document = new PortableDocument(metadata, _sections)
         {
             Defaults = defaults,
+            Styles = StyleSheetStyles(),
             Numbering = [.. _definitions.Values],
         };
         return new ReadResult(document, _warnings);
@@ -2535,6 +2813,9 @@ internal sealed class RtfReader
         LineNumberRestart LineRestart,
         bool TitlePage)
     {
+        /// <summary>How the page numbers are shown (<c>\pgnlcrm</c> …); null for Arabic numerals.</summary>
+        public ListNumberFormat? PageFormat { get; init; }
+
         /// <summary>The page RTF assumes when the file names none: Letter with Word's margins.</summary>
         public static PageSetup Default { get; } = new() { Width = 12240, Height = 15840, Left = 1800, Right = 1800, Top = 1440, Bottom = 1440, LineRestart = LineNumberRestart.NewPage };
     }
@@ -2651,6 +2932,23 @@ internal sealed class RtfReader
         public bool Bold { get; set; }
 
         public int Color { get; set; }
+
+        public int Font { get; set; } = -1;
+
+        public bool Legal { get; set; }
+
+        /// <summary>\li of the level in twips; null when it has none.</summary>
+        public int? Left { get; set; }
+
+        /// <summary>\fi of the level in twips; null when it has none.</summary>
+        public int? First { get; set; }
+
+        /// <summary>\levelold: Word 6's numbering, laid out by <see cref="OldIndent"/> and <see cref="OldSpace"/>.</summary>
+        public bool Old { get; set; }
+
+        public int OldIndent { get; set; }
+
+        public int OldSpace { get; set; }
     }
 
     private sealed class RowDefinition

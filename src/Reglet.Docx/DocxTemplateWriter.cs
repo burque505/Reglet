@@ -42,6 +42,7 @@ internal static class DocxTemplateWriter
     {
         try
         {
+            using var styleNames = DocxStyleNames.For(document);
             BuildCore(document, template, output, options, handler, cancellationToken);
         }
         catch (InvalidDataException exception)
