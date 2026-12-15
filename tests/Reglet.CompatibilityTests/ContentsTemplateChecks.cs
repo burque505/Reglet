@@ -24,6 +24,8 @@ internal static class ContentsTemplateChecks
             KeepsThePageNumbering();
             HeadingsAreAsTheirStyleSays();
             EntriesKeepTheLevelsHangingAndTheirSpacing();
+            OdtCopiesAreAsWordLaysThemOut();
+            OdtContentsKeepTheDocumentsEntryStyles();
             Console.WriteLine("Contents template copies: all checks passed.");
             return 0;
         }
@@ -90,6 +92,104 @@ internal static class ContentsTemplateChecks
         var paragraph = ListIndentChecks.ParagraphOf(rtf, "INTRODUCTION");
         Require(paragraph.Contains(@"\li720\fi-360\sa0", StringComparison.Ordinal), "RTF: the entry's indents and spacing: " + paragraph);
         Require(rtf.Contains(@"\noindnmbrts", StringComparison.Ordinal), "RTF: the number's tab goes to the hanging indent");
+    }
+
+    /// <summary>
+    /// An ODT copy as LibreOffice lays out the DOCX: the dotted leader drawn (<c>style:leader-style</c>, not only its
+    /// text), the entries' indents restated beside their tab stops (ODF counts a tab stop from the indent), entries
+    /// alike sharing one style although each has its own tab stop list, the numbers in the paragraph mark's font
+    /// (<c>loext:marker-style-name</c> with settings LibreOffice applies only under a declared <c>ooo</c> prefix), the
+    /// page numbers in the section's format and the footer in its paragraph's font (declared in styles.xml).
+    /// </summary>
+    private static void OdtCopiesAreAsWordLaysThemOut()
+    {
+        const string Entry = "<w:p><w:pPr><w:pStyle w:val='ListParagraph'/><w:numPr><w:ilvl w:val='0'/><w:numId w:val='6'/></w:numPr>"
+            + "<w:tabs><w:tab w:val='right' w:leader='dot' w:pos='9101'/></w:tabs><w:spacing w:after='0'/>"
+            + "<w:rPr><w:rFonts w:ascii='Times New Roman' w:hAnsi='Times New Roman'/><w:sz w:val='24'/></w:rPr></w:pPr>"
+            + "<w:r><w:rPr><w:rFonts w:ascii='Times New Roman' w:hAnsi='Times New Roman'/></w:rPr><w:t>{0}</w:t></w:r>"
+            + "<w:r><w:tab/><w:t>#</w:t></w:r></w:p>";
+        var document = ListIndentChecks.ReadDocx(
+            string.Format(Entry, "INTRODUCTION") + string.Format(Entry, "METHODOLOGY") + string.Format(Entry, "RESULTS")
+            + string.Format(Entry, "DISCUSSION")
+            + "<w:sectPr><w:pgSz w:w='12240' w:h='15840'/><w:pgNumType w:fmt='lowerRoman' w:start='3'/></w:sectPr>");
+        var section = document.Sections[0];
+        document = document with
+        {
+            Sections =
+            [
+                section with
+                {
+                    Footer = new HeaderFooter([new Paragraph([new PageNumberField()]) { Style = new ParagraphStyle { FontFamily = "Garamond" } }]),
+                },
+            ],
+        };
+
+        var (content, styles, settings) = Odt(document);
+        Require(Regex.IsMatch(content, @"<style:tab-stop [^>]*style:leader-style=""dotted"" style:leader-text=""\."""),
+            "ODT: the leader drawn dotted");
+        var tabbed = Regex.Matches(content, @"<style:style style:name=""(P\d+)""[^>]*><style:paragraph-properties ([^>]*)><style:tab-stops>")
+            .Select(match => (Name: match.Groups[1].Value, Properties: match.Groups[2].Value)).ToList();
+        // The middle entries are alike (the first also starts the page numbering, the last ends the list).
+        string StyleOf(string text) => Regex.Match(content, $@"<text:p text:style-name=""(P\d+)""[^>]*>(?:<text:span[^>]*>)?{text}<").Groups[1].Value;
+        Require(StyleOf("METHODOLOGY") is { Length: > 0 } middle && middle == StyleOf("RESULTS"),
+            $"ODT: the entries alike share one style: {StyleOf("METHODOLOGY")} {StyleOf("RESULTS")}");
+        Require(tabbed.Count > 0 && tabbed[0].Properties.Contains("fo:margin-left=\"36pt\"", StringComparison.Ordinal)
+            && tabbed[0].Properties.Contains("fo:text-indent=\"-18pt\"", StringComparison.Ordinal),
+            "ODT: the entry's indents beside its tab stops: " + tabbed[0].Properties);
+
+        var marker = Regex.Match(content, @"<text:p text:style-name=""P\d+"" loext:marker-style-name=""(T\d+)""");
+        Require(marker.Success, "ODT: the number takes the paragraph mark's formatting");
+        Require(Regex.IsMatch(content, $@"<style:style style:name=""{marker.Groups[1].Value}""[^>]*><style:text-properties [^>]*style:font-name=""Times New Roman"""),
+            "ODT: the mark's style names its font");
+        Require(settings.Contains("xmlns:ooo=\"http://openoffice.org/2004/office\"", StringComparison.Ordinal)
+            && Regex.IsMatch(settings, @"config:name=""ooo:configuration-settings""")
+            && Regex.IsMatch(settings, @"config:name=""ApplyParagraphMarkFormatToNumbering"" config:type=""boolean"">true<")
+            && Regex.IsMatch(settings, @"config:name=""AddExternalLeading"" config:type=""boolean"">true<")
+            && Regex.IsMatch(settings, @"config:name=""UseFormerLineSpacing"" config:type=""boolean"">false<")
+            && Regex.IsMatch(settings, @"config:name=""IgnoreFirstLineIndentInNumbering"" config:type=""boolean"">false<"),
+            "ODT: the Word layout settings, under the ooo prefix: " + settings);
+
+        Require(Regex.IsMatch(styles, @"<style:page-layout-properties [^>]*style:num-format=""i"""), "ODT: the page numbers in lower Roman");
+        Require(Regex.IsMatch(styles, @"<style:font-face style:name=""Garamond"""), "ODT: styles.xml declares the footer paragraph's font");
+        using var stream = new MemoryStream(OdtBytes(document));
+        var back = new OdtDocumentReader().Read(stream).Document.Sections[0];
+        Require(back.PageNumberFormat == ListNumberFormat.LowerRoman, "ODT: the page number format read: " + back.PageNumberFormat);
+    }
+
+    /// <summary>
+    /// A table of contents in a document with its own TOC styles (from Word) uses them: no automatic style of the same
+    /// name hides them; the levels the document lacks still get theirs.
+    /// </summary>
+    private static void OdtContentsKeepTheDocumentsEntryStyles()
+    {
+        var document = PortableDocument.Create().Build() with
+        {
+            Styles = [new ParagraphStyle { StyleName = "TOC2", SpaceAfter = Length.FromPoints(5) }],
+            Sections = [new Section([new TableOfContents(), new Heading(HeadingLevel.Level1, new TextRun("One")), new Heading(HeadingLevel.Level2, new TextRun("Two"))])],
+        };
+        var (content, styles, _) = Odt(document);
+        Require(!content.Contains("style:name=\"TOC2\"", StringComparison.Ordinal), "ODT: no automatic TOC2 hides the document's");
+        Require(content.Contains("style:name=\"TOC1\"", StringComparison.Ordinal), "ODT: the missing TOC1 still written");
+        Require(styles.Contains("style:name=\"TOC2\"", StringComparison.Ordinal), "ODT: the document's TOC2 written");
+    }
+
+    private static byte[] OdtBytes(PortableDocument document)
+    {
+        using var buffer = new MemoryStream();
+        new OdtDocumentWriter().WriteAsync(document, buffer).GetAwaiter().GetResult();
+        return buffer.ToArray();
+    }
+
+    private static (string Content, string Styles, string Settings) Odt(PortableDocument document)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(OdtBytes(document)));
+        string Entry(string name)
+        {
+            using var reader = new StreamReader(zip.GetEntry(name)!.Open(), System.Text.Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+
+        return (Entry("content.xml"), Entry("styles.xml"), Entry("settings.xml"));
     }
 
     private static void Require(bool condition, string message)

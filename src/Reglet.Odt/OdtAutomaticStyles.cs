@@ -145,6 +145,16 @@ internal static class OdtAutomaticStyles
     /// the automatic text style of a run: its direct formatting (ADR-0010). A property the run does
     /// not set is not part of the style, so the paragraph style or the named character style applies.
     /// </summary>
+    /// <summary>
+    /// The formatting of a paragraph's mark (its font, size and bold of its own) as an empty run, or null when it has
+    /// none. A list number shows in it, as in Word: the writer names its text style in <c>loext:marker-style-name</c>
+    /// (LibreOffice 7.3 and later), and the collector makes that style.
+    /// </summary>
+    public static TextRun? MarkRun(ParagraphStyle style)
+        => style.MarkFontFamily is null && style.MarkFontSize is null && style.MarkBold is null
+            ? null
+            : new TextRun(string.Empty) { FontFamily = style.MarkFontFamily, FontSize = style.MarkFontSize, Bold = style.MarkBold };
+
     public static OdtTextStyleKey? KeyOf(TextRun run, double? effectiveFontSize = null)
     {
         var underline = run.UnderlineStyle ?? (run.Underline switch
@@ -218,6 +228,11 @@ internal static class OdtAutomaticStyles
             switch (block)
             {
                 case Paragraph paragraph:
+                    if (MarkRun(paragraph.Style) is { } mark)
+                    {
+                        yield return (mark, null, RunFormat.Empty);
+                    }
+
                     foreach (var inline in paragraph.Inlines)
                     {
                         if (inline is TextRun run)

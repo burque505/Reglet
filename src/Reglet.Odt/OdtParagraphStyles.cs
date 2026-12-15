@@ -6,7 +6,22 @@ internal readonly record struct OdtParagraphKey(
     bool Compact,
     OdtBreak? Break = null,
     bool ReferenceOnly = false,
-    bool ForceStyle = false);
+    bool ForceStyle = false)
+{
+    // The tab stops by value: a style's list is a new one each time a named style is resolved
+    // (ParagraphStyleResolver.TryResolve), and the record compares it by reference, so the write pass
+    // didn't find the style the collect pass made and wrote the bare named style instead.
+    public bool Equals(OdtParagraphKey other)
+        => Compact == other.Compact
+            && ReferenceOnly == other.ReferenceOnly
+            && ForceStyle == other.ForceStyle
+            && Equals(Break, other.Break)
+            && ParagraphStyleResolver.SameTabStops(Style.TabStops, other.Style.TabStops)
+            && Equals(Style with { TabStops = null }, other.Style with { TabStops = null });
+
+    public override int GetHashCode()
+        => HashCode.Combine(Style with { TabStops = null }, Style.TabStops?.Count ?? -1, Compact, Break, ReferenceOnly, ForceStyle);
+}
 
 /// <summary>
 /// automatic ODT paragraph styles. The same is used when collecting and when writing
@@ -107,6 +122,10 @@ internal sealed class OdtParagraphStyles
     private int _endnoteIndex;
 
     public IEnumerable<KeyValuePair<OdtParagraphKey, string>> Entries => _names;
+
+    /// <summary>The font families the styles' text properties name (the part declares them as font faces).</summary>
+    public IEnumerable<string> FontFamilies()
+        => _names.Keys.Select(key => RunFormat.HasFormatting(key.Style) ? RunFormat.Of(key.Style).FontFamily : null).OfType<string>();
 
     public bool TryGetName(ParagraphStyle style, bool compact, OdtBreak? pageBreak, out string name)
         => TryGetName(style, compact, pageBreak, referenceOnly: false, forceStyle: false, out name);

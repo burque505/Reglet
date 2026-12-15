@@ -1078,7 +1078,10 @@ public sealed class OdtDocumentReader : IDocumentReader
                 props.Attribute(Style + "print-orientation")?.Value == "landscape" || width > height
                     ? PageOrientation.Landscape
                     : PageOrientation.Portrait,
-                ReadPageBorders(props));
+                ReadPageBorders(props),
+                props.Attribute(Style + "num-format")?.Value is { Length: > 0 } numFormat && numFormat != "1"
+                    ? NumberFormatOf(numFormat)
+                    : null);
         }
 
         return result;
@@ -1265,6 +1268,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 Margins = margins,
                 Orientation = orientation,
                 PageBorders = props?.PageBorders,
+                PageNumberFormat = props?.PageNumberFormat,
                 Header = bands?.Header,
                 Footer = bands?.Footer,
                 FirstHeader = bands?.FirstHeader,
@@ -3643,5 +3647,6 @@ public sealed class OdtDocumentReader : IDocumentReader
         PageSize PageSize,
         PageMargins Margins,
         PageOrientation Orientation,
-        PageBorders? PageBorders = null);
+        PageBorders? PageBorders = null,
+        ListNumberFormat? PageNumberFormat = null);
 }

@@ -18,6 +18,7 @@ internal static class OdtNamespaces
     public const string Meta = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
     public const string DublinCore = "http://purl.org/dc/elements/1.1/";
     public const string Config = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";
+    public const string LibreOfficeExtension = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
     public const string Number = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
 
     /// <summary>

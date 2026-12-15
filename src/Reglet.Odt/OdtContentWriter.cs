@@ -74,7 +74,8 @@ internal static class OdtContentWriter
 
         OdtFontFaces.Write(
             writer,
-            textStyles.Keys.SelectMany(key => new[] { key.FontFamily, key.EastAsianFontFamily }).OfType<string>(),
+            textStyles.Keys.SelectMany(key => new[] { key.FontFamily, key.EastAsianFontFamily }).OfType<string>()
+                .Concat(paragraphStyles.FontFamilies()),
             xmlBehavior,
             embeddedFonts);
 
@@ -86,7 +87,7 @@ internal static class OdtContentWriter
         WriteListStyles(writer, document.Sections.SelectMany(section => ListScan.Collect(section.Blocks)), numbering);
         if (TableOfContentsScan.Contains(document) || FigureIndexScan.HasListBlock(document))
         {
-            WriteTocStyles(writer);
+            WriteTocStyles(writer, document.Styles);
         }
 
         WriteColumnStyles(writer, columnWidths);
@@ -643,7 +644,8 @@ internal static class OdtContentWriter
             foreach (var tab in tabStops)
             {
                 writer.WriteStartElement("style", "tab-stop", OdtNamespaces.Style);
-                // ODF counts from the paragraph indent, the model from the margin.
+                // ODF counts from the paragraph indent, the model from the margin (a list item's whole indent is its
+                // style's: ListIndents.Whole), as LibreOffice does by default (TabsRelativeToIndent).
                 // shortcut: a stop left of the indent moves to the indent, because the reader's TabStop cannot be negative.
                 var position = Length.FromPoints(Math.Max(0, tab.Position.Points - (style.LeftIndent?.Points ?? 0)));
                 writer.WriteAttributeString("style", "position", OdtNamespaces.Style, PointsText(position));
@@ -655,6 +657,8 @@ internal static class OdtContentWriter
 
                 if (LeaderText(tab.Leader) is { } leader)
                 {
+                    // (LibreOffice draws a leader only with a leader style; the text alone is the character)
+                    writer.WriteAttributeString("style", "leader-style", OdtNamespaces.Style, tab.Leader == TabStopLeader.Underscore ? "solid" : tab.Leader == TabStopLeader.Hyphen ? "dash" : "dotted");
                     writer.WriteAttributeString("style", "leader-text", OdtNamespaces.Style, leader);
                 }
 
@@ -1614,7 +1618,37 @@ internal static class OdtContentWriter
         writer.WriteEndElement();
     }
 
-    private static void WriteTocStyles(XmlWriter writer)
+    /// <summary>
+    /// The entries' styles TOCHeading and TOC1 … TOC6, except those the document has as named styles (a document
+    /// from Word): an automatic style of the same name would hide the named one, with its spacing and font.
+    /// </summary>
+    private static void WriteTocStyles(XmlWriter writer, IReadOnlyList<ParagraphStyle> styles)
+    {
+        var named = styles.Select(style => style.StyleName).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (!named.Contains("TOCHeading"))
+        {
+            WriteTocHeadingStyle(writer);
+        }
+
+        for (var level = 1; level <= 6; level++)
+        {
+            var name = "TOC" + level.ToString(CultureInfo.InvariantCulture);
+            if (named.Contains(name))
+            {
+                continue;
+            }
+
+            writer.WriteStartElement("style", "style", OdtNamespaces.Style);
+            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, name);
+            writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "paragraph");
+            writer.WriteStartElement("style", "paragraph-properties", OdtNamespaces.Style);
+            writer.WriteAttributeString("fo", "margin-left", OdtNamespaces.Fo, PointsText(Length.FromPoints((level - 1) * 18)));
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+    }
+
+    private static void WriteTocHeadingStyle(XmlWriter writer)
     {
         writer.WriteStartElement("style", "style", OdtNamespaces.Style);
         writer.WriteAttributeString("style", "name", OdtNamespaces.Style, "TOCHeading");
@@ -1623,17 +1657,6 @@ internal static class OdtContentWriter
         writer.WriteAttributeString("fo", "margin-bottom", OdtNamespaces.Fo, PointsText(Typography.ParagraphSpaceAfter));
         writer.WriteEndElement();
         writer.WriteEndElement();
-
-        for (var level = 1; level <= 6; level++)
-        {
-            writer.WriteStartElement("style", "style", OdtNamespaces.Style);
-            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, "TOC" + level.ToString(CultureInfo.InvariantCulture));
-            writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "paragraph");
-            writer.WriteStartElement("style", "paragraph-properties", OdtNamespaces.Style);
-            writer.WriteAttributeString("fo", "margin-left", OdtNamespaces.Fo, PointsText(Length.FromPoints((level - 1) * 18)));
-            writer.WriteEndElement();
-            writer.WriteEndElement();
-        }
     }
 
     private static void WriteTableBlock(
@@ -2055,6 +2078,14 @@ internal static class OdtContentWriter
         else if (!string.IsNullOrEmpty(style.StyleName))
         {
             writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, style.StyleName);
+        }
+
+        // The paragraph mark's formatting, which a list number takes (as in Word): LibreOffice's marker style.
+        if (OdtAutomaticStyles.MarkRun(style) is { } mark
+            && OdtAutomaticStyles.KeyOf(mark, mark.FontSize?.Points ?? paragraphStyles.DefaultFontSize) is { } markKey
+            && textStyles.TryGetValue(markKey, out var markStyle))
+        {
+            writer.WriteAttributeString("loext", "marker-style-name", OdtNamespaces.LibreOfficeExtension, markStyle);
         }
 
         // The paragraph style (automatic or named) carries the run formatting; the spans state the

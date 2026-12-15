@@ -42,7 +42,12 @@ internal static class OdtStylesWriter
         OdtFontFaces.Write(
             writer,
             bandStyles.TextStyles.Keys.SelectMany(key => new[] { key.FontFamily, key.EastAsianFontFamily }).OfType<string>()
-                .Prepend(document.Defaults.EastAsianFontFamily).OfType<string>().Prepend(document.Defaults.FontFamily),
+                .Prepend(document.Defaults.EastAsianFontFamily).OfType<string>().Prepend(document.Defaults.FontFamily)
+                // The fonts of the paragraph styles (named and the bands' automatic ones) and of the character
+                // styles: a style:font-name without its declaration in this part is ignored.
+                .Concat(bandStyles.ParagraphStyles.FontFamilies())
+                .Concat(document.Styles.Select(style => RunFormat.Of(style).FontFamily).OfType<string>())
+                .Concat(document.CharacterStyles.Select(style => RunFormat.Of(style).FontFamily).OfType<string>()),
             xmlBehavior,
             embeddedFonts);
 
@@ -426,6 +431,12 @@ internal static class OdtStylesWriter
         writer.WriteAttributeString("fo", "margin-bottom", OdtNamespaces.Fo, PointsText(footer?.PageMargin ?? section.Margins.Bottom));
         writer.WriteAttributeString("fo", "margin-left", OdtNamespaces.Fo, PointsText(section.Margins.Left));
         writer.WriteAttributeString("fo", "margin-right", OdtNamespaces.Fo, PointsText(section.Margins.Right));
+
+        // The section's page number format (iii, C …): the page-number fields of the pages show it.
+        if (section.PageNumberFormat is { } pageNumberFormat)
+        {
+            writer.WriteAttributeString("style", "num-format", OdtNamespaces.Style, OdtListStyles.NumberedFormat(pageNumberFormat));
+        }
 
         // The page border of the section (AJ05): ODF 1.3 knows the border properties of the
         // page layout (fo:border-top and so on).

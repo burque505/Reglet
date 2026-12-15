@@ -41,7 +41,7 @@ internal static class ListIndents
     /// <summary>
     /// The document with the indents of its list paragraphs stated whole, for a format whose paragraph indent replaces
     /// the list level's instead of adding to it (ODT): a paragraph of an item that has a left or first-line indent of its
-    /// own gets <see cref="ItemLeft"/> and (the numbered one) <see cref="ItemFirstLine"/>. Lists in the body, headers,
+    /// own, or tab stops (counted from that indent), gets <see cref="ItemLeft"/> and (the numbered one) <see cref="ItemFirstLine"/>. Lists in the body, headers,
     /// footers, list items and table cells; without such a paragraph the document is returned itself.
     /// </summary>
     public static PortableDocument Whole(PortableDocument document) => Restate(document, whole: true);
@@ -141,7 +141,9 @@ internal static class ListIndents
                 if (block is Paragraph paragraph)
                 {
                     var style = paragraph.Style;
-                    if (numbering.Whole && (style.LeftIndent is not null || (numbered && style.FirstLineIndent is not null)))
+                    // (tab stops too: the format counts them from the paragraph's indent, so the indent the writer takes
+                    // them from must be the whole one, not only what the item adds to its level's)
+                    if (numbering.Whole && (style.LeftIndent is not null || (numbered && style.FirstLineIndent is not null) || style.TabStops is { Count: > 0 }))
                     {
                         style = style with
                         {
