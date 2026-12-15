@@ -547,10 +547,10 @@ internal static class CssCascade
                 style.Height = Size(Length(keyword), style.Height, allowAuto: true);
                 break;
             case "min-width":
-                style.MinWidth = Size(Length(keyword), style.MinWidth, allowAuto: false);
+                style.MinWidth = Size(Length(keyword), style.MinWidth, allowAuto: true);
                 break;
             case "min-height":
-                style.MinHeight = Size(Length(keyword), style.MinHeight, allowAuto: false);
+                style.MinHeight = Size(Length(keyword), style.MinHeight, allowAuto: true);
                 break;
             case "max-width":
                 style.MaxWidth = keyword == "none" ? CssLength.None : Size(Length(keyword), style.MaxWidth, allowAuto: false);
@@ -609,6 +609,72 @@ internal static class CssCascade
                 if (keyword is "visible" or "hidden" or "clip" or "scroll" or "auto")
                 {
                     style.Overflow = keyword == "visible" && property != "overflow" ? style.Overflow : keyword;
+                }
+
+                break;
+            case "flex-direction" or "flex-wrap" or "flex-flow":
+                foreach (var word in CssValues.Words(keyword))
+                {
+                    if (word is "row" or "row-reverse" or "column" or "column-reverse" && property != "flex-wrap")
+                    {
+                        style.FlexDirection = word;
+                    }
+                    else if (word is "nowrap" or "wrap" or "wrap-reverse" && property != "flex-direction")
+                    {
+                        style.FlexWrap = word;
+                    }
+                }
+
+                break;
+            case "justify-content":
+                style.JustifyContent = keyword switch
+                {
+                    "flex-start" or "normal" or "stretch" => "flex-start",
+
+                    // start, end, left and right are physical: the layout turns them for a reversed direction.
+                    "flex-end" or "start" or "end" or "left" or "right" or "center" or "space-between" or "space-around" or "space-evenly" => keyword,
+                    _ => style.JustifyContent,
+                };
+                break;
+            case "align-items":
+                style.AlignItems = Alignment(keyword) ?? style.AlignItems;
+                break;
+            case "align-self":
+                style.AlignSelf = keyword == "auto" ? "auto" : Alignment(keyword) ?? style.AlignSelf;
+                break;
+            case "flex-grow" or "flex-shrink":
+                if (Factor(keyword) is { } factor)
+                {
+                    (style.FlexGrow, style.FlexShrink) = property == "flex-grow" ? (factor, style.FlexShrink) : (style.FlexGrow, factor);
+                }
+
+                break;
+            case "flex-basis":
+                (style.FlexBasis, style.FlexBasisContent) = keyword == "content" ? (CssLength.Auto, true) : (Size(Length(keyword), style.FlexBasis, allowAuto: true), false);
+                break;
+            case "flex":
+                Flex(style, keyword, Length);
+                break;
+            case "order":
+                if (int.TryParse(keyword, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var order))
+                {
+                    style.Order = order;
+                }
+
+                break;
+            case "gap" or "row-gap" or "column-gap" or "grid-gap" or "grid-row-gap" or "grid-column-gap":
+                var gaps = CssValues.Words(keyword).Select(word => word == "normal" ? CssLength.Zero : Size(Length(word), CssLength.None, allowAuto: false)).ToList();
+                if (gaps.Count is 1 or 2 && gaps.All(gap => !gap.IsNone))
+                {
+                    if (!property.EndsWith("column-gap", StringComparison.Ordinal))
+                    {
+                        style.RowGap = gaps[0];
+                    }
+
+                    if (!property.EndsWith("row-gap", StringComparison.Ordinal))
+                    {
+                        style.ColumnGap = gaps[^1];
+                    }
                 }
 
                 break;
@@ -683,7 +749,7 @@ internal static class CssCascade
             case "margin-top" or "margin-right" or "margin-bottom" or "margin-left": style.Margin[Side(property)] = source.Margin[Side(property)]; break;
             case "padding-top" or "padding-right" or "padding-bottom" or "padding-left": style.Padding[Side(property)] = source.Padding[Side(property)]; break;
             case "list-style-type": style.ListStyleType = source.ListStyleType; break;
-            case "display": (style.Display, style.FlowRoot, style.InlineTable) = (source.Display, source.FlowRoot, source.InlineTable); break;
+            case "display": (style.Display, style.FlowRoot, style.InlineTable, style.FlexContainer) = (source.Display, source.FlowRoot, source.InlineTable, source.FlexContainer); break;
             case "float": style.Float = source.Float; break;
             case "position": style.Position = source.Position; break;
             case "top" or "right" or "bottom" or "left": style.Inset[Side("-" + property)] = source.Inset[Side("-" + property)]; break;
@@ -700,6 +766,22 @@ internal static class CssCascade
             case "empty-cells": style.EmptyCellsHidden = source.EmptyCellsHidden; break;
             case "caption-side": style.CaptionBottom = source.CaptionBottom; break;
             case "table-layout": style.FixedTableLayout = source.FixedTableLayout; break;
+            case "min-width": style.MinWidth = source.MinWidth; break;
+            case "min-height": style.MinHeight = source.MinHeight; break;
+            case "flex-direction": style.FlexDirection = source.FlexDirection; break;
+            case "flex-wrap": style.FlexWrap = source.FlexWrap; break;
+            case "flex-flow": (style.FlexDirection, style.FlexWrap) = (source.FlexDirection, source.FlexWrap); break;
+            case "justify-content": style.JustifyContent = source.JustifyContent; break;
+            case "align-items": style.AlignItems = source.AlignItems; break;
+            case "align-self": style.AlignSelf = source.AlignSelf; break;
+            case "flex-grow": style.FlexGrow = source.FlexGrow; break;
+            case "flex-shrink": style.FlexShrink = source.FlexShrink; break;
+            case "flex-basis": (style.FlexBasis, style.FlexBasisContent) = (source.FlexBasis, source.FlexBasisContent); break;
+            case "flex": (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent) = (source.FlexGrow, source.FlexShrink, source.FlexBasis, source.FlexBasisContent); break;
+            case "order": style.Order = source.Order; break;
+            case "gap": (style.RowGap, style.ColumnGap) = (source.RowGap, source.ColumnGap); break;
+            case "row-gap": style.RowGap = source.RowGap; break;
+            case "column-gap": style.ColumnGap = source.ColumnGap; break;
         }
     }
 
@@ -716,6 +798,7 @@ internal static class CssCascade
         style.DisplayAsBlock = null;
         style.FlowRoot = false;
         style.InlineTable = false;
+        style.FlexContainer = false;
         switch (keyword)
         {
             case "none":
@@ -768,8 +851,16 @@ internal static class CssCascade
             case "inline-block":
                 style.Display = CssDisplay.InlineBlock;
                 break;
-            case "flex" or "inline-flex" or "grid" or "inline-grid":
-                // shortcut: flex and grid containers are laid out as blocks.
+            case "flex":
+                style.Display = CssDisplay.Block;
+                style.FlexContainer = true;
+                break;
+            case "inline-flex":
+                style.Display = CssDisplay.InlineBlock;
+                style.FlexContainer = true;
+                break;
+            case "grid" or "inline-grid":
+                // shortcut: grid containers are laid out as blocks.
                 style.Display = CssDisplay.Block;
                 style.DisplayAsBlock = keyword;
                 break;
@@ -1034,6 +1125,78 @@ internal static class CssCascade
                 style.Background = color;
             }
         }
+    }
+
+    /// <summary>A box alignment keyword of <c>align-items</c> or <c>align-self</c> as the layout knows it; null for an unknown one.</summary>
+    private static string? Alignment(string keyword) => keyword switch
+    {
+        "stretch" or "normal" => "stretch",
+        "flex-start" or "start" or "self-start" => "flex-start",
+        "flex-end" or "end" or "self-end" => "flex-end",
+        "center" => "center",
+        "baseline" or "first baseline" or "last baseline" => "baseline",
+        _ => null,
+    };
+
+    /// <summary>A flex factor: a number not below 0, cut at 10^6 so a hostile factor gives a big box, not an overflow.</summary>
+    private static double? Factor(string word)
+        => double.TryParse(word, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+            && value >= 0 && double.IsFinite(value) ? Math.Min(value, 1_000_000) : null;
+
+    /// <summary>The <c>flex</c> shorthand: none, auto, initial, or up to two factors and a basis (a lone factor sets the basis to 0).</summary>
+    private static void Flex(CssStyle style, string keyword, Func<string, CssLength?> length)
+    {
+        (double Grow, double Shrink, CssLength Basis, bool Content)? value = keyword switch
+        {
+            "none" => (0, 0, CssLength.Auto, false),
+            "auto" => (1, 1, CssLength.Auto, false),
+            _ => null,
+        };
+        if (value is null)
+        {
+            var factors = new List<double>();
+            CssLength? basis = null;
+            var content = false;
+            var afterFactor = false;
+            foreach (var word in CssValues.Words(keyword))
+            {
+                // <grow> <shrink>? || <basis>: the factors stand together, the basis before or after them.
+                if (Factor(word) is { } factor && (factors.Count == 0 || (factors.Count == 1 && afterFactor)))
+                {
+                    factors.Add(factor);
+                    afterFactor = true;
+                    continue;
+                }
+
+                afterFactor = false;
+                if (basis is not null || content)
+                {
+                    return;
+                }
+
+                if (word == "content")
+                {
+                    content = true;
+                }
+                else if (length(word) is { } given && !given.IsNone && (given.IsAuto || given.Value >= 0))
+                {
+                    basis = given;
+                }
+                else
+                {
+                    return;
+                }
+            }
+
+            if (factors.Count == 0 && basis is null && !content)
+            {
+                return;
+            }
+
+            value = (factors.Count > 0 ? factors[0] : 1, factors.Count > 1 ? factors[1] : 1, basis ?? (factors.Count > 0 && !content ? CssLength.Zero : CssLength.Auto), content);
+        }
+
+        (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent) = value.Value;
     }
 
     private static CssLength Size(CssLength? length, CssLength current, bool allowAuto)

@@ -711,6 +711,10 @@ internal sealed partial class CssLayout
         {
             Lines(box, contentLeft, contentWidth);
         }
+        else if (box.Style.FlexContainer)
+        {
+            Flex(box, contentLeft, contentWidth);
+        }
         else
         {
             foreach (var child in box.Children)

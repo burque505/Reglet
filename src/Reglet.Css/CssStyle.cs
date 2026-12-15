@@ -151,11 +151,13 @@ internal sealed class CssStyle
 
     public CssLength Height { get; set; } = CssLength.Auto;
 
-    public CssLength MinWidth { get; set; } = CssLength.Zero;
+    /// <summary>auto (the initial value) is 0, except for a flex item, where it is its content's minimum (phase 14).</summary>
+    public CssLength MinWidth { get; set; } = CssLength.Auto;
 
     public CssLength MaxWidth { get; set; } = CssLength.None;
 
-    public CssLength MinHeight { get; set; } = CssLength.Zero;
+    /// <summary>auto (the initial value) is 0, except for a flex item in a column, where it is its content's height.</summary>
+    public CssLength MinHeight { get; set; } = CssLength.Auto;
 
     public CssLength MaxHeight { get; set; } = CssLength.None;
 
@@ -208,12 +210,47 @@ internal sealed class CssStyle
     public bool Floats => Float is "left" or "right" && Position is not ("absolute" or "fixed");
 
     /// <summary>Lays out its content in a block formatting context of its own, which holds the floats inside it.</summary>
-    public bool OwnContext => Overflow != "visible" || FlowRoot;
+    public bool OwnContext => Overflow != "visible" || FlowRoot || FlexContainer;
 
     /// <summary>The keyword of <c>vertical-align</c>, for table cells (top, middle, bottom; the others stand at the top).</summary>
     public string VerticalAlign { get; set; } = "baseline";
 
     public bool FixedTableLayout { get; set; }
+
+    /// <summary><c>display: flex</c> or <c>inline-flex</c> (with <see cref="CssDisplay.InlineBlock"/>): its children are flex items (phase 14).</summary>
+    public bool FlexContainer { get; set; }
+
+    /// <summary>row, row-reverse, column or column-reverse.</summary>
+    public string FlexDirection { get; set; } = "row";
+
+    /// <summary>nowrap, wrap or wrap-reverse.</summary>
+    public string FlexWrap { get; set; } = "nowrap";
+
+    /// <summary>flex-start, flex-end, start, end, left, right, center, space-between, space-around or space-evenly (normal is flex-start).</summary>
+    public string JustifyContent { get; set; } = "flex-start";
+
+    /// <summary>stretch, flex-start, flex-end, center or baseline (normal is stretch).</summary>
+    public string AlignItems { get; set; } = "stretch";
+
+    /// <summary>auto (the container's <see cref="AlignItems"/>) or one of its values.</summary>
+    public string AlignSelf { get; set; } = "auto";
+
+    public double FlexGrow { get; set; }
+
+    public double FlexShrink { get; set; } = 1;
+
+    /// <summary>auto (the item's width or height, else its content), or a length or percentage of the container.</summary>
+    public CssLength FlexBasis { get; set; } = CssLength.Auto;
+
+    /// <summary><c>flex-basis: content</c>: the item's content, whatever its width or height.</summary>
+    public bool FlexBasisContent { get; set; }
+
+    public int Order { get; set; }
+
+    /// <summary>The gaps between rows and between columns of a flex container (normal is 0).</summary>
+    public CssLength RowGap { get; set; } = CssLength.Zero;
+
+    public CssLength ColumnGap { get; set; } = CssLength.Zero;
 
     /// <summary>The original display when it is one 10a lays out as a block (a table part, inline-block, flex).</summary>
     public string? DisplayAsBlock { get; set; }

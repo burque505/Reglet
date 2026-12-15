@@ -278,7 +278,7 @@ internal sealed partial class CssLayout
         var width = ShrinkWidth(box, lineWidth, edges);
         var height = ContentHeight(box, width, lineWidth, edges) + edges.Vertical + edges.MarginTop + edges.MarginBottom;
         var ascent = height;
-        if (!box.Style.OwnContext && box.Image is null)
+        if ((!box.Style.OwnContext || box.Style.FlexContainer) && box.Image is null)
         {
             var (_, first, last) = MeasureContent(box, width);
             var table = box.Children is [{ Table: not null }];
@@ -307,6 +307,9 @@ internal sealed partial class CssLayout
         var slot = Slot();
         var contentTop = top + edges.MarginTop + edges.Top;
         var contentLeft = left + edges.MarginLeft + edges.Left;
+
+        // A list item as a flex item keeps its marker (floats and inline-blocks have none).
+        Mark(box.Marker, contentLeft);
         double height;
         if (box.Image is { } image)
         {
@@ -355,6 +358,11 @@ internal sealed partial class CssLayout
             {
                 PopContainer(container, padding);
             }
+        }
+
+        if (box.Marker is { } own && (_markers.Exists(item => ReferenceEquals(item.Marker, own)) || ReferenceEquals(_insideMarker, own)))
+        {
+            DrawMarker(own, contentLeft, contentTop + _inline.Strut(own.Style).Top);
         }
 
         Paint(slot, style, left + edges.MarginLeft, top + edges.MarginTop, contentWidth + edges.Horizontal, contentTop + height + edges.Bottom);

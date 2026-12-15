@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Flexbox in HTML to PDF
+
+`HtmlPdfWriter` lays out `display: flex` and `inline-flex` as css-flexbox-1 says instead of as blocks: items on one
+line along a row or a column, sized with `flex-grow`, `flex-shrink` and `flex-basis` (and the `flex` shorthand),
+placed with `justify-content`, `align-items`, `align-self`, `gap` and auto margins, stretched to the line, and kept
+at their content's minimum width. Text directly in a container is an item of its own, and list items keep their
+markers. A line that crosses a page break moves to the next page whole. Not yet: `flex-wrap`, `order` and baseline
+alignment, which are reported (ADR-0053 phase 14, step 14a; the next steps follow). A link laid out as a block (`<a
+style="display: block">`, or an `<a>` as a flex item) now keeps its link.
+
 ### List labels and legal numbering
 
 `NumberingLevel.Label` keeps a level's marker text: for a numbered level a pattern in which `%1` to `%9` stand for the

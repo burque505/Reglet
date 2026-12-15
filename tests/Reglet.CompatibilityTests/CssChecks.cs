@@ -40,6 +40,7 @@ internal static class CssChecks
             RunsHeaders();
             NamesPages();
             SizesPages();
+            LaysOutFlexboxes();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
@@ -292,9 +293,9 @@ internal static class CssChecks
 
     private static void ReportsWhatItLeavesOut()
     {
-        var (_, result) = Write("<span style='display: flex'>a</span><div style='float: left'>f</div><span style='position: relative'>p</span><input>");
+        var (_, result) = Write("<span style='display: grid'>a</span><div style='float: left'>f</div><span style='position: relative'>p</span><input>");
         var messages = string.Join("; ", result.Warnings.Select(w => w.Message));
-        Require(messages.Contains("'flex'", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
+        Require(messages.Contains("'grid'", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
             && messages.Contains("relatively positioned inline", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
         Require(result.Warnings.Count == result.Warnings.Distinct().Count(), "each warning once");
     }
@@ -954,6 +955,114 @@ internal static class CssChecks
         var moved = Texts(Write($"<style>{Margined} @page n {{ @top-center {{ content: 'named' }} }}</style><div style='height: 100pt'></div><div style='break-inside: avoid'><p style='page: n; height: 60pt'>x</p></div>").Pdf);
         Require(moved.Count == 2 && moved[1].Contains("named", StringComparison.Ordinal) && !moved[0].Contains("named", StringComparison.Ordinal), string.Join(" | ", moved));
 
+    }
+
+    /// <summary>Phase 14a: flex containers on one line, measured to the point on a 200pt square page.</summary>
+    private static void LaysOutFlexboxes()
+    {
+        const string Red = "background: #f00";
+        const string Blue = "background: #00f";
+        bool RedAt(byte[] pdf, int x, int y, int page = 1) => Page(pdf, page).Is(x, y, 255, 0, 0);
+        bool BlueAt(byte[] pdf, int x, int y) => Page(pdf).Is(x, y, 0, 0, 255);
+        bool WhiteAt(byte[] pdf, int x, int y) => Page(pdf).Is(x, y, 255, 255, 255);
+        byte[] Flex(string container, string items) => Write($"<style>{Square}</style><div style='display: flex; {container}'>{items}</div>").Pdf;
+
+        // Grow: the item with flex 1 takes what the fixed one leaves; both are stretched to the container's height.
+        var grow = Flex("height: 20pt", $"<div style='flex: 1; {Red}'></div><div style='width: 50pt; {Blue}'></div>");
+        Require(RedAt(grow, 2, 10) && RedAt(grow, 148, 18) && BlueAt(grow, 152, 10) && BlueAt(grow, 198, 18) && WhiteAt(grow, 75, 22), "grow and stretch");
+
+        // Shrink: two items of 150pt in 200pt lose 50pt each, as flex-shrink weighs them by their size.
+        var shrink = Flex("height: 10pt", $"<div style='width: 150pt; {Red}'></div><div style='width: 150pt; {Blue}'></div>");
+        Require(RedAt(shrink, 98, 5) && BlueAt(shrink, 102, 5) && BlueAt(shrink, 198, 5), "shrink");
+        var weighted = Flex("height: 10pt", $"<div style='flex: 1 3 150pt; {Red}'></div><div style='flex: 1 1 150pt; {Blue}'></div>");
+        Require(RedAt(weighted, 72, 5) && BlueAt(weighted, 78, 5), "shrink weighed by the factor (150 - 75, 150 - 25)");
+        var bases = Flex("height: 10pt", $"<div style='flex: 0 1 100pt; {Red}'></div><div style='flex: 0 1 200pt; {Blue}'></div>");
+        Require(RedAt(bases, 65, 5) && BlueAt(bases, 68, 5), "shrink weighed by the basis (100 - 33.3, 200 - 66.7)");
+
+        // justify-content and gaps.
+        var two = $"<div style='width: 20pt; height: 10pt; {Red}'></div><div style='width: 20pt; height: 10pt; {Blue}'></div>";
+        var center = Flex("justify-content: center", two);
+        Require(WhiteAt(center, 78, 5) && RedAt(center, 82, 5) && BlueAt(center, 118, 5) && WhiteAt(center, 122, 5), "center");
+        var between = Flex("justify-content: space-between", two);
+        Require(RedAt(between, 2, 5) && WhiteAt(between, 100, 5) && BlueAt(between, 198, 5), "space-between");
+        var evenly = Flex("justify-content: space-evenly", two);
+        Require(WhiteAt(evenly, 50, 5) && RedAt(evenly, 62, 5) && BlueAt(evenly, 138, 5), "space-evenly (thirds of 160)");
+        var end = Flex("justify-content: flex-end", two);
+        Require(RedAt(end, 162, 5) && BlueAt(end, 198, 5) && WhiteAt(end, 150, 5), "flex-end");
+        var gap = Flex("gap: 10pt; height: 10pt", $"<div style='flex: 1; {Red}'></div><div style='flex: 1; {Blue}'></div>");
+        Require(RedAt(gap, 93, 5) && WhiteAt(gap, 100, 5) && BlueAt(gap, 107, 5), "gap between items (95 each)");
+
+        // Auto margins take the free space before justify-content; row-reverse starts at the right.
+        var pushed = Flex("", $"<div style='width: 20pt; height: 10pt; {Red}'></div><div style='margin-left: auto; width: 20pt; height: 10pt; {Blue}'></div>");
+        Require(RedAt(pushed, 2, 5) && BlueAt(pushed, 198, 5) && WhiteAt(pushed, 100, 5), "auto margin");
+        var reversed = Flex("flex-direction: row-reverse", two);
+        Require(RedAt(reversed, 198, 5) && BlueAt(reversed, 162, 5) && WhiteAt(reversed, 2, 5), "row-reverse");
+
+        // align-items and align-self on the cross axis.
+        var aligned = Flex("height: 100pt; align-items: center", $"<div style='width: 20pt; height: 20pt; {Red}'></div><div style='align-self: flex-end; width: 20pt; height: 20pt; {Blue}'></div>");
+        Require(WhiteAt(aligned, 10, 38) && RedAt(aligned, 10, 42) && RedAt(aligned, 10, 58) && WhiteAt(aligned, 10, 62) && BlueAt(aligned, 30, 98) && WhiteAt(aligned, 30, 78), "align-items center, align-self flex-end");
+
+        // A column: flex 1 takes the rest of a definite height; items are stretched to the container's width.
+        var column = Flex("flex-direction: column; height: 100pt", $"<div style='flex: 1; {Red}'></div><div style='height: 20pt; {Blue}'></div>");
+        Require(RedAt(column, 198, 2) && RedAt(column, 100, 78) && BlueAt(column, 100, 82) && BlueAt(column, 198, 98) && WhiteAt(column, 100, 102), "column");
+        var centred = Flex("flex-direction: column; align-items: center", $"<div style='width: 20pt; height: 10pt; {Red}'></div>");
+        Require(RedAt(centred, 100, 5) && WhiteAt(centred, 85, 5), "column, centred across");
+
+        // Text in the container is an item of its own; the items stand on one line.
+        var text = Write($"<style>{Square}</style><div style='display: flex; gap: 20pt'>Alpha<b>Beta</b><span>Gamma</span></div>");
+        var line = Texts(text.Pdf)[0];
+        Require(line.Contains("Alpha", StringComparison.Ordinal) && line.Contains("Gamma", StringComparison.Ordinal) && !line.Trim().Contains('\n', StringComparison.Ordinal), "one line of items: " + line);
+        Require(!text.Result.Warnings.Any(warning => warning.Message.Contains("flex", StringComparison.Ordinal)), "flex is laid out, not reported");
+
+        // inline-flex shrinks to its items on the line; a line that crosses the page break moves to the next page.
+        // (spans as items: a div would close the paragraph; spans become blocks as flex items)
+        var spans = $"<span style='width: 20pt; height: 10pt; {Red}'></span><span style='width: 20pt; height: 10pt; {Blue}'></span>";
+        var inline = Write($"<style>{Square}</style><p style='margin: 0'><span style='display: inline-flex'>{spans}</span></p>").Pdf;
+        var row = Enumerable.Range(0, 40).First(y => RedAt(inline, 10, y));
+        Require(BlueAt(inline, 30, row) && WhiteAt(inline, 45, row), "inline-flex is as wide as its items");
+
+        // An inline-flex box stands on the line by its first item's baseline: its text on the baseline of the text beside it.
+        var badge = Write($"<style>{Square} p {{ margin: 0; font: 24pt Helvetica }}</style><p>H<span style='display: inline-flex; color: #f00'><span>H</span></span>H</p>").Pdf;
+        int Top(Func<int, int, bool> ink) => Enumerable.Range(0, 60).First(y => Enumerable.Range(0, 80).Any(x => ink(x, y)));
+        var picture = Page(badge);
+        Require(Math.Abs(Top((x, y) => picture.Is(x, y, 255, 0, 0, 60)) - Top((x, y) => picture.Is(x, y, 0, 0, 0, 60))) <= 1, "inline-flex on the baseline");
+        var moved = Write($"<style>{Square}</style><div style='height: 190pt'></div><div style='display: flex'><div style='width: 10pt; height: 20pt; {Red}'></div></div>").Pdf;
+        Require(RedAt(moved, 5, 2, page: 2) && !RedAt(moved, 5, 195), "a line moves to the next page whole");
+
+        // A list item as a flex item keeps its marker; what this step leaves out is reported.
+        var list = Texts(Write($"<style>{Square}</style><ol style='display: flex; gap: 40pt'><li>One</li><li>Two</li></ol>").Pdf)[0];
+        Require(list.Split('\n').Any(item => item.Contains("1.", StringComparison.Ordinal) && item.Contains("One", StringComparison.Ordinal) && item.Contains("2.", StringComparison.Ordinal) && item.Contains("Two", StringComparison.Ordinal)),
+            "markers of flex items, side by side: " + list);
+
+        // Audit: a table as an item keeps its content; a link as an item keeps its link.
+        var table = Write($"<style>{Square}</style><div style='display: flex'><table style='{Red}'><tr><td>cell</td></tr></table><div>next</div></div>");
+        Require(Texts(table.Pdf)[0].Split('\n').Any(item => item.Contains("cell", StringComparison.Ordinal) && item.Contains("next", StringComparison.Ordinal)), "a table as a flex item: " + Texts(table.Pdf)[0]);
+        var links = System.Text.Encoding.Latin1.GetString(Write($"<style>{Square}</style><div style='display: flex'><a href='https://example.com/'>link</a><span>s</span></div>").Pdf);
+        Require(links.Contains("/Subtype /Link", StringComparison.Ordinal) && links.Contains("example.com", StringComparison.Ordinal), "a link as a flex item");
+
+        // Audit: an item holding only an absolute box or an anchor is an item; white space around an absolute child is none.
+        var holder = Flex("", $"<div style='width: 30pt; height: 20pt; position: relative; {Red}'><span style='position: absolute'>x</span></div><div style='width: 50pt; height: 20pt; {Blue}'><a id='a'></a></div>");
+        Require(RedAt(holder, 28, 18) && BlueAt(holder, 32, 18) && BlueAt(holder, 78, 18), "items holding an absolute box or an anchor");
+        var spaced = Flex("justify-content: space-between", $"\n  <div style='width: 20pt; height: 10pt; {Red}'></div>\n  <span style='position: absolute'></span>\n  <div style='width: 20pt; height: 10pt; {Blue}'></div>\n  <div style='width: 20pt; height: 10pt; background: #0f0'></div>\n");
+        Require(RedAt(spaced, 2, 5) && BlueAt(spaced, 92, 5) && BlueAt(spaced, 108, 5) && Page(spaced).Is(198, 5, 0, 255, 0), "white space around an absolute child is no item");
+
+        // Audit: max-height holds an item and its line; column-reverse over a page break keeps its items apart.
+        var held = Write($"<style>{Square}</style><div style='display: flex; align-items: flex-start'><div style='max-height: 20pt; overflow: hidden; {Red}'>{string.Join("<br>", Enumerable.Repeat("line", 8))}</div></div><div style='height: 10pt; {Blue}'></div>").Pdf;
+        Require(Enumerable.Range(0, 20).Any(x => RedAt(held, x, 18)) && BlueAt(held, 2, 25) && !Enumerable.Range(0, 20).Any(x => RedAt(held, x, 40)), "max-height in a row");
+        var reversedColumn = Write($"<style>{Square}</style><div style='height: 150pt'></div><div style='display: flex; flex-direction: column-reverse'><div style='height: 30pt; {Red}'></div><div style='height: 30pt; {Blue}'></div><div style='height: 30pt; background: #0f0'></div></div>").Pdf;
+        Require(Page(reversedColumn, 2).Is(5, 15, 0, 0, 255) && RedAt(reversedColumn, 5, 45, page: 2) && Page(reversedColumn).Is(5, 165, 0, 255, 0), "column-reverse over a page break");
+        // Hostile input: many items with limits (each round of §9.7 freezes some), deep nesting, huge factors and lengths.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var many = Write("<div style='display: flex'>" + string.Concat(Enumerable.Range(0, 20000).Select(index => $"<i style='flex: {index % 7 + 1}; max-width: {index % 50 + 1}pt'>x</i>")) + "</div>");
+        var deepRow = string.Concat(Enumerable.Repeat("<div style='display: flex'>", 200)) + "<div style='flex: 1'>deep</div>";
+        var deepColumn = string.Concat(Enumerable.Repeat("<div style='display: flex; flex-direction: column'>", 200)) + "<div>deep</div>";
+        Require(Texts(Write(deepRow).Pdf)[0].Contains("deep", StringComparison.Ordinal) && Texts(Write(deepColumn).Pdf)[0].Contains("deep", StringComparison.Ordinal)
+            && Texts(many.Pdf)[0].Contains('x', StringComparison.Ordinal) && watch.Elapsed < TimeSpan.FromSeconds(10), $"many and nested flex items: {watch.Elapsed}");
+        var huge = Write("<div style='display: flex; gap: 1e9pt'><div style='flex: 1e300 1e300 1e9pt'>a</div><div style='flex-grow: 999999999; min-width: -5pt'>b</div></div>");
+        Require(Texts(huge.Pdf).Count >= 1, "huge factors and lengths");
+
+        var reported = string.Join(" | ", Write("<div style='display: flex; flex-wrap: wrap'><div style='order: 2'>a</div><div style='align-self: baseline'>b</div></div>").Result.Warnings.Select(warning => warning.Message));
+        Require(reported.Contains("flex-wrap", StringComparison.Ordinal) && reported.Contains("order", StringComparison.Ordinal) && reported.Contains("baseline", StringComparison.Ordinal), reported);
     }
 
     private static void SizesPages()

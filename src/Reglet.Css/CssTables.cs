@@ -480,6 +480,21 @@ internal sealed class CssTableSizing(CssInlineLayout inline)
         {
             result = inline.Intrinsic(box);
         }
+        else if (box.Style.FlexContainer && box.Style.FlexDirection is "row" or "row-reverse")
+        {
+            // A single-line row: its items side by side, with the gaps between them (css-flexbox-1 §9.9.1).
+            result = (0, 0);
+            var items = 0;
+            foreach (var child in box.Children.Where(child => !child.OutsideFlex))
+            {
+                var (min, max) = Outer(child);
+                result = (result.Min + min, result.Max + max);
+                items++;
+            }
+
+            var gaps = Math.Max(0, items - 1) * Fixed(box.Style.ColumnGap);
+            result = (result.Min + gaps, result.Max + gaps);
+        }
         else
         {
             result = (0, 0);

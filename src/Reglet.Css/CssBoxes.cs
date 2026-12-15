@@ -32,6 +32,13 @@ internal sealed class CssBlock(CssStyle style)
     /// <summary>Its <c>string-set</c> assignments, recorded where the box starts; null without any.</summary>
     public List<CssStringSet>? Strings { get; set; }
 
+    /// <summary>
+    /// In a flex container, a box that is no flex item: an anonymous box holding only out-of-flow boxes, anchors and
+    /// collapsible white space (css-flexbox-1 §4: absolutely positioned children are not items).
+    /// </summary>
+    public bool OutsideFlex => Element is null && Inlines is { } inlines
+        && inlines.All(inline => inline is CssOutOfFlowInline or CssAnchor || (inline is CssText text && !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text)));
+
     /// <summary>The second part of a box split over a change of page width (step 11c): without a top edge, it still keeps its children's margins inside.</summary>
     public bool Continued { get; init; }
 }
@@ -194,6 +201,9 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         Count();
         var block = new CssBlock(style) { Id = element.Attribute("id"), Element = element.Name, Marker = marker, Strings = Strings(element, style) };
         var inlines = new List<CssInline>();
+
+        // A link laid out as a block (a flex item, display: block) keeps its link on its text.
+        var span = element.Name == "a" && Link(element.Attribute("href")) is { } link ? new CssSpan(style.Inherit(), link, null) : null;
         var ordinal = element.Name == "ol" && int.TryParse(element.Attribute("start"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var start) ? start - 1 : 0;
         foreach (var child in element.Children)
         {
@@ -202,15 +212,16 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 ordinal = value - 1;
             }
 
-            ordinal = Walk(child, style, null, block, inlines, depth + 1, ordinal);
+            ordinal = Walk(child, style, span, block, inlines, depth + 1, ordinal, blockify: style.FlexContainer);
         }
 
-        Flush(block, inlines, last: true);
+        // Text directly in a flex container is an anonymous item of its own (css-flexbox-1 §4).
+        Flush(block, inlines, last: !style.FlexContainer);
         return block;
     }
 
     /// <summary>Adds a node to the block: text and inline elements to the current inline run, blocks as children. Returns the list counter.</summary>
-    private int Walk(HtmlNode node, CssStyle parentStyle, CssSpan? span, CssBlock block, List<CssInline> inlines, int depth, int ordinal = 0)
+    private int Walk(HtmlNode node, CssStyle parentStyle, CssSpan? span, CssBlock block, List<CssInline> inlines, int depth, int ordinal = 0, bool blockify = false)
     {
         if (node.IsText)
         {
@@ -236,6 +247,14 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.Display == CssDisplay.None)
         {
             return ordinal;
+        }
+
+        if (blockify && !style.OutOfFlow)
+        {
+            // A flex item is a block whatever its display, and does not float (css-flexbox-1 §4).
+            style.Display = style.Display is CssDisplay.Inline or CssDisplay.InlineBlock ? CssDisplay.Block : style.Display;
+            style.InlineTable = false;
+            style.Float = "none";
         }
 
         Report(style);
@@ -315,7 +334,19 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.Display == CssDisplay.Table)
         {
             Flush(block, inlines, last: false);
-            block.Children.Add(BuildTable(node, style, depth));
+            if (blockify)
+            {
+                // A table as a flex item: laid out as a box holding it, which takes the item's flex properties.
+                var item = TableBox(node, style, depth);
+                (item.Style.FlexGrow, item.Style.FlexShrink, item.Style.FlexBasis, item.Style.FlexBasisContent, item.Style.AlignSelf, item.Style.Order)
+                    = (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent, style.AlignSelf, style.Order);
+                block.Children.Add(item);
+            }
+            else
+            {
+                block.Children.Add(BuildTable(node, style, depth));
+            }
+
             return ordinal;
         }
 

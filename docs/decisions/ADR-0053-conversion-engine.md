@@ -1259,6 +1259,35 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
     text (not in phase 10 either), `aspect-ratio`, and percentages against an indefinite height (taken as `auto`, as
     in phase 10).
 
+### Step 14a (2026-12-15)
+
+- **Box tree:** the children of a flex container become blocks (`inline`, `inline-block` and `inline-table` are
+  blockified, floats do not float); text directly in it is an anonymous item; an anonymous box holding only
+  out-of-flow boxes is no item and lays out where the container starts. `min-width` and `min-height` keep `auto`
+  (as 0 everywhere but in a flex item), so nothing else changes.
+- **Layout:** a flex container is a context of its own; its items are laid out as inline-blocks (`LayoutOwnBox`), at
+  the size §9.7 resolves (the freeze loop, stopped after 1,000 rounds), the cross size measured at that width
+  (`MeasureContent`, cached per box and width), stretched with `fixedHeight`. A column with an indefinite height takes
+  its items' height within its min-height and max-height (§9.2). Its intrinsic widths for an enclosing shrink-to-fit
+  are its items' side by side (row) or the widest (column). A list item keeps its marker as a flex item.
+- **Checks:** grow, shrink weighed by the basis, all `justify-content` values, gaps, auto margins, `row-reverse`,
+  `align-items`/`align-self`, a column, `inline-flex`, text items, list markers, a move to the next page, and hostile
+  input (20,000 items with limits, 200 nested containers in rows and in columns, huge factors and lengths), each
+  failing without its part (five counter-checks). Chrome comparison on a page of invoice and report patterns: all 113
+  words in the same order, horizontally within 1.8 pt; vertically Chrome's whole-pixel borders and margins add about
+  a point per row, and one word that fits Chrome's line by a fraction of a point wraps here.
+- **Audit** (an independent review with probes; each fix with a check that fails without it): a table as an item lost
+  its content (now wrapped like a floated table, the box taking the item's flex properties); a link as an item lost
+  its link (a block-level `<a>` now carries it on its text, also outside flex containers); an item holding only an
+  absolute box or an anchor, and white space around an absolute child, were taken for non-items or phantom items;
+  `inline-flex` stood on its bottom edge (now on its first item's baseline, kept across nested containers);
+  `column-reverse` overlapped items when moving one to the next page (pages are now taken in visual order); `max-height`
+  did not hold a row item and its line; a percentage `row-gap` was of the width (now of a definite height, else 0);
+  `justify-content: start | end | left | right` now stay physical in reversed directions. Left for 14c: an item higher
+  than a page is measured as if unbroken, so its later content can overlap what follows it. Left as in phase 10: a
+  percentage height inside a stretched item is taken as auto.
+
+## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.
 - The model will grow where RTF, DOC and EMF need what it lacks; such changes go into the phase that needs them.
