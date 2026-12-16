@@ -13,22 +13,29 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Two jobs: a deploy step right after the upload in the same job sometimes does not find the artifact yet.
 jobs:
-  deploy:
+  upload:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: upload
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
       - id: deployment
         uses: actions/deploy-pages@v5
