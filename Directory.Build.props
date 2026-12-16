@@ -41,7 +41,7 @@
     Repository metadata and symbols (snupkg) are set so that the sources stay traceable.
   -->
   <PropertyGroup>
-    <Version>1.16.0</Version>
+    <Version>1.16.1</Version>
     <Authors>Maik Rehder</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/m-rehder/Reglet</RepositoryUrl>

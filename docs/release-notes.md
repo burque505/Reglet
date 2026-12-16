@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.16.1
 
 ### HTML to PDF: line breaks, clipping and page breaks
 
