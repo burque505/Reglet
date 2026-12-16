@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.16.0
 
 ### Flexbox in HTML to PDF
 
