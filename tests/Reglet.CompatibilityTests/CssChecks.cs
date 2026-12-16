@@ -42,6 +42,7 @@ internal static class CssChecks
             SizesPages();
             LaysOutFlexboxes();
             WrapsFlexLines();
+            BreaksFlexAcrossPages();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
@@ -1050,8 +1051,11 @@ internal static class CssChecks
         // Audit: max-height holds an item and its line; column-reverse over a page break keeps its items apart.
         var held = Write($"<style>{Square}</style><div style='display: flex; align-items: flex-start'><div style='max-height: 20pt; overflow: hidden; {Red}'>{string.Join("<br>", Enumerable.Repeat("line", 8))}</div></div><div style='height: 10pt; {Blue}'></div>").Pdf;
         Require(Enumerable.Range(0, 20).Any(x => RedAt(held, x, 18)) && BlueAt(held, 2, 25) && !Enumerable.Range(0, 20).Any(x => RedAt(held, x, 40)), "max-height in a row");
+        // A column item breaks over the page as a block does (14c); one that avoids breaks inside moves whole, in visual order.
         var reversedColumn = Write($"<style>{Square}</style><div style='height: 150pt'></div><div style='display: flex; flex-direction: column-reverse'><div style='height: 30pt; {Red}'></div><div style='height: 30pt; {Blue}'></div><div style='height: 30pt; background: #0f0'></div></div>").Pdf;
-        Require(Page(reversedColumn, 2).Is(5, 15, 0, 0, 255) && RedAt(reversedColumn, 5, 45, page: 2) && Page(reversedColumn).Is(5, 165, 0, 255, 0), "column-reverse over a page break");
+        Require(Page(reversedColumn).Is(5, 195, 0, 0, 255) && Page(reversedColumn, 2).Is(5, 5, 0, 0, 255) && RedAt(reversedColumn, 5, 25, page: 2) && Page(reversedColumn).Is(5, 165, 0, 255, 0), "column-reverse over a page break");
+        var avoiding = Write($"<style>{Square}</style><div style='height: 150pt'></div><div style='display: flex; flex-direction: column-reverse'><div style='height: 30pt; {Red}'></div><div style='height: 30pt; break-inside: avoid; {Blue}'></div><div style='height: 30pt; background: #0f0'></div></div>").Pdf;
+        Require(Page(avoiding, 2).Is(5, 15, 0, 0, 255) && RedAt(avoiding, 5, 45, page: 2) && Page(avoiding).Is(5, 165, 0, 255, 0) && Page(avoiding).Is(5, 195, 255, 255, 255), "an item avoiding breaks inside moves whole");
 
         // Audit of the port: a card stretched to its line is a column of that height, its foot pushed to the bottom.
         var card = Flex("", $"<div style='display: flex; flex-direction: column; width: 50pt'><div style='height: 10pt; {Red}'></div><div style='margin-top: auto; height: 10pt; {Blue}'></div></div><div style='width: 20pt; height: 100pt; background: #0f0'></div>");
@@ -1080,6 +1084,69 @@ internal static class CssChecks
 
         var reported = string.Join(" | ", Write("<div style='display: flex; flex-wrap: wrap'><div style='order: 2'>a</div><div style='align-self: baseline'>b</div></div>").Result.Warnings.Select(warning => warning.Message));
         Require(reported.Length == 0, "wrap, order and baselines are laid out (14b): " + reported);
+    }
+
+    /// <summary>Phase 14c: flex lines and items over page breaks, on a 200pt square page.</summary>
+    private static void BreaksFlexAcrossPages()
+    {
+        const string Red = "background: #f00";
+        const string Green = "background: #0f0";
+        var lines = string.Join("<br>", Enumerable.Range(1, 30).Select(i => $"line {i}")) + "<br>END";
+
+        // The page and the order on it of two words: what follows a broken item stands after its last line.
+        static (int Page, int At) Where(IReadOnlyList<string> pages, string word)
+        {
+            var page = pages.ToList().FindIndex(text => text.Contains(word, StringComparison.Ordinal));
+            return (page, page < 0 ? -1 : pages[page].IndexOf(word, StringComparison.Ordinal));
+        }
+
+        bool After(IReadOnlyList<string> pages, string first, string second) => Where(pages, first) is var (p1, a1) && Where(pages, second) is var (p2, a2) && p1 >= 0 && p2 >= 0 && (p2 > p1 || (p2 == p1 && a2 > a1));
+
+        // A row item higher than a page breaks inside; the stretched item beside it goes along; what follows comes after.
+        var row = Write($"<style>{Square}</style><div style='display: flex'><div style='width: 100pt'>{lines}</div><div style='width: 50pt; {Red}'></div></div><p>AFTER</p>").Pdf;
+        var rowPages = Texts(row);
+        Require(rowPages.Count >= 3 && After(rowPages, "END", "AFTER") && Page(row, 2).Is(120, 100, 255, 0, 0), "a row item higher than a page: " + string.Join(" | ", rowPages));
+
+        // A column item breaks inside as a block does; the next item follows its last line.
+        var column = Texts(Write($"<style>{Square}</style><div style='display: flex; flex-direction: column'><div>{lines}</div><div>AFTER</div></div><p>LAST</p>").Pdf);
+        Require(After(column, "END", "AFTER") && After(column, "AFTER", "LAST"), "a column item over pages: " + string.Join(" | ", column));
+
+        // Measured from a page top an item's unbreakable blocks break once (it is 320pt high); from 90pt down they break
+        // twice and it ends at 520pt, on page 3 at 120: the stretched item beside it and what follows go along.
+        var spacer = "<div style='height: 90pt'></div>";
+        var inner = "<div style='height: 120pt; break-inside: avoid'></div><div style='height: 120pt; break-inside: avoid'></div>";
+        var grownRow = Write($"<style>{Square}</style>{spacer}<div style='display: flex'><div style='width: 100pt'>{inner}</div><div style='width: 50pt; {Red}'></div></div>").Pdf;
+        Require(Page(grownRow, 3).Is(120, 110, 255, 0, 0) && Page(grownRow, 3).Is(120, 130, 255, 255, 255), "a row item grows across a break inside");
+        var grownColumn = Write($"<style>{Square}</style>{spacer}<div style='display: flex; flex-direction: column'><div>{inner}</div><div style='height: 10pt; {Green}'></div></div>").Pdf;
+        Require(Page(grownColumn, 3).Is(5, 125, 0, 255, 0) && Page(grownColumn, 3).Is(5, 15, 255, 255, 255), "a column item grows across a break inside");
+
+        // Audit: a card's footer held at its bottom by margin-top: auto stays there when the line grows (the free space
+        // takes up the push); a row of definite height and a column item with max-height keep their heights.
+        var card = Write($"<style>{Square}</style>{spacer}<div style='display: flex'><div style='display: flex; flex-direction: column; width: 60pt; {Green}'><div>{inner}</div>"
+            + $"<div style='margin-top: auto; height: 10pt; background: #00f'></div></div><div style='width: 50pt; {Red}'></div></div>").Pdf;
+        Require(Page(card, 3).Is(5, 125, 0, 0, 255) && Texts(card).Count == 3, "a card's footer stays at its bottom");
+        var definite = Write($"<style>{Square}</style><div style='height: 100pt'></div><div style='display: flex; height: 250pt'><div style='width: 60pt'>{lines}</div><div style='width: 50pt; {Red}'></div></div>").Pdf;
+        Require(Page(definite, 2).Is(80, 140, 255, 0, 0) && Page(definite, 2).Is(80, 160, 255, 255, 255), "a row of definite height keeps it across a break");
+        var clamped = Write($"<style>{Square}</style><div style='height: 170pt'></div><div style='display: flex; flex-direction: column'><div style='max-height: 40pt; overflow: hidden; {Red}'>{inner}{inner}</div>"
+            + $"<div style='height: 10pt; {Green}'></div></div>").Pdf;
+        Require(Page(clamped, 2).Is(30, 5, 255, 0, 0) && Page(clamped, 2).Is(30, 15, 0, 255, 0), "a column item keeps its max-height across a break");
+
+        // break-before and break-after on items: a row's line, a column's item.
+        var three = $"<div style='width: 80pt; height: 10pt; {Red}'></div><div style='width: 80pt; height: 10pt; {Red}'></div><div style='width: 80pt; height: 10pt; break-before: page; {Green}'></div>";
+        var forcedRow = Write($"<style>{Square}</style><div style='display: flex; flex-wrap: wrap'>{three}</div>").Pdf;
+        Require(Page(forcedRow, 2).Is(5, 5, 0, 255, 0) && Page(forcedRow).Is(5, 15, 255, 255, 255), "break-before on an item starts its line on a new page");
+        var forcedColumn = Write($"<style>{Square}</style><div style='display: flex; flex-direction: column'><div style='height: 10pt; break-after: page; {Red}'></div><div style='height: 10pt; {Green}'></div></div>").Pdf;
+        Require(Page(forcedColumn, 2).Is(5, 5, 0, 255, 0) && Page(forcedColumn).Is(5, 15, 255, 255, 255), "break-after on a column item");
+
+        // Hostile input: nested containers over many pages are laid out a bounded number of times.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var long_ = string.Join("<br>", Enumerable.Range(1, 400).Select(i => $"l{i}"));
+        var nestedRows = Write(string.Concat(Enumerable.Repeat("<div style='display: flex'><div>", 30)) + long_ + "<p>NESTED</p>");
+        var nestedColumns = Write(string.Concat(Enumerable.Repeat("<div style='display: flex; flex-direction: column'><div>", 30)) + long_ + "<p>NESTED</p>");
+        var bare = Write(string.Concat(Enumerable.Repeat("<div style='display: flex'>", 200)) + "<div>" + long_ + "</div>");
+        Require(Texts(nestedRows.Pdf).Any(text => text.Contains("NESTED", StringComparison.Ordinal)) && Texts(nestedColumns.Pdf).Any(text => text.Contains("NESTED", StringComparison.Ordinal))
+            && Texts(bare.Pdf).Any(text => text.Contains("l400", StringComparison.Ordinal))
+            && watch.Elapsed < TimeSpan.FromSeconds(30), $"nested containers over pages: {watch.Elapsed}");
     }
 
     /// <summary>Phase 14b: several lines (flex-wrap, align-content), order and baseline alignment, on a 200pt square page.</summary>

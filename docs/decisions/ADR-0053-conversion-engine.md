@@ -1283,8 +1283,8 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   `inline-flex` stood on its bottom edge (now on its first item's baseline, kept across nested containers);
   `column-reverse` overlapped items when moving one to the next page (pages are now taken in visual order); `max-height`
   did not hold a row item and its line; a percentage `row-gap` was of the width (now of a definite height, else 0);
-  `justify-content: start | end | left | right` now stay physical in reversed directions. Left for 14c: an item higher
-  than a page is measured as if unbroken, so its later content can overlap what follows it. Left as in phase 10: a
+  `justify-content: start | end | left | right` now stay physical in reversed directions. Left for 14c (solved there):
+  an item higher than a page is measured as if unbroken, so its later content can overlap what follows it. Left as in phase 10: a
   percentage height inside a stretched item is taken as auto.
 - **Audit of the Swift port** (no difference to .NET; three faults in both, fixed with checks): a stretched or flexed
   item that is itself a flex container now lays its items out in that height (a card whose foot has `margin-top:
@@ -1323,6 +1323,45 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   `space-evenly` centre lines that overflow, as they centre items (the spec's newer "safe center" fallback is not
   followed); `safe` and `unsafe` prefixes are not read; `order` changes the places, not the painting order of
   overlapping items, as decided for the reading order.
+
+### Step 14c (2026-12-16)
+
+- **Rows:** a line that crosses a page break moves to the next page whole when it fits there. Otherwise it breaks
+  inside its items as a table row breaks inside its cells: each item is laid out once at its real place (and undone)
+  to see how high it grows across the break, the line takes the highest, and the lines and boxes below move down by
+  the difference. In a breaking line the items stand at its top (cross alignment other than baseline would need the
+  final height before the break); stretched items fill the grown line, so their backgrounds run across the pages. This
+  solves what 14a left: an item higher than a page no longer overlaps what follows it.
+- **Columns:** a single column breaks between its items and inside them as blocks do: an image, or an item with
+  `break-inside: avoid`, that crosses a break moves to the next page when it fits there; any other item is laid out
+  once at its place, and what it grows beyond its measured height (its content measured from a page top) pushes the
+  items below. `column-reverse` takes the items top down as well. Shortcut: a wrapping column with several columns side
+  by side moves to the next page as a whole when it fits there; breaking its columns apart is left.
+- **Forced breaks:** `break-before: page` on an item starts its line (row) or the item (column) on a new page,
+  `break-after: page` the next one, between items of a container in the flow (not inside table cells, flex items,
+  floats or inline-blocks, as for blocks there). Left: the first item's `break-before` and the last's `break-after`
+  are not passed to the container as css-flexbox-1 §10 asks.
+- **Cost:** the trial layouts nest (an item holding a container on a break lays out its own items once more). Their
+  heights are kept by box, place, width and depth, since the outer trial and the final layout put an inner item at the
+  same place: a chain of nested containers then costs little (200 nested containers over 400 lines: 0.4 s, was 212 s
+  without; 30 levels: 0.04 s, was 1.1 s). They stop at a depth of three for where the place differs; deeper items keep
+  their measured height, which is right unless their content moves at a break. No trial layout runs while measuring
+  (an item's measured height is from a page top).
+- **Free space:** in a column the push of a grown or moved item is taken up first by the free space after it
+  (justify-content, auto margins, the end of a definite height), so a footer held at the bottom of a stretched card by
+  `margin-top: auto` stays there when the row's line grows. A row of definite height does not grow, a max-height
+  bounds the growth; a column item held below its content (max-height, shrunk) keeps its height.
+- **Checks:** a row item higher than a page with a stretched item beside it, a column item over pages, items growing
+  past their measured height (unbreakable blocks from 90 pt down) in rows and columns, `break-inside: avoid` and
+  `column-reverse` across a break, forced breaks in a wrapping row and a column, hostile input (30 nested rows and
+  columns, 200 nested containers, over 400 lines, under 30 s), each failing without its part (five counter-checks;
+  without the cache, depth 1000 did not end within minutes).
+- **Audit** (fixed with checks, in .NET and Swift): nested containers on a break cost about the cube of their depth
+  (the depth limit bounded only the trials running at once; now the cache); a card's footer held at its bottom left
+  the card when its row grew (pushed twice); a row of definite height grew past it; a column item with max-height
+  grew past it; an inline-flex box's baseline stayed at a `wrap-reverse` line's height before it grew. The forced
+  breaks are documented as they are (above). Left: an item with `overflow: hidden` whose clipped content runs over
+  several pages leaves empty pages, as a block does (phase 10).
 
 ## Consequences
 

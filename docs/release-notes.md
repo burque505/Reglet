@@ -12,7 +12,8 @@ markers. An item that is itself a flex container lays out in the height it is st
 `margin-top: auto` sits at the bottom. `flex-wrap` (also `wrap-reverse`) puts the items on several lines in rows and
 columns, shared out by `align-content`; `order` moves boxes while the reading order (tagged PDF) and the drawing order
 stay the document's; `align-items: baseline` sets items on one baseline. A line that crosses a page break moves to the
-next page whole (ADR-0053 phase 14, steps 14a and 14b; breaking inside lines follows). A link laid out as a block (`<a
+next page whole when it fits there, else breaks inside its items, and a column breaks between and inside its items as
+blocks do; `break-before` and `break-after` between items start new pages (ADR-0053 phase 14, steps 14a to 14c). A link laid out as a block (`<a
 style="display: block">`, or an `<a>` as a flex item) now keeps its link.
 
 ### List labels and legal numbering

@@ -1,10 +1,11 @@
 namespace Reglet;
 
 /// <summary>
-/// Flex containers (ADR-0053 phase 14, steps 14a and 14b): lines of items along a row or a column, sized by
+/// Flex containers (ADR-0053 phase 14, steps 14a to 14c): lines of items along a row or a column, sized by
 /// css-flexbox-1 §9. The items are laid out as inline-blocks are (their own context, painted above the flow); their sizes
-/// come from the measurement of floats and inline-blocks, once per box and width. Shortcut: a line, or a column item,
-/// that crosses a page break moves to the next page whole when it fits there (breaking inside follows in 14c).
+/// come from the measurement of floats and inline-blocks, once per box and width. Pages (14c): a line moves whole when it
+/// fits on the next page, else breaks inside its items; a column item breaks as a block. Shortcut: several columns side
+/// by side move together, they do not break.
 /// </summary>
 internal sealed partial class CssLayout
 {
@@ -106,6 +107,35 @@ internal sealed partial class CssLayout
 
     // The height LayoutOwnBox gives the flex container it lays out next (a stretched or flexed item); null without one.
     private double? _flexDefinite;
+
+    // Items laid out once to see how far they grow across page breaks, nested: past this depth they are not, and keep
+    // their measured height. With the cache below a chain of nested containers costs little at any depth; the depth
+    // bounds the cost where the cache misses (without it, 30 nested containers over 400 lines took 1.1 s at depth 3
+    // and 7 s at 4, each level about eight times the one below).
+    private const int MaxFlexProbeDepth = 3;
+    private int _flexProbes;
+
+    // Heights found by trial layouts, by box, place and remaining depth: in a chain of nested containers the outer trial
+    // and the final layout put an inner item at the same place, so each item is tried once a depth, not once per layout
+    // of every container around it. The place decides the pages, so the height is the same each time.
+    private readonly Dictionary<(CssBlock Box, double Y, double Width, BoxEdges Edges, double? Fixed, int Depth), double> _probed = [];
+
+    /// <summary>Lays an item out at its place to see how high it grows across page breaks, and undoes the layout.</summary>
+    private double Probe(CssBlock box, double x, double y, double contentWidth, double containingWidth, BoxEdges edges, double? fixedHeight)
+    {
+        var key = (box, Math.Round(y, 3), Math.Round(contentWidth, 3), edges, fixedHeight, _flexProbes);
+        if (_probed.TryGetValue(key, out var known))
+        {
+            return known;
+        }
+
+        _flexProbes++;
+        var start = Save();
+        var height = LayoutOwnBox(box, x, y, contentWidth, containingWidth, edges, fixedHeight: fixedHeight);
+        Restore(start);
+        _flexProbes--;
+        return _probed[key] = height;
+    }
 
     /// <summary>The justify-content keyword along the flex direction: start, end, left and right are physical (css-align-3 §6.1).</summary>
     private static string Justification(string keyword, bool row, bool reverse) => keyword switch
@@ -223,14 +253,26 @@ internal sealed partial class CssLayout
             sizes[0] = total;
         }
 
-        // Top down, a line that crosses a page break moves to the next page whole and pushes the lines below it.
+        // Top down: a line that crosses a page break moves to the next page whole when it fits there, else it breaks
+        // inside its items as a table row breaks inside its cells (14c); either pushes the lines below it.
         var placements = new List<FlexPlacement>(items.Count);
         var shift = 0.0;
         var firstLine = true;
+        var grown = 0.0;
+        List<FlexItem>? previous = null;
         foreach (var index in Enumerable.Range(0, lines.Count).OrderBy(index => positions[index]))
         {
             var (line, size) = (lines[index], sizes[index]);
             var lineTop = top + positions[index] + shift;
+
+            // break-before and break-after of the items are the line's (css-flexbox-1 §10).
+            if (_cellDepth == 0 && previous is not null && !AtPageStart(lineTop)
+                && (line.Any(item => item.Style.BreakBefore == CssBreak.Page) || previous.Any(item => item.Style.BreakAfter == CssBreak.Page)))
+            {
+                shift += NextPageStart(lineTop) - lineTop;
+                lineTop = NextPageStart(lineTop);
+            }
+
             if (Page(lineTop) != EndPage(lineTop + size) && FitsNextPage(size, lineTop) && !AtPageStart(lineTop))
             {
                 shift += NextPageStart(lineTop) - lineTop;
@@ -239,39 +281,73 @@ internal sealed partial class CssLayout
 
             var (lead, between, share) = Justify(Justification(style.JustifyContent, row: true, reverse), line, width - line.Sum(item => item.Target + item.Extra) - gap * Math.Max(0, line.Count - 1),
                 item => (item.Style.Margin[3].IsAuto ? 1 : 0) + (item.Style.Margin[1].IsAuto ? 1 : 0));
-            if (firstLine && line.Any(item => item.Ascent is not null))
-            {
-                // The container's baseline is the one its first line's items share (css-flexbox-1 §8.5).
-                _flexBaseline ??= lineTop + ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
-            }
 
-            // The baseline-aligned items stand flush with the line's cross start: its bottom with wrap-reverse.
-            var baseline = ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
-            var offset = lead;
-            foreach (var item in line)
+            // A line still crossing a page break is laid out once to see how far its items grow on the pages (lines
+            // moved down inside them); it grows to the tallest, its items stand at its top or stretch to it.
+            // A definite height or a max-height holds the growth (Max is the definite height when there is one).
+            var breaking = Page(lineTop) != EndPage(lineTop + size);
+            var baselineBefore = _flexBaseline;
+            var linePlacements = PlaceLine(size);
+            if (breaking && _measuring == 0 && _flexProbes < MaxFlexProbeDepth)
             {
-                var (itemStyle, edges) = (item.Style, item.Edges);
-                var stretched = Stretched(item, itemStyle.Height.IsAuto && !itemStyle.Margin[0].IsAuto && !itemStyle.Margin[2].IsAuto, size - edges.Vertical - edges.MarginTop - edges.MarginBottom,
-                    itemStyle.MinHeight, itemStyle.MaxHeight, edges.Vertical);
-                var (marginTop, marginBottom) = item.Ascent is { } itemAscent
-                    ? (edges.MarginTop + baseline - itemAscent, size - item.Cross - edges.Vertical - edges.MarginTop - baseline + itemAscent)
-                    : CrossMargins(CrossAlign(item.Align, wrapReverse), itemStyle.Margin[0].IsAuto, itemStyle.Margin[2].IsAuto, edges.MarginTop, edges.MarginBottom,
-                        size - item.Cross - edges.Vertical - edges.MarginTop - edges.MarginBottom);
-                var marginLeft = edges.MarginLeft + (itemStyle.Margin[3].IsAuto ? share : 0);
-                var marginRight = edges.MarginRight + (itemStyle.Margin[1].IsAuto ? share : 0);
-                var outer = item.Target + edges.Horizontal + marginLeft + marginRight;
-                var x = reverse ? left + width - offset - outer : left + offset;
-                if (firstLine)
+                var tallest = size;
+                foreach (var place in linePlacements)
                 {
-                    FlexBaseline(item, lineTop, marginTop, item.Target, item.Cross);
+                    tallest = Math.Max(tallest, Probe(place.Item.Box, place.X, place.Y, place.ContentWidth, width, place.Edges, place.Item.Clamped ? place.FixedHeight : null));
                 }
 
-                placements.Add(new FlexPlacement(item, x, lineTop, item.Target,
-                    edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom }, stretched || item.Clamped ? item.Cross : null));
-                offset += outer + gap + between;
+                tallest = Math.Min(tallest, size + Math.Max(0, height.Max - total - grown));
+                if (tallest > size + Epsilon)
+                {
+                    (shift, grown) = (shift + tallest - size, grown + tallest - size);
+                    size = tallest;
+                    _flexBaseline = baselineBefore;
+                    linePlacements = PlaceLine(size);
+                }
             }
 
+            placements.AddRange(linePlacements);
             firstLine = false;
+            previous = line;
+
+            List<FlexPlacement> PlaceLine(double size)
+            {
+                var placed = new List<FlexPlacement>(line.Count);
+                if (firstLine && line.Any(item => item.Ascent is not null))
+                {
+                    // The container's baseline is the one its first line's items share (css-flexbox-1 §8.5).
+                    _flexBaseline ??= lineTop + ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
+                }
+
+                // The baseline-aligned items stand flush with the line's cross start: its bottom with wrap-reverse.
+                var baseline = ascents[index] + (wrapReverse ? size - ascents[index] - descents[index] : 0);
+                var offset = lead;
+                foreach (var item in line)
+                {
+                    var (itemStyle, edges) = (item.Style, item.Edges);
+                    var stretched = Stretched(item, itemStyle.Height.IsAuto && !itemStyle.Margin[0].IsAuto && !itemStyle.Margin[2].IsAuto, size - edges.Vertical - edges.MarginTop - edges.MarginBottom,
+                        itemStyle.MinHeight, itemStyle.MaxHeight, edges.Vertical);
+                    var (marginTop, marginBottom) = item.Ascent is { } itemAscent
+                        ? (edges.MarginTop + baseline - itemAscent, size - item.Cross - edges.Vertical - edges.MarginTop - baseline + itemAscent)
+                        : breaking ? (edges.MarginTop, edges.MarginBottom)
+                        : CrossMargins(CrossAlign(item.Align, wrapReverse), itemStyle.Margin[0].IsAuto, itemStyle.Margin[2].IsAuto, edges.MarginTop, edges.MarginBottom,
+                            size - item.Cross - edges.Vertical - edges.MarginTop - edges.MarginBottom);
+                    var marginLeft = edges.MarginLeft + (itemStyle.Margin[3].IsAuto ? share : 0);
+                    var marginRight = edges.MarginRight + (itemStyle.Margin[1].IsAuto ? share : 0);
+                    var outer = item.Target + edges.Horizontal + marginLeft + marginRight;
+                    var x = reverse ? left + width - offset - outer : left + offset;
+                    if (firstLine)
+                    {
+                        FlexBaseline(item, lineTop, marginTop, item.Target, item.Cross);
+                    }
+
+                    placed.Add(new FlexPlacement(item, x, lineTop, item.Target,
+                        edges with { MarginLeft = marginLeft, MarginRight = marginRight, MarginTop = marginTop, MarginBottom = marginBottom }, stretched || item.Clamped ? item.Cross : null));
+                    offset += outer + gap + between;
+                }
+
+                return placed;
+            }
         }
 
         Use(EndPage(top + total + shift));
@@ -379,9 +455,13 @@ internal sealed partial class CssLayout
             }
         }
 
-        // Pages: a single column moves its items top down, each pushing what is below it; several columns side by side
-        // move to the next page together when they fit there (breaking them follows in 14c).
-        var shift = 0.0;
+        // Pages: a single column breaks between its items and inside them as blocks do (14c): top down, an item crossing
+        // a page break that is a picture or avoids breaks inside moves to the next page when it fits there; any other
+        // grows by what its content moves down on the pages, and pushes what is below it. The free space after an item
+        // (justify-content, auto margins, the end of a definite height) takes up the push first, so a footer held at the
+        // bottom of a stretched card stays there. Several columns side by side move to the next page together when they
+        // fit there (shortcut: breaking them is left).
+        var (shift, end) = (0.0, top);
         if (wrap)
         {
             if (Page(top) != EndPage(top + main) && FitsNextPage(main, top) && !AtPageStart(top))
@@ -397,12 +477,42 @@ internal sealed partial class CssLayout
             for (var index = 0; index < placements.Count; index++)
             {
                 var place = placements[index];
+                var (item, edges) = (place.Item, place.Edges);
+                var autoTop = edges.MarginTop - item.Edges.MarginTop;
+                if (index > 0)
+                {
+                    shift = Math.Max(0, shift - (place.Y + autoTop - end - gap));
+                }
+
+                end = place.Y + autoTop + item.Edges.MarginTop + item.Target + edges.Vertical + item.Edges.MarginBottom;
                 var y = place.Y + shift;
-                var outer = place.Item.Target + place.Edges.Vertical + place.Edges.MarginTop + place.Edges.MarginBottom;
-                if (Page(y) != EndPage(y + outer) && FitsNextPage(outer, y) && !AtPageStart(y))
+                if (_cellDepth == 0 && index > 0 && !AtPageStart(y)
+                    && (item.Style.BreakBefore == CssBreak.Page || placements[index - 1].Item.Style.BreakAfter == CssBreak.Page))
                 {
                     shift += NextPageStart(y) - y;
                     y = NextPageStart(y);
+                }
+
+                var outer = item.Target + edges.Vertical + edges.MarginTop + edges.MarginBottom;
+                if (Page(y) != EndPage(y + outer))
+                {
+                    if ((item.Box.Image is not null || item.Style.AvoidBreakInside) && FitsNextPage(outer, y) && !AtPageStart(y))
+                    {
+                        shift += NextPageStart(y) - y;
+                        y = NextPageStart(y);
+                    }
+                    else if (item.Box.Image is null && _measuring == 0 && _flexProbes < MaxFlexProbeDepth
+                        && item.Target >= ContentHeight(item.Box, place.ContentWidth, width, item.Edges) - Epsilon)
+                    {
+                        // An item held below its content (max-height, shrunk) keeps its height; any other grows by what
+                        // its content takes beyond its height across the breaks.
+                        var growth = Probe(item.Box, place.X, y, place.ContentWidth, width, edges, null) - outer;
+                        if (growth > Epsilon)
+                        {
+                            shift += growth;
+                            place = place with { FixedHeight = place.FixedHeight + growth };
+                        }
+                    }
                 }
 
                 placements[index] = place with { Y = y };
@@ -411,6 +521,12 @@ internal sealed partial class CssLayout
 
         var firstItem = placements.First(place => ReferenceEquals(place.Item, items[0]));
         FlexBaseline(items[0], firstItem.Y, firstItem.Edges.MarginTop, items[0].Cross, items[0].Target);
+        if (!wrap)
+        {
+            // What is still pushed past the column's end makes it longer.
+            shift = Math.Max(0, shift - (top + main - end));
+        }
+
         Use(EndPage(top + main + shift));
         LayOut(placements, width);
         return main + shift;
