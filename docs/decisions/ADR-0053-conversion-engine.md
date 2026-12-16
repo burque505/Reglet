@@ -1363,6 +1363,23 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   breaks are documented as they are (above). Left: an item with `overflow: hidden` whose clipped content runs over
   several pages leaves empty pages, as a block does (phase 10).
 
+### Step 14d (2026-12-16)
+
+- **Chrome comparison** over four templates with flex layouts (an invoice with flex rows as a table, a report with
+  KPI cards, two columns and a sidebar over three pages, a letter with sender line, address block, signatures and
+  wrapping enclosures, and a page of lines and columns higher than a page with `break-before`): the same page counts,
+  4,243 of 4,250 words matched in order, horizontally within 1.9 pt. Vertically the known drift of about 0.65 pt a
+  line (Chrome on macOS sets Helvetica at 1.09, Reglet at the 1.15 browsers give Arial) moves the breaks of the long
+  breaking page by one or two lines (21 words on the neighbouring page); everything else stands on the same page. The
+  flex layout adds nothing.
+- **Found on the way:** text after `letter-spacing` was spaced too, as the PDF's character spacing (`Tc`), like
+  horizontal scaling (`Tz`) and the stroke-only render mode of synthetic bold, is text state that outlives its text
+  object; the page renderer now resets them (also for DOCX to PDF). Check: text after a spaced span ends where it does
+  without one (counter-checked).
+- **Swift port:** the same code; all eleven pages of the templates are pixel-identical to .NET's.
+- **Hardening:** 200 nested containers across pages under a second (14c's cache), 20,000 items, factors cut at 10^6,
+  1,000 rounds of the flexible lengths, as recorded in docs/hardening.md.
+
 ## Consequences
 
 - Reglet becomes a converter between the common office formats without a new repository, package line or license.

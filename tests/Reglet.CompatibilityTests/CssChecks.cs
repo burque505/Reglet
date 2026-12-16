@@ -12,6 +12,7 @@ internal static class CssChecks
         try
         {
             WritesText();
+            ResetsLetterSpacing();
             DrawsTheBoxModel();
             CollapsesMargins();
             CentresAndSizesBoxes();
@@ -88,6 +89,20 @@ internal static class CssChecks
         Require(texts[0].Contains("Heading", StringComparison.Ordinal) && texts[0].Contains("Hello bold world.", StringComparison.Ordinal), "text: " + texts[0]);
         Require(result.Warnings.Count == 0, "no warnings: " + string.Join("; ", result.Warnings.Select(w => w.Message)));
         Require(Encoding.Latin1.GetString(pdf).Contains("(A test)", StringComparison.Ordinal), "title from <title>");
+    }
+
+    /// <summary>letter-spacing is the PDF's character spacing, text state that outlives its text object: text after it is not spaced.</summary>
+    private static void ResetsLetterSpacing()
+    {
+        int RightEdge(string first)
+        {
+            var page = Page(Write($"<style>{Square}</style><div>{first}</div><p style='margin: 0'>iiiiiiiiiiiiiiiiiiii</p>").Pdf);
+            return Enumerable.Range(0, 200).Last(x => Enumerable.Range(20, 15).Any(y => !page.Is(x, y, 255, 255, 255, 120)));
+        }
+
+        var after = RightEdge("<span style='letter-spacing: 3pt'>X</span>");
+        var plain = RightEdge("X");
+        Require(Math.Abs(after - plain) <= 1, $"text after letter-spacing ends at {after}, without at {plain}");
     }
 
     private static void DrawsTheBoxModel()

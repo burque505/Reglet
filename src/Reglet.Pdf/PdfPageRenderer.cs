@@ -1205,6 +1205,23 @@ internal sealed class PdfPageRenderer
         }
 
         content.EndText();
+
+        // Character spacing, scaling and the render mode are text state, kept past ET: back to their defaults, or every
+        // later piece of text would be spaced, scaled or only stroked.
+        if (Math.Abs(characterSpacing) > 1e-9)
+        {
+            content.SetCharacterSpacing(0);
+        }
+
+        if (Math.Abs(horizontalScaling - 100) > 1e-9)
+        {
+            content.SetHorizontalScaling(100);
+        }
+
+        if (font.SyntheticBold)
+        {
+            content.SetTextRenderMode(0);
+        }
     }
 
     /// <summary>

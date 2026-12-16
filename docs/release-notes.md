@@ -61,6 +61,8 @@ pages i, ii, iii and the like, also in the PDF.
 - `DateField.Format` keeps the date picture (DOCX `\@`, ODT date styles); bookmark references keep their number format.
 - DOCX: no empty `w:tabs`; an empty tab list clears the stops of the paragraph's style.
 - Flat OPC to DOCX gives the zip entries the fixed time, so the same file always gives the same bytes.
+- PDF: text after letter-spacing (CSS) or character spacing (Word), horizontal scaling or synthetic bold is no longer
+  spaced, scaled or only stroked as well; these are text state the PDF keeps past the text object, and are now reset.
 
 ## 1.15.0
 
