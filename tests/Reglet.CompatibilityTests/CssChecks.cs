@@ -996,6 +996,11 @@ internal static class CssChecks
         var bases = Flex("height: 10pt", $"<div style='flex: 0 1 100pt; {Red}'></div><div style='flex: 0 1 200pt; {Blue}'></div>");
         Require(RedAt(bases, 65, 5) && BlueAt(bases, 68, 5), "shrink weighed by the basis (100 - 33.3, 200 - 66.7)");
 
+        // Text around a line break is one item, on two lines; the element after it is the next.
+        var broken = Flex("", $"AA<br>BB<div style='width: 20pt; {Red}'></div>");
+        var apart = Flex("", $"<div>AA<br>BB</div><div style='width: 20pt; {Red}'></div>");
+        Require(Page(broken).Image.Png.SequenceEqual(Page(apart).Image.Png), "a line break in a container's text");
+
         // justify-content and gaps.
         var two = $"<div style='width: 20pt; height: 10pt; {Red}'></div><div style='width: 20pt; height: 10pt; {Blue}'></div>";
         var center = Flex("justify-content: center", two);
@@ -1153,12 +1158,83 @@ internal static class CssChecks
         var forcedColumn = Write($"<style>{Square}</style><div style='display: flex; flex-direction: column'><div style='height: 10pt; break-after: page; {Red}'></div><div style='height: 10pt; {Green}'></div></div>").Pdf;
         Require(Page(forcedColumn, 2).Is(5, 5, 0, 255, 0) && Page(forcedColumn).Is(5, 15, 255, 255, 255), "break-after on a column item");
 
+        // The container takes over the breaks at its ends; in wrapping and reversed order too. Nothing else moves.
+        string[] Order(string html) => [.. Texts(Write($"<style>{Square}</style>{html}").Pdf).Select(text => string.Concat(text.Where(c => !char.IsWhiteSpace(c))))];
+        void Pages(string what, string html, params string[] expected)
+        {
+            var got = Order(html);
+            Require(got.SequenceEqual(expected.Select(page => page.Replace(" ", "", StringComparison.Ordinal))), $"{what}: {string.Join(" | ", got)}");
+        }
+
+        const string Before = "break-before: page";
+        const string Behind = "break-after: page";
+        Pages("the first item's break-before", $"<p>A</p><div style='display: flex; padding: 5pt'><div style='{Before}'>B</div><div>C</div></div><p>D</p>", "A", "B C D");
+        Pages("any item of a single line", $"<p>A</p><div style='display: flex'><div>B</div><div style='{Before}'>C</div></div>", "A", "B C");
+        Pages("the last item's break-after", $"<p>A</p><div style='display: flex; flex-direction: column'><div>B</div><div style='{Behind}'>C</div></div><p>D</p>", "A B C", "D");
+        Pages("the visual last item's break-after", $"<div style='display: flex; flex-direction: column-reverse'><div style='{Behind}'>B</div><div>C</div></div><p>D</p>", "C B", "D");
+        Pages("through a nested container", $"<p>A</p><div style='display: flex; flex-direction: column'><div>B</div><div style='display: flex'><div style='{Before}'>C</div></div></div>", "A B", "C");
+
+        // Forced breaks inside an item: it breaks there, beside its neighbour, and what follows comes after it.
+        Pages("a break inside a row item", $"<div style='display: flex'><div>A<p style='{Before}'>B</p></div><div>C</div></div><p>D</p>", "A C", "B D");
+        Pages("a break inside a column item", $"<div style='display: flex; flex-direction: column'><div><p style='{Behind}'>A</p><p>B</p></div><div>C</div></div><p>D</p>", "A", "B C D");
+        Pages("a break in nested containers", $"<div style='display: flex'><div style='display: flex; flex-direction: column'><div><p>A</p><p style='{Before}'>B</p></div><div>C</div></div></div><p>D</p>", "A", "B C D");
+        foreach (var direction in new[] { "row", "column" })
+        {
+            var open = string.Concat(Enumerable.Repeat($"<div style='display: flex; flex-direction: {direction}'><div>", 12));
+            var close = string.Concat(Enumerable.Repeat("</div></div>", 12));
+            Pages($"breaks in twelve nested containers ({direction})", $"{open}<p>A</p><p style='{Before}'>B</p><p style='{Before}'>C</p>{close}<p>D</p>", "A", "B", "C D");
+        }
+
+        Pages("a break after an item's last child", $"<div style='display: flex; flex-direction: column'><div><p style='{Behind}'>A</p></div><div>B</div></div>", "A", "B");
+        Pages("a break between table rows in an item", $"<div style='display: flex'><table><tr><td>A</td></tr><tr style='{Before}'><td>B</td></tr></table></div><p>D</p>", "A", "B D");
+        Pages("no break in a table cell or float in an item", $"<div style='display: flex'><div><table><tr><td><p>A</p><p style='{Before}'>B</p></td></tr></table><div style='float: left'><p style='{Before}'>C</p></div></div></div>", "A B C");
+        var lowLine = $"<style>p {{ margin: 0 }}</style><div style='height: 150pt'></div><div style='display: flex'><div><p>A</p><div style='height: 30pt'></div><p style='{Before}'>B</p></div></div><p>D</p>";
+        Pages("a line with a break inside does not move whole", lowLine, "A", "B D");
+
+        // Audit: the rest of a page before a break is no free space to share out in a container stretched over it: its
+        // content starts where it did, and a footer still ends at the bottom, beside a higher neighbour too.
+        var steps = $"<div>{string.Concat(Enumerable.Range(1, 4).Select(i => $"<div style='height: 20pt; {Red}; {(i > 1 ? Before : "")}'>{i}</div>"))}</div>";
+        foreach (var (outer, inside) in new[] { ("", "justify-content: center"), ("", "justify-content: flex-end"), ("", "flex-direction: column-reverse"), ("", "justify-content: space-around"), ("flex-direction: column", "justify-content: center") })
+        {
+            var nested = Write($"<style>{Square}</style><div style='display: flex; {outer}'><div style='display: flex; flex-direction: column; {inside}'>{steps}</div></div><p>D</p>").Pdf;
+            Require(Texts(nested).Count == 4 && Page(nested).Is(5, 1, 255, 0, 0) && Page(nested, 4).Is(5, 18, 255, 0, 0) && Texts(nested)[3].Contains('D'), $"breaks in a stretched column ({outer} {inside}): {Texts(nested).Count}");
+        }
+
+        var footer = $"<div style='margin-top: auto; height: 10pt; {Green}'></div>";
+        var high = Write($"<style>{Square}</style><div style='display: flex'><div style='display: flex; flex-direction: column; width: 60pt'>{steps}{footer}</div><div style='width: 50pt; height: 700pt'></div></div>").Pdf;
+        Require(Page(high).Is(5, 1, 255, 0, 0) && Page(high, 4).Is(5, 98, 0, 255, 0) && Page(high, 4).Is(5, 88, 255, 255, 255), "a footer beside a higher neighbour");
+        var held = Write($"<style>{Square}</style><div style='height: 100pt'></div><div style='display: flex; height: 60pt'><div style='display: flex; flex-direction: column; justify-content: center; width: 60pt'>{steps}</div></div>").Pdf;
+        Require(Page(held).Is(5, 92, 255, 0, 0) && Page(held).Is(5, 80, 255, 255, 255) && Page(held, 4).Is(5, 18, 255, 0, 0), "breaks in a row of definite height");
+
+        // A picture beside an item with a break is not cut: its line moves. A break that falls at a page top changes no alignment.
+        var picture = $"<img style='width: 50pt; height: 100pt' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='20'%3E%3Crect width='10' height='20' fill='red'/%3E%3C/svg%3E\">";
+        var beside = Write($"<style>{Square}</style><div style='height: 150pt'></div><div style='display: flex'>{picture}<div>A<p style='{Before}'>B</p></div></div>").Pdf;
+        Require(Page(beside, 2).Is(25, 2, 255, 0, 0) && Page(beside, 2).Is(25, 97, 255, 0, 0) && Texts(beside).Count == 3, "a picture beside a break");
+        var centred = Write($"<style>{Square}</style><div style='display: flex; align-items: center'><div style='height: 100pt; width: 50pt'></div><div><div style='height: 20pt; width: 20pt; {Before}; {Red}'></div></div></div>").Pdf;
+        Require(Page(centred).Is(60, 42, 255, 0, 0) && Page(centred).Is(60, 38, 255, 255, 255), "a break at a page top keeps the alignment");
+
+        Pages("wrap-reverse: the first line shown is the last of the document", $"<p>A</p><div style='display: flex; flex-wrap: wrap-reverse'><div style='width: 100%; {Before}'>B</div><div style='width: 100%'>C</div></div><p>D</p>", "A C", "B D");
+        Pages("a table's first row has no break before it", $"<style>p {{ margin: 0 }}</style><div style='height: 150pt'></div><div style='display: flex'><table><tr style='{Before}'><td>A</td></tr></table><div style='height: 100pt'></div></div><p>D</p>", "", "A D");
+        Pages("a positioned table is not clipped", "<table style='position: relative; overflow: hidden'><tr><td>A<div style='position: absolute; top: 250pt'>B</div></td></tr></table><p>D</p>", "A D", "B");
+        var many = string.Concat(Enumerable.Repeat("<div style='display: flex; flex-direction: column'>", 5)) + string.Concat(Enumerable.Repeat($"<div><p>A</p><p style='{Before}'>B</p></div>", 1100)) + string.Concat(Enumerable.Repeat("</div>", 5));
+        Require(Order(many + "<p>END</p>") is { Length: 1101 } all && all[^1] == "BEND", "more items with breaks than trials in nested containers");
+
+        // Clipped content takes no pages, and links to it still have a target; content that is not clipped keeps its own.
+        var clippedBlock = Order($"<div style='height: 50pt; overflow: hidden'>{lines}<p id='x'>X</p></div><p>D</p><a href='#x'>E</a>");
+        Require(clippedBlock.Length == 1 && clippedBlock[0].Contains('D') && clippedBlock[0].Contains('E'), "a clipped block: " + string.Join(" | ", clippedBlock));
+        var tall = "<div style='height: 900pt'></div>";
+        Pages("clipped items", $"<div style='display: flex'><div style='height: 50pt; overflow: hidden'>A{tall}</div></div><p>D</p>", "A D");
+        Pages("a clipped absolute box", $"<div style='position: relative; height: 50pt; overflow: hidden'>A<div style='position: absolute'>{tall}B</div></div><p>D</p>", "A D");
+        Pages("a clipped column item", $"<div style='display: flex; flex-direction: column'><div style='max-height: 50pt; overflow: hidden'>A{tall}</div><div>B</div></div>", "A B");
+        Require(Order($"<div style='overflow: hidden'>A{tall}</div>").Length == 5, "an unclipped block keeps its pages");
+
         // Hostile input: nested containers over many pages are laid out a bounded number of times.
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var long_ = string.Join("<br>", Enumerable.Range(1, 400).Select(i => $"l{i}"));
         var nestedRows = Write(string.Concat(Enumerable.Repeat("<div style='display: flex'><div>", 30)) + long_ + "<p>NESTED</p>");
         var nestedColumns = Write(string.Concat(Enumerable.Repeat("<div style='display: flex; flex-direction: column'><div>", 30)) + long_ + "<p>NESTED</p>");
         var bare = Write(string.Concat(Enumerable.Repeat("<div style='display: flex'>", 200)) + "<div>" + long_ + "</div>");
+        _ = Write(string.Concat(Enumerable.Repeat("<div style='display: flex; flex-direction: column; min-height: 300pt; justify-content: center'><div style='display: flex; margin: auto 0'>", 40)) + $"<div>{long_}<p style='{Before}'>B</p></div>");
         Require(Texts(nestedRows.Pdf).Any(text => text.Contains("NESTED", StringComparison.Ordinal)) && Texts(nestedColumns.Pdf).Any(text => text.Contains("NESTED", StringComparison.Ordinal))
             && Texts(bare.Pdf).Any(text => text.Contains("l400", StringComparison.Ordinal))
             && watch.Elapsed < TimeSpan.FromSeconds(30), $"nested containers over pages: {watch.Elapsed}");

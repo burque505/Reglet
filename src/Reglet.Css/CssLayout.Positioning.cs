@@ -101,6 +101,9 @@ internal sealed partial class CssLayout
 
     private void SetClip(int clip, (double Left, double Top, double Width, double Bottom) box) => _clips[clip].Box = box;
 
+    /// <summary>Content clipped away below a box's bottom takes no pages: the last page is the box's, or the one used before it.</summary>
+    private void DropClippedPages(int lastPage, double bottom) => _lastPage = Math.Max(lastPage, Math.Min(_lastPage, EndPage(bottom)));
+
     private Container PushContainer()
     {
         var container = new Container { Clip = _clip };
@@ -160,7 +163,13 @@ internal sealed partial class CssLayout
         var container = PushContainer();
         var bookmarks = _bookmarks.Count;
         FlowBlock(box, containingLeft, containingWidth);
-        PopContainer(container, _paddingBox);
+        var (lastPage, paddingBox) = (_lastPage, _paddingBox);
+        PopContainer(container, paddingBox);
+        if (style.Overflow != "visible" && box.Table is null)
+        {
+            DropClippedPages(lastPage, paddingBox.Bottom);
+        }
+
         _stack = outer;
 
         // Percentages of top and bottom resolve against a height the containing block does not know yet: 0 (shortcut).

@@ -44,6 +44,11 @@ internal sealed partial class CssLayout
     // Inside a table cell: forced page breaks do not apply (CSS 2.1 §13.3.1 allows breaks between rows only).
     private int _cellDepth;
 
+    // How many of those levels are flex items in the flow: in them forced page breaks do apply.
+    private int _flexItemDepth;
+
+    private bool ForcedBreaks => _cellDepth == _flexItemDepth;
+
     /// <param name="fonts">The fonts.</param>
     /// <param name="pageBox">The paper and margins of the page at an index with a name.</param>
     /// <param name="warn">Collects the warnings.</param>
@@ -59,13 +64,13 @@ internal sealed partial class CssLayout
         _cancellationToken = cancellationToken;
     }
 
-    /// <summary>The drawings in painting order.</summary>
-    public IEnumerable<CssOperation> Operations => _canvas.Concat(Painted());
+    /// <summary>The drawings in painting order, without those clipped away on pages the document does not have.</summary>
+    public IEnumerable<CssOperation> Operations => _canvas.Concat(Painted()).Where(operation => operation.Page <= _lastPage);
 
-    public IEnumerable<(int Page, string Name, double Y)> Bookmarks => _bookmarks.Where(place => place.Set is null).Select(place => (place.Page, place.Name, place.Y));
+    public IEnumerable<(int Page, string Name, double Y)> Bookmarks => _bookmarks.Where(place => place.Set is null).Select(place => (Math.Min(place.Page, _lastPage), place.Name, place.Y));
 
     /// <summary>The string-set assignments with their page and y on the paper.</summary>
-    public IEnumerable<(int Page, double Y, CssStringSet Set)> Strings => _bookmarks.Where(place => place.Set is not null).Select(place => (place.Page, place.Y, place.Set!));
+    public IEnumerable<(int Page, double Y, CssStringSet Set)> Strings => _bookmarks.Where(place => place.Set is not null).Select(place => (Math.Min(place.Page, _lastPage), place.Y, place.Set!));
 
     /// <summary>The paper and margins of a laid out page.</summary>
     public CssPageBox PageBox(int page) => PageAt(page).Box;
@@ -484,7 +489,7 @@ internal sealed partial class CssLayout
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var style = box.Style;
-        if (_cellDepth == 0 && (_breakPending || style.BreakBefore == CssBreak.Page))
+        if (ForcedBreaks && (_breakPending || Breaks(box).Before))
         {
             ForcedBreak();
         }
@@ -559,6 +564,7 @@ internal sealed partial class CssLayout
         // overflow other than visible clips what is inside to the padding box.
         var clips = style.Overflow != "visible" && box.Image is null;
         var outerClip = _clip;
+        var lastPage = _lastPage;
         _clip = clips ? NewClip() : _clip;
         if (clips && style.Relative)
         {
@@ -606,10 +612,11 @@ internal sealed partial class CssLayout
         {
             SetClip(_clip, _paddingBox);
             _clip = outerClip;
+            DropClippedPages(lastPage, bottom);
         }
 
         Paint(slot, style, borderBoxLeft, frame.Top!.Value, borderBoxWidth, bottom);
-        if (style.BreakAfter == CssBreak.Page && _cellDepth == 0)
+        if (ForcedBreaks && (style.FlexContainer ? Breaks(box).After : style.BreakAfter == CssBreak.Page))
         {
             _breakPending = true;
         }

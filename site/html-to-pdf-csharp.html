@@ -73,14 +73,15 @@ foreach (var warning in result.Warnings)
       <li>Blocks and inline text: margins that collapse, padding, borders, backgrounds, rounded corners, alignment and justification, line height, lists</li>
       <li>Tables: column and row spans, automatic and fixed column widths, separated or collapsed borders, the header repeated on every page</li>
       <li>Floats with text around them, <code>inline-block</code>, relative, absolute and fixed positioning with <code>z-index</code></li>
+      <li>Flexbox: rows and columns, <code>flex-wrap</code>, <code>gap</code>, alignment, <code>order</code>, and page breaks between and inside items</li>
       <li>Paged media: <code>@page</code> size and margins, page breaks with orphans and widows, the sixteen margin boxes with <code>counter(page)</code> and <code>counter(pages)</code></li>
       <li>Running headers with <code>string-set</code> and <code>string()</code></li>
       <li>Own size and margins for <code>:first</code>, <code>:left</code>, <code>:right</code> and named pages, for example a landscape page for a wide table</li>
       <li>A tagged PDF (headings, paragraphs, lists, tables, figures, links) and <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA on request</a></li>
       <li>Images from <code>data:</code> URIs (PNG, JPEG, SVG). Nothing is fetched from the network.</li>
     </ul>
-    <p>Flex and grid containers are laid out as blocks, and form controls are not drawn; the writer's warnings name
-    everything it left out or laid out otherwise.</p>
+    <p>Grid containers are laid out as blocks, and form controls are not drawn; the writer's warnings name everything it
+    left out or laid out otherwise.</p>
 
     <h2>A landscape page for a wide table</h2>
     <pre><code class="language-css">@page wide { size: A4 landscape }

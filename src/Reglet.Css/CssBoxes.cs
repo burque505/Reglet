@@ -252,9 +252,10 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return ordinal;
         }
 
-        if (blockify && !style.OutOfFlow)
+        if (blockify && !style.OutOfFlow && node.Name != "br")
         {
-            // A flex item is a block whatever its display, and does not float (css-flexbox-1 §4).
+            // A flex item is a block whatever its display, and does not float (css-flexbox-1 §4). A line break is no item:
+            // it belongs to the text around it, as in browsers.
             style.Display = style.Display is CssDisplay.Inline or CssDisplay.InlineBlock ? CssDisplay.Block : style.Display;
             style.InlineTable = false;
             style.Float = "none";

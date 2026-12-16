@@ -1,5 +1,18 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### HTML to PDF: line breaks, clipping and page breaks
+
+- A `<br>` directly in a flex container belongs to the text around it: `A<br>B` is one item on two lines, not items side
+  by side.
+- Content clipped away by `overflow` below a box's height no longer adds empty pages.
+- Forced page breaks apply inside flex items: the item breaks there beside its neighbours, and what follows the
+  container comes after it. `break-before` on a container's first item and `break-after` on its last are the
+  container's, also through nested containers. Not applied, as before, inside table cells, floats and inline-blocks, and
+  inside the items of a wrapping column.
+- More than three flex containers nested on a page break: what follows them no longer stands on an earlier page.
+
 ## 1.16.0
 
 ### Flexbox in HTML to PDF

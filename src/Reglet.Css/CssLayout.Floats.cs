@@ -295,7 +295,7 @@ internal sealed partial class CssLayout
     /// Lays out a float or inline-block whose margin box stands at (<paramref name="left"/>, <paramref name="top"/>):
     /// its background and borders above the flow's, its content a context of its own. Returns the height of its margin box.
     /// </summary>
-    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges, int layer = 1, double? fixedHeight = null)
+    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges, int layer = 1, double? fixedHeight = null, bool breaks = false, double growth = 0)
     {
         var style = box.Style;
         (layer, _layer) = (_layer, layer);
@@ -325,6 +325,7 @@ internal sealed partial class CssLayout
             // An absolute box holds the absolute boxes inside it; overflow other than visible clips its content.
             var container = style.OutOfFlow ? PushContainer() : null;
             var outerClip = _clip;
+            var lastPage = _lastPage;
             var clips = style.Overflow != "visible";
             _clip = clips ? NewClip() : _clip;
             if (container is not null)
@@ -333,9 +334,9 @@ internal sealed partial class CssLayout
             }
 
             // A flex container stretched or flexed to a height lays its items out in it (css-flexbox-1 §9.8).
-            _flexDefinite = box.Style.FlexContainer ? fixedHeight : null;
-            height = Contained(box, contentLeft, contentWidth, contentTop);
-            _flexDefinite = null;
+            (_flexDefinite, _flexGrowth) = box.Style.FlexContainer ? (fixedHeight, growth) : (null, 0);
+            height = Contained(box, contentLeft, contentWidth, contentTop, breaks);
+            (_flexDefinite, _flexGrowth) = (null, 0);
             if (fixedHeight is { } given)
             {
                 height = given;
@@ -360,6 +361,11 @@ internal sealed partial class CssLayout
             if (container is not null)
             {
                 PopContainer(container, padding);
+            }
+
+            if (clips)
+            {
+                DropClippedPages(lastPage, padding.Item4);
             }
         }
 
@@ -438,9 +444,10 @@ internal sealed partial class CssLayout
 
     /// <summary>
     /// Content laid out in a block formatting context of its own (a table cell, a float, an inline-block): margins stay
-    /// inside, forced page breaks do not apply, and its floats are held in it. Returns its height; the flow position is kept.
+    /// inside, forced page breaks do not apply (but with <paramref name="breaks"/>, in a flex item in the flow), and its
+    /// floats are held in it. Returns its height; the flow position is kept.
     /// </summary>
-    private double Contained(CssBlock block, double left, double width, double top)
+    private double Contained(CssBlock block, double left, double width, double top, bool breaks = false)
     {
         var (y, positive, negative, breakPending, floats) = (_y, _positive, _negative, _breakPending, _floats);
         var waiting = _waiting.ToList();
@@ -448,12 +455,15 @@ internal sealed partial class CssLayout
         _positive = _negative = 0;
         _breakPending = false;
         _floats = new();
+        var flexItemDepth = _flexItemDepth;
+        _flexItemDepth += breaks && ForcedBreaks ? 1 : 0;
         _cellDepth++;
         _y = top;
         Content(block, left, width, 0, 0);
         Resolve();
         _y = Math.Max(_y, FloatBottom("both"));
         _cellDepth--;
+        _flexItemDepth = flexItemDepth;
         var height = Math.Max(0, _y - top);
         _waiting.Clear();
         _waiting.AddRange(waiting);

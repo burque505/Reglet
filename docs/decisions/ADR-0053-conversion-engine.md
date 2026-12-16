@@ -1340,7 +1340,7 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
 - **Forced breaks:** `break-before: page` on an item starts its line (row) or the item (column) on a new page,
   `break-after: page` the next one, between items of a container in the flow (not inside table cells, flex items,
   floats or inline-blocks, as for blocks there). Left: the first item's `break-before` and the last's `break-after`
-  are not passed to the container as css-flexbox-1 §10 asks.
+  are not passed to the container as css-flexbox-1 §10 asks (solved after 14d).
 - **Cost:** the trial layouts nest (an item holding a container on a break lays out its own items once more). Their
   heights are kept by box, place, width and depth, since the outer trial and the final layout put an inner item at the
   same place: a chain of nested containers then costs little (200 nested containers over 400 lines: 0.4 s, was 212 s
@@ -1361,7 +1361,7 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   the card when its row grew (pushed twice); a row of definite height grew past it; a column item with max-height
   grew past it; an inline-flex box's baseline stayed at a `wrap-reverse` line's height before it grew. The forced
   breaks are documented as they are (above). Left: an item with `overflow: hidden` whose clipped content runs over
-  several pages leaves empty pages, as a block does (phase 10).
+  several pages leaves empty pages, as a block does (phase 10; solved after 14d).
 
 ### Step 14d (2026-12-16)
 
@@ -1379,6 +1379,33 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
 - **Swift port:** the same code; all eleven pages of the templates are pixel-identical to .NET's.
 - **Hardening:** 200 nested containers across pages under a second (14c's cache), 20,000 items, factors cut at 10^6,
   1,000 rounds of the flexible lengths, as recorded in docs/hardening.md.
+
+### After 14d: three faults left open (2026-12-16)
+
+- **`<br>` in a container:** it was made an item of its own, so the text before and after it stood side by side. It now
+  stays in the anonymous item of the text around it, as in browsers.
+- **Clipped content and pages:** content below the bottom of a box with `overflow` other than visible counted towards
+  the pages. After such a box (and the absolute boxes it holds) the last page is the box's own; drawings on pages the
+  document does not have are dropped, and a link target among them stands on the last page.
+- **Forced breaks inside items:** flex items in the flow keep them (14c switched them off), also between the rows of a
+  table in an item. A line with one is not moved whole; it is laid out once to see how high it grows, as a line crossing
+  a page break. `break-before` of the first line and `break-after` of the last are the container's (css-flexbox-1 §10).
+  Shortcuts: of a wrapping row only the very first and last item count for that, since the lines are not known before
+  the layout; in a wrapping column the breaks inside items stay off, as it does not break.
+- **Trial layouts:** the depth of three was too small: below four nested containers the box after them kept the place
+  of the unbroken height, on an earlier page. Trials now go to any depth, at most 1,000 repeated ones of a box in a document
+  deeper than three levels (a place that differs between trial and final layout can double them per level), kept by box
+  and place alone.
+- **Audit** (before the commit; fixed with checks): a container stretched over a break took the rest of the broken page
+  for free space, so `justify-content: center`, auto margins or `column-reverse` pushed its content down, up to blank
+  pages: an item's growth across breaks is now handed to it apart from its height and not shared out. A picture (or an
+  item with `break-inside: avoid`) beside an item with a break was cut at the page end: the line moves. A break at a
+  page top switched the line's alignment off. `wrap-reverse` broke twice. A break before a table's first row or after
+  its last counted as one inside. A positioned table with `overflow: hidden` lost its later pages (tables are not
+  clipped). Left: in a nested wrapping container every break counts as one inside, so such a line may break where it
+  could have moved whole.
+- **Checks:** each part with one that fails without it (27 counter-checks); 22 HTML files without such breaks (the 14d
+  templates among them) render pixel-identical to 1.16.0. Not compared with Chrome yet.
 
 ## Consequences
 

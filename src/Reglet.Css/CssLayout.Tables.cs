@@ -91,7 +91,7 @@ internal sealed partial class CssLayout
         Anchor(box, outerTop, AtPageStart(flowBefore) || AtPageStart(outerTop) || Page(outerTop) > Page(flowBefore));
 
         Margin(style.Margin[2].Resolve(containingWidth));
-        if (style.BreakAfter == CssBreak.Page && _cellDepth == 0)
+        if (style.BreakAfter == CssBreak.Page && ForcedBreaks)
         {
             _breakPending = true;
         }
@@ -196,7 +196,7 @@ internal sealed partial class CssLayout
             _cancellationToken.ThrowIfCancellationRequested();
             var end = grid.BlockEnd[r];
             var header = r < grid.HeaderRows;
-            if (!header && _cellDepth == 0 && (breakAfter || grid.Rows[r].Row.Style.BreakBefore == CssBreak.Page) && !AtPageStart(_y) && lastPage >= 0)
+            if (!header && ForcedBreaks && (breakAfter || grid.Rows[r].Row.Style.BreakBefore == CssBreak.Page) && !AtPageStart(_y) && lastPage >= 0)
             {
                 _y = NextPageStart(_y);
             }
