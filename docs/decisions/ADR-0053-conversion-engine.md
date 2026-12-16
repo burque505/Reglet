@@ -1405,7 +1405,11 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   clipped). Left: in a nested wrapping container every break counts as one inside, so such a line may break where it
   could have moved whole.
 - **Checks:** each part with one that fails without it (27 counter-checks); 22 HTML files without such breaks (the 14d
-  templates among them) render pixel-identical to 1.16.0. Not compared with Chrome yet.
+  templates among them) render pixel-identical to 1.16.0.
+- **Chrome comparison:** 24 one-case pages: 18 agree (same pages, words within 2 pt). The other six are left as they
+  are: Chrome shares out the rest of a page before a break as free space (a centred, end-aligned or reversed stretched
+  column starts lower on its first page, a table's rows grow into it, a footer beside a higher neighbour ends three pages
+  after it), and it moves a picture that does not fit alone, where here its whole line moves.
 
 ## Consequences
 
