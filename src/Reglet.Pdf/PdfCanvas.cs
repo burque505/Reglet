@@ -69,7 +69,8 @@ public sealed class PdfCanvas
             new PdfStandardFontManager(file, resources),
             new PdfTrueTypeFontManager(file, resources, _options.Kerning, _options.Ligatures),
             PdfDocumentBuilder.ResolveFonts(_options),
-            requireEmbeddedFonts: _options.PdfA != PdfAConformance.None);
+            requireEmbeddedFonts: _options.PdfA != PdfAConformance.None,
+            requireGlyphs: _options.PdfUA);
     }
 
     /// <summary>Title, author, creator and the other metadata of the file.</summary>

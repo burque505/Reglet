@@ -20,6 +20,7 @@ internal static class TocCopyChecks
         {
             ReadsATableOfContentsOverParagraphs();
             KeepsTheRestOfAnUnfinishedField();
+            ReadsAnEndOutsideARun();
             ReadsManyUnfinishedFieldsInLinearTime();
             WritesRtfEntriesInsideTheField();
             ReadsTheRtfEntriesBack();
@@ -76,6 +77,13 @@ internal static class TocCopyChecks
             $"page references keep their numbers: {pages[0].BookmarkName} {pages[0].Result} {pages[1].Result}");
         Require(Text(toc.Entries![0]).StartsWith("Intro", StringComparison.Ordinal), "the first entry's text: " + Text(toc.Entries![0]));
         Require(blocks.OfType<Paragraph>().Any(paragraph => Text(paragraph) == "Body text"), "the text after the table of contents is still read");
+    }
+
+    /// <summary>A field end written straight into the paragraph (not in a run, as no Word writes it) is read, not thrown on.</summary>
+    private static void ReadsAnEndOutsideARun()
+    {
+        var blocks = ReadDocx(TocBody.Replace("<w:p><w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>", "<w:p><w:fldChar w:fldCharType='end'/></w:p>", StringComparison.Ordinal)).Sections[0].Blocks;
+        Require(blocks.OfType<Paragraph>().Any(paragraph => Text(paragraph) == "Body text"), "the text after the table of contents is read");
     }
 
     private static void KeepsTheRestOfAnUnfinishedField()

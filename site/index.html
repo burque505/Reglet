@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reglet – create, read and convert Word, Excel, PDF and HTML in .NET</title>
+  <meta name="description" content="Reglet is a free .NET library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Reglet – create, read and convert Word, Excel, PDF and HTML in .NET">
+  <meta property="og:description" content="Reglet is a free .NET library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Reglet",
+   "description": "Create, read and convert Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files in .NET with no dependencies.",
+   "codeRepository": "https://github.com/m-rehder/Reglet", "programmingLanguage": "C#", "license": "https://opensource.org/licenses/MIT",
+   "runtimePlatform": ".NET 10"}
+  </script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html" aria-current="page">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Documents in .NET, with no dependencies</h1>
+    <p class="lead">Reglet creates, reads and converts Word (DOCX), Excel (XLSX), LibreOffice (ODT, ODS), PDF, HTML,
+    Markdown and RTF files. It lays out HTML as PDF with CSS, fills PDF forms and draws pages as images. It needs only
+    the .NET base class library: no Office, no LibreOffice, no browser, no native libraries.</p>
+    <pre><code class="language-shell">dotnet add package Reglet</code></pre>
+    <p>Reglet targets .NET 10 and runs on Windows, macOS and Linux, also with Native AOT. It is free under the MIT
+    license.</p>
+
+    <h2>One document, every format</h2>
+    <p>Build a document once and write it as DOCX, ODT, PDF, HTML or Markdown:</p>
+    <pre><code class="language-csharp">using Reglet;
+
+var document = PortableDocument.Create()
+    .Metadata(title: "Monthly report", author: "Example Ltd")
+    .Heading("March 2026")
+    .Paragraph(p =&gt; p.Text("Status: ").Bold("on track"))
+    .BulletList("Layout finished", "Proofs sent", "Printing next week")
+    .Table(t =&gt; t.Header("Metric", "Value").Row("Pages", "40").Row("Pictures", "12"))
+    .Build();
+
+await DocumentWriter.WriteAsync(document, "report.docx");
+await DocumentWriter.WriteAsync(document, "report.odt");
+await DocumentWriter.WriteAsync(document, "report.pdf");</code></pre>
+    <p>Every writer returns what a format could not show (a chart in HTML, for example), so nothing is lost silently.</p>
+
+    <h2>What do you want to do?</h2>
+    <ul class="tasks">
+      <li><a href="html-to-pdf-csharp.html">Convert HTML to PDF in C#</a> with a CSS layout, page headers and page numbers</li>
+      <li><a href="create-word-docx-dotnet.html">Create Word documents (DOCX)</a> without Office</li>
+      <li><a href="convert-docx-to-pdf-csharp.html">Convert DOCX, DOC, ODT or RTF to PDF</a> and pages to PNG images</li>
+      <li><a href="fill-pdf-forms-csharp.html">Read, fill and flatten PDF forms</a></li>
+      <li><a href="pdf-ua-accessible-pdf-dotnet.html">Write accessible PDF: tagged PDF, PDF/UA and PDF/A</a></li>
+      <li><a href="excel-xlsx-dotnet.html">Create Excel workbooks (XLSX) and LibreOffice Calc (ODS)</a></li>
+    </ul>
+
+    <h2>For AI agents</h2>
+    <p>The MCP server <code>Reglet.Mcp</code> lets AI agents create, convert, read, fill and validate the same files:
+    <code>dotnet tool install -g Reglet.Mcp</code>. A summary for language models is in
+    <a href="https://github.com/m-rehder/Reglet/blob/main/llms.txt">llms.txt</a>.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

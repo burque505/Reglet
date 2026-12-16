@@ -1460,21 +1460,24 @@ internal sealed class RtfReader
                 UnderlineStyle = format.Underline == basis.Underline ? null : format.Underline,
                 UnderlineColor = format.Underline != TextUnderlineStyle.None ? ColorAt(format.UnderlineColor) : null,
                 Strikethrough = format.Strike == basis.Strike ? null : format.Strike,
-                Baseline = format.Baseline != TextBaseline.Normal ? format.Baseline : null,
+                Baseline = format.Baseline == basis.Baseline ? null : format.Baseline,
                 AllCaps = format.Caps == basis.Caps ? null : format.Caps,
                 SmallCaps = format.SmallCaps == basis.SmallCaps ? null : format.SmallCaps,
                 Hidden = format.Hidden == basis.Hidden ? null : format.Hidden,
-                Effects = format.Effects != TextEffects.None ? format.Effects : null,
+                Effects = format.Effects == basis.Effects ? null : format.Effects,
                 Color = format.Color == basis.Color ? null : color ?? Color.Black,
-                Background = ColorAt(format.Background),
-                Highlight = ColorAt(format.Highlight),
+
+                // shortcut: the model has no "no background" or "no highlight", so a run without the style's keeps it.
+                Background = format.Background == basis.Background ? null : ColorAt(format.Background),
+                Highlight = format.Highlight == basis.Highlight ? null : ColorAt(format.Highlight),
                 FontFamily = font == basisFont ? null : family,
                 FontSize = size == basisSize ? null : Length.FromPoints(size / 2.0),
                 CharacterSpacing = format.Spacing == basis.Spacing ? null : Twips(format.Spacing),
-                HorizontalScaling = format.Scale != 0 ? format.Scale : null,
-                Position = format.Position != 0 ? Length.FromPoints(format.Position / 2.0) : null,
-                Kerning = format.Kerning > 0 ? Length.FromPoints(format.Kerning / 2.0) : null,
-                Border = format.Border is { Style: not BorderStyle.None } relativeBorder ? BorderOf(relativeBorder) : null,
+                HorizontalScaling = format.Scale == basis.Scale ? null : format.Scale != 0 ? format.Scale : 100,
+                Position = format.Position == basis.Position ? null : Length.FromPoints(format.Position / 2.0),
+                Kerning = format.Kerning == basis.Kerning ? null : Length.FromPoints(Math.Max(0, format.Kerning) / 2.0),
+                Border = format.Border == basis.Border ? null
+                    : format.Border is { Style: not BorderStyle.None } relativeBorder ? BorderOf(relativeBorder) : new ParagraphBorder(BorderStyle.None),
             };
         }
 
@@ -1689,10 +1692,11 @@ internal sealed class RtfReader
             KeepWithNext = format.KeepNext == basis.KeepNext ? null : format.KeepNext,
             KeepTogether = format.Keep == basis.Keep ? null : format.Keep,
             PageBreakBefore = format.PageBreakBefore == basis.PageBreakBefore ? null : format.PageBreakBefore,
-            WidowControl = format.Widows == basis.Widows ? null : style.WidowControl,
-            TabStops = SameTabs(format.Tabs, basis.Tabs) ? null : format.Tabs,
+            WidowControl = format.Widows == basis.Widows ? null : format.Widows != false,
+            TabStops = SameTabs(format.Tabs, basis.Tabs) ? null : format.Tabs ?? [],
             Borders = format.Top == basis.Top && format.LeftBorder == basis.LeftBorder && format.Bottom == basis.Bottom && format.RightBorder == basis.RightBorder
-                ? null : style.Borders,
+                ? null : style.Borders ?? ParagraphBorders.None,
+            // shortcut: the model has no "no background", so a paragraph without the style's background keeps it.
             Background = format.Background == basis.Background ? null : ColorAt(format.Background),
             RightToLeft = format.RightToLeft == basis.RightToLeft ? null : format.RightToLeft,
         };

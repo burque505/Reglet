@@ -55,6 +55,7 @@ internal sealed partial class CssLayout
         var tableLeft = containingLeft + marginLeft;
 
         // A table's margins collapse with its siblings', never with its content.
+        var flowBefore = _y;
         if (!restarted)
         {
             Margin(style.Margin[0].Resolve(containingWidth));
@@ -67,7 +68,7 @@ internal sealed partial class CssLayout
         // A table whose first row moves to the next page, or that avoids breaks inside and fits on a page, starts there
         // again whole: its captions, top border and background go along.
         var placed = TableBody(box, outer, tableLeft, width, columns, containingWidth, outerTop, mayRestart: !AtPageStart(outerTop));
-        if (!placed || (style.AvoidBreakInside && Page(outerTop) != EndPage(_y) && _y - outerTop <= _pageHeight && !AtPageStart(outerTop)))
+        if (!placed || (style.AvoidBreakInside && Page(outerTop) != EndPage(_y) && FitsNextPage(_y - outerTop, outerTop) && !AtPageStart(outerTop)))
         {
             Restore(state);
             outerTop = _y = NextPageStart(outerTop);
@@ -87,14 +88,10 @@ internal sealed partial class CssLayout
 
         Use(EndPage(_y));
         _paddingBox = (tableLeft, outerTop, width, _y);
-        if (box.Id is { Length: > 0 } id)
-        {
-            Use(Page(outerTop));
-            _bookmarks.Add((Page(outerTop), id, PaperY(outerTop, Page(outerTop))));
-        }
+        Anchor(box, outerTop, AtPageStart(flowBefore) || AtPageStart(outerTop) || Page(outerTop) > Page(flowBefore));
 
         Margin(style.Margin[2].Resolve(containingWidth));
-        if (style.BreakAfter == CssBreak.Page && _cellDepth == 0)
+        if (style.BreakAfter == CssBreak.Page && ForcedBreaks)
         {
             _breakPending = true;
         }
@@ -199,7 +196,7 @@ internal sealed partial class CssLayout
             _cancellationToken.ThrowIfCancellationRequested();
             var end = grid.BlockEnd[r];
             var header = r < grid.HeaderRows;
-            if (!header && _cellDepth == 0 && (breakAfter || grid.Rows[r].Row.Style.BreakBefore == CssBreak.Page) && !AtPageStart(_y) && lastPage >= 0)
+            if (!header && ForcedBreaks && (breakAfter || grid.Rows[r].Row.Style.BreakBefore == CssBreak.Page) && !AtPageStart(_y) && lastPage >= 0)
             {
                 _y = NextPageStart(_y);
             }
@@ -216,9 +213,9 @@ internal sealed partial class CssLayout
             var edges = cellEdges.Count;
             var top = _y;
             var bottom = Block(r, end, top);
-            if (Page(top) != EndPage(bottom) && bottom - top <= _pageHeight && !AtPageStart(top) && top != headerEnd)
+            if (Page(top) != EndPage(bottom) && FitsNextPage(bottom - top, top) && !AtPageStart(top) && top != headerEnd)
             {
-                if (mayRestart && !bodyStarted && bottom - outerTop <= _pageHeight)
+                if (mayRestart && !bodyStarted && FitsNextPage(bottom - outerTop, outerTop))
                 {
                     return false;
                 }
@@ -250,7 +247,7 @@ internal sealed partial class CssLayout
 
         return true;
 
-        bool Repeats() => grid.HeaderRows > 0 && headerHeight <= _pageHeight / 4;
+        bool Repeats() => grid.HeaderRows > 0 && headerHeight <= PageHeight(Page(outerTop)) / 4;
 
         void RepeatHeader()
         {
@@ -420,11 +417,7 @@ internal sealed partial class CssLayout
     {
         var height = Contained(block, left, width, top);
         _y = top + height;
-        if (block.Id is { Length: > 0 } id)
-        {
-            Use(Page(top));
-            _bookmarks.Add((Page(top), id, PaperY(top, Page(top))));
-        }
+        Anchor(block, top);
 
         return height;
     }
@@ -469,8 +462,8 @@ internal sealed partial class CssLayout
         for (var page = first; page <= last; page++)
         {
             Use(page);
-            var pdfTop = PdfY(Math.Max(top, page * _pageHeight), page);
-            var pdfBottom = PdfY(Math.Min(bottom, (page + 1) * _pageHeight), page);
+            var pdfTop = PdfY(Math.Max(top, PageStart(page)), page);
+            var pdfBottom = PdfY(Math.Min(bottom, PageStart(page + 1)), page);
             slot.Add(new CssOperation(page, (renderer, _) =>
             {
                 renderer.BeginArtifact();
@@ -527,8 +520,8 @@ internal sealed partial class CssLayout
                 for (var page = first; page <= last; page++)
                 {
                     Use(page);
-                    var pdfTop = PdfY(Math.Max(top, page * _pageHeight), page);
-                    var pdfBottom = PdfY(Math.Min(bottom, (page + 1) * _pageHeight), page);
+                    var pdfTop = PdfY(Math.Max(top, PageStart(page)), page);
+                    var pdfBottom = PdfY(Math.Min(bottom, PageStart(page + 1)), page);
                     slot.Add(new CssOperation(page, (renderer, _) =>
                     {
                         renderer.BeginArtifact();

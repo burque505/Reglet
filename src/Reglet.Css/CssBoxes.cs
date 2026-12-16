@@ -28,6 +28,22 @@ internal sealed class CssBlock(CssStyle style)
 
     /// <summary>Its structure element in the tagged PDF; null for a box that has none of its own (<c>html</c>, <c>body</c>).</summary>
     public PdfTag? Tag { get; set; }
+
+    /// <summary>Its <c>string-set</c> assignments, recorded where the box starts; null without any.</summary>
+    public List<CssStringSet>? Strings { get; set; }
+
+    /// <summary>
+    /// In a flex container, a box that is no flex item: an anonymous box holding only out-of-flow boxes, anchors and
+    /// collapsible white space (css-flexbox-1 §4: absolutely positioned children are not items).
+    /// </summary>
+    public bool OutsideFlex => Element is null && Inlines is { } inlines
+        && inlines.All(inline => inline is CssOutOfFlowInline or CssAnchor || (inline is CssText text && DocumentWhiteSpace(text.Text)));
+
+    /// <summary>White space as CSS means it (space, tab, line feed, carriage return, form feed): a no-break space is text.</summary>
+    public static bool DocumentWhiteSpace(string text) => text.All(c => c is ' ' or '\t' or '\n' or '\r' or '\f');
+
+    /// <summary>The second part of a box split over a change of page width (step 11c): without a top edge, it still keeps its children's margins inside.</summary>
+    public bool Continued { get; init; }
 }
 
 /// <summary>A table: its captions, columns and row groups, in the order of the source (CSS 2.1 §17.2).</summary>
@@ -98,8 +114,14 @@ internal sealed record CssText(string Text, CssStyle Style, CssSpan? Span) : Css
 
 internal sealed record CssLineBreak(CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
-/// <summary>A named destination inside the text (an inline element with an <c>id</c>).</summary>
-internal sealed record CssAnchor(string Name, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
+/// <summary>A named destination inside the text (an inline element with an <c>id</c>), or a <c>string-set</c> assignment when <see cref="Set"/> is set.</summary>
+internal sealed record CssAnchor(string Name, CssStyle Style, CssSpan? Span) : CssInline(Style, Span)
+{
+    public CssStringSet? Set { get; init; }
+}
+
+/// <summary>A <c>string-set</c> assignment (CSS GCPM §1.1): the string's name, its value and its place in document order.</summary>
+internal sealed record CssStringSet(string Name, string Value, int Order);
 
 internal sealed record CssImageInline(CssImage Image, CssStyle Style, CssSpan? Span) : CssInline(Style, Span);
 
@@ -171,11 +193,20 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
     }
 
+    private int _assignments;
+
+    /// <summary>The <c>string-set</c> assignments of an element in document order, null without any.</summary>
+    private List<CssStringSet>? Strings(HtmlNode element, CssStyle style)
+        => style.StringSet is { } value ? CssMarginBoxes.StringSets(value, element, warn).Select(set => new CssStringSet(set.Name, set.Value, _assignments++)).ToList() : null;
+
     private CssBlock BuildBlock(HtmlNode element, CssStyle style, int depth, CssMarker? marker)
     {
         Count();
-        var block = new CssBlock(style) { Id = element.Attribute("id"), Element = element.Name, Marker = marker };
+        var block = new CssBlock(style) { Id = element.Attribute("id"), Element = element.Name, Marker = marker, Strings = Strings(element, style) };
         var inlines = new List<CssInline>();
+
+        // A link laid out as a block (a flex item, display: block) keeps its link on its text.
+        var span = element.Name == "a" && Link(element.Attribute("href")) is { } link ? new CssSpan(style.Inherit(), link, null) : null;
         var ordinal = element.Name == "ol" && int.TryParse(element.Attribute("start"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var start) ? start - 1 : 0;
         foreach (var child in element.Children)
         {
@@ -184,15 +215,16 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 ordinal = value - 1;
             }
 
-            ordinal = Walk(child, style, null, block, inlines, depth + 1, ordinal);
+            ordinal = Walk(child, style, span, block, inlines, depth + 1, ordinal, blockify: style.FlexContainer);
         }
 
-        Flush(block, inlines, last: true);
+        // Text directly in a flex container is an anonymous item of its own (css-flexbox-1 §4).
+        Flush(block, inlines, last: !style.FlexContainer);
         return block;
     }
 
     /// <summary>Adds a node to the block: text and inline elements to the current inline run, blocks as children. Returns the list counter.</summary>
-    private int Walk(HtmlNode node, CssStyle parentStyle, CssSpan? span, CssBlock block, List<CssInline> inlines, int depth, int ordinal = 0)
+    private int Walk(HtmlNode node, CssStyle parentStyle, CssSpan? span, CssBlock block, List<CssInline> inlines, int depth, int ordinal = 0, bool blockify = false)
     {
         if (node.IsText)
         {
@@ -218,6 +250,15 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.Display == CssDisplay.None)
         {
             return ordinal;
+        }
+
+        if (blockify && !style.OutOfFlow && node.Name != "br")
+        {
+            // A flex item is a block whatever its display, and does not float (css-flexbox-1 §4). A line break is no item:
+            // it belongs to the text around it, as in browsers.
+            style.Display = style.Display is CssDisplay.Inline or CssDisplay.InlineBlock ? CssDisplay.Block : style.Display;
+            style.InlineTable = false;
+            style.Float = "none";
         }
 
         Report(style);
@@ -288,7 +329,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             {
                 Flush(block, inlines, last: false);
                 Count();
-                block.Children.Add(new CssBlock(style) { Image = image, Id = node.Attribute("id"), Element = "img" });
+                block.Children.Add(new CssBlock(style) { Image = image, Id = node.Attribute("id"), Element = "img", Strings = Strings(node, style) });
             }
 
             return ordinal;
@@ -297,7 +338,19 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (style.Display == CssDisplay.Table)
         {
             Flush(block, inlines, last: false);
-            block.Children.Add(BuildTable(node, style, depth));
+            if (blockify)
+            {
+                // A table as a flex item: laid out as a box holding it, which takes the item's flex properties.
+                var item = TableBox(node, style, depth);
+                (item.Style.FlexGrow, item.Style.FlexShrink, item.Style.FlexBasis, item.Style.FlexBasisContent, item.Style.AlignSelf, item.Style.Order)
+                    = (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent, style.AlignSelf, style.Order);
+                block.Children.Add(item);
+            }
+            else
+            {
+                block.Children.Add(BuildTable(node, style, depth));
+            }
+
             return ordinal;
         }
 
@@ -352,6 +405,11 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             inlines.Add(new CssAnchor(name, style, inner));
         }
 
+        foreach (var set in Strings(node, style) ?? [])
+        {
+            inlines.Add(new CssAnchor(set.Name, style, inner) { Set = set });
+        }
+
         foreach (var child in node.Children)
         {
             ordinal = Walk(child, style, inner, block, inlines, depth + 1, ordinal);
@@ -366,7 +424,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         if (node.Name == "img")
         {
             Count();
-            return Image(node) is { } image ? new CssBlock(style) { Image = image, Id = node.Attribute("id"), Element = "img" } : null;
+            return Image(node) is { } image ? new CssBlock(style) { Image = image, Id = node.Attribute("id"), Element = "img", Strings = Strings(node, style) } : null;
         }
 
         if (style.Display == CssDisplay.Table)
@@ -397,7 +455,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
     {
         Count();
         var table = new CssTable();
-        var box = new CssBlock(style) { Table = table, Id = element.Attribute("id"), Element = element.Name };
+        var box = new CssBlock(style) { Table = table, Id = element.Attribute("id"), Element = element.Name, Strings = Strings(element, style) };
         CssRowGroup? implicitGroup = null;
         CssRow? openRow = null;
         var cells = new CellRun(this, depth);
@@ -540,6 +598,12 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
     {
         Count();
         var group = new CssRowGroup(style, style.Display);
+        if (style.StringSet is not null)
+        {
+            // shortcut: a row group's assignments are not taken; put them on its first row.
+            warn("HTML to PDF: string-set on a row group is not applied.");
+        }
+
         CssRow? openRow = null;
         var cells = new CellRun(this, depth);
         foreach (var child in Parts(element))
@@ -586,6 +650,7 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
     {
         Count();
         var row = new CssRow(style);
+        var rowStrings = Strings(element, style);
         var cells = new CellRun(this, depth);
         foreach (var child in Parts(element))
         {
@@ -618,6 +683,14 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
 
         cells.Close();
+
+        // A row's assignments go with its first cell, where the row starts.
+        if (rowStrings is not null && row.Cells.Count > 0)
+        {
+            var first = row.Cells[0].Block;
+            first.Strings = [.. rowStrings, .. first.Strings ?? []];
+        }
+
         return row;
     }
 
@@ -677,7 +750,10 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return;
         }
 
-        var collapsible = inlines.All(inline => inline is CssText text && !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text));
+        // In a flex container white space alone is no item, also where it is preserved (css-flexbox-1 §4).
+        var collapsible = inlines.All(inline => inline is CssText text && (block.Style.FlexContainer
+            ? CssBlock.DocumentWhiteSpace(text.Text)
+            : !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text)));
         if (last && block.Children.Count == 0)
         {
             if (!collapsible)

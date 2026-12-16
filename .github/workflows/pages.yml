@@ -1,0 +1,41 @@
+name: Pages
+
+# The website in site/ (static HTML, no build step) published on GitHub Pages, which exists on GitHub only:
+# Forgejo reads .github/workflows too, so the job runs only on github.com (and Forgejo ignores a job with a
+# permissions block anyway).
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# Two jobs: a deploy step right after the upload in the same job sometimes does not find the artifact yet.
+jobs:
+  upload:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: upload
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

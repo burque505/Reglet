@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessible PDF in .NET: tagged PDF, PDF/UA and PDF/A – Reglet</title>
+  <meta name="description" content="Write accessible, tagged PDF files with PDF/UA-1 and PDF/A in C# and .NET: structure tree, alternative text, document language and embedded fonts. Free, MIT, no dependencies.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/pdf-ua-accessible-pdf-dotnet.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Accessible PDF in .NET: tagged PDF, PDF/UA and PDF/A – Reglet">
+  <meta property="og:description" content="Write accessible, tagged PDF files with PDF/UA-1 and PDF/A in C# and .NET: structure tree, alternative text, document language and embedded fonts. Free, MIT, no dependencies.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/pdf-ua-accessible-pdf-dotnet.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html" aria-current="page">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Accessible PDF: tagged PDF and PDF/UA</h1>
+    <p class="lead">Reglet writes tagged PDF: headings, paragraphs, lists, tables, figures with alternative text and
+    links in reading order. With <code>PdfWriteOptions.PdfUA</code> it claims PDF/UA-1, and it combines with PDF/A.</p>
+    <pre><code class="language-shell">dotnet add package Reglet</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var fonts = FontCollection.Empty.AddDefault(FontFace.LoadFile(fontPath));
+
+var document = PortableDocument.Create()
+    .Metadata(title: "Annual report 2026", language: "en")
+    .Heading("Annual report 2026")
+    .Paragraph("Revenue grew in every quarter.")
+    .Image(chartPng, ImageMediaType.Png, altText: "Revenue by quarter, rising from 1.2 to 1.9 million")
+    .Build();
+
+var result = await DocumentWriter.WriteAsync(document, "report-ua.pdf", new PdfWriteOptions
+{
+    PdfUA = true,
+    PdfA = PdfAConformance.PdfA2b,
+    FontCollection = fonts,
+});
+foreach (var warning in result.Warnings)
+{
+    Console.WriteLine(warning.Message);   // a missing title, language or alt text is reported here
+}</code></pre>
+
+    <h2>What PDF/UA needs from you</h2>
+    <ul>
+      <li><strong>A title and a language</strong> in the metadata; a missing one is reported.</li>
+      <li><strong>Alternative text</strong> for every picture that carries meaning; a picture without it is reported.</li>
+      <li><strong>Embedded fonts.</strong> The standard PDF fonts (Helvetica, Times, Courier) cannot be embedded.
+        Give your fonts in <code>FontCollection</code>; text in a standard font is still written, but then the file does
+        not claim PDF/UA and a warning says why. The file never claims more than it holds.</li>
+    </ul>
+
+    <h2>HTML to accessible PDF</h2>
+    <p>The <a href="html-to-pdf-csharp.html">CSS layout</a> takes the title from <code>&lt;title&gt;</code>, the
+    language from <code>&lt;html lang&gt;</code> and alternative text from <code>alt</code>:</p>
+    <pre><code class="language-csharp">using Reglet;
+
+var htmlOptions = new HtmlPdfOptions
+{
+    Pdf = new PdfWriteOptions { PdfUA = true, FontCollection = FontCollection.Empty.Add(FontFace.LoadFile(fontPath)) },
+};
+await using var output = File.Create("page-ua.pdf");
+await new HtmlPdfWriter().WriteAsync(
+    "&lt;html lang='en'&gt;&lt;title&gt;Notice&lt;/title&gt;&lt;style&gt;body { font-family: Arial }&lt;/style&gt;&lt;h1&gt;Notice&lt;/h1&gt;&lt;p&gt;Text.&lt;/p&gt;",
+    output, htmlOptions);</code></pre>
+    <p>Register the fonts under the family names the CSS uses. The default style sheet uses Times New Roman.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

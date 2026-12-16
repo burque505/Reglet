@@ -389,8 +389,13 @@ Tagged PDF as well as style and language information in DOCX and ODT.
 | Headers/footers | `/Artifact` | – | – |
 
 **PDF/UA (Q02):** display title, language, alternative texts, reading order and tagged PDF
-structure are set. Full PDF/UA conformance (e.g. `pdfuaid:part`, `Table` `/Headers`) is not
-assured; the audit (Q05) checks the structure offline, not with an external PDF/UA validator.
+structure are set. `PdfWriteOptions.PdfUA` claims PDF/UA-1 (`pdfuaid:part` in the XMP, with the
+PDF/A extension schema when PDF/A is set too); every font must be embedded, so text in a standard font
+(Helvetica, Times, Courier, which cannot be embedded) leaves the claim out with a warning — give the fonts in
+`FontCollection` (phase 11d) — and a missing title or language and an image without alternative text are reported. veraPDF (PDF/UA-1) passes a
+simple titled document with an embedded font; full conformance of every document (e.g. `Table`
+`/Headers`) is not assured. Merging or extracting pages drops the claim, since the copied pages
+lose the structure tree; a metadata edit keeps it.
 
 ## PDF/A archive formats (phase R)
 
@@ -951,6 +956,15 @@ placed by their offsets; written on the diagram path.
 - [x] 10e (first part): `@page` margin boxes (all sixteen, `counter(page)` and `counter(pages)`, sizes as css-page-3 §5.3.2), `:first`, `:left`, `:right`, named pages with `page`
 - [x] 10e (second part): a tagged PDF from the boxes (headings, paragraphs, lists with labels and bodies, tables, figures with alt text, links with object references), kids in document order, pagination artifacts
 - [x] 10c: floats with the lines beside them shortened, `clear` (also `<br clear>`), `inline-block` and `inline-table` on the line, block formatting contexts (`overflow`, `flow-root`, cells, floats) that hold their floats and stand beside others, `align` on pictures and tables
+- [x] 11a: `PdfWriteOptions.PdfUA` claims PDF/UA-1 for the tagged PDF
+- [x] 11d: standard fonts with PDF/UA: the file is written without the claim and with a warning (decision: no font shipped; give a `FontCollection`)
+- [x] 11b: running headers: `string-set` on elements (strings, `content()`, `attr()`, several names; block, inline and row elements; values cut at 1,000 characters), `string(name, first | start | last | first-except)` in margin boxes, the value carried to pages without an assignment; `content(before|after|marker|first-letter)` and row groups are reported
+- [x] 11c (first part): `size` and margins per page from `@page` rules with a selector (`:first`, `:left`, `:right`, names), each page holding the height of its own area, the flow placed at each page's left margin; another area width keeps the first page's width (reported)
+- [x] 11c (second part): a named page of another area width lays its content out in that width: the box tree is split there (boxes around the split come in both parts, sliced like over a page break) and laid out again, two layouts at most
+- [x] 14a (ADR-0053 amendment): flexbox on one line: `display: flex` and `inline-flex`, `flex-direction` (also reversed), `flex-grow`, `flex-shrink`, `flex-basis` and `flex`, `justify-content`, `align-items` and `align-self` (stretch, start, end, center), `gap`, auto margins, the automatic minimum size, text in a container as an item of its own, list items keeping their markers; a line that crosses a page break moves to the next page whole
+- [x] 14b: several lines: `flex-wrap` (also `wrap-reverse`) in rows and columns, `align-content` (stretch, start, end, center, space-*), `order` (boxes move, reading and drawing order stay the document's), `align-items`/`align-self: baseline` (an item without a line on its bottom border edge; the container's baseline is the one its first line shares)
+- [x] 14c: pages: a line that does not fit on the next page breaks inside its items (the highest sets its height, stretched items fill it); a single column breaks between and inside its items as blocks do (images and `break-inside: avoid` move whole); `break-before`/`break-after: page` between items; free space after an item takes up its push (a card's footer stays at its bottom); trial heights cached, at most 1,000 repeated trials deeper than three levels; a wrapping column with several columns moves whole
+- [x] After 14d: forced page breaks inside flex items (blocks and table rows) and those of a container's first and last item passed to the container; `<br>` in a container's text; no empty pages from content clipped by `overflow` (also in the Swift port)
 - [x] MCP: `convert_document` lays HTML out with CSS for PDF, and `render_page` draws HTML so (other conversions of HTML read it into the model)
 - [x] Swift port (10a to 10e, and the MCP tools)
 

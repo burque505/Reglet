@@ -235,6 +235,11 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 return title.Length == 0 ? null : title;
             }
 
+            if (node.Name is "svg" or "math" or "template")
+            {
+                continue;
+            }
+
             for (var i = node.Children.Count - 1; i >= 0; i--)
             {
                 stack.Push(node.Children[i]);

@@ -1,6 +1,33 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.16.1
+
+### HTML to PDF: line breaks, clipping and page breaks
+
+- A `<br>` directly in a flex container belongs to the text around it: `A<br>B` is one item on two lines, not items side
+  by side.
+- Content clipped away by `overflow` below a box's height no longer adds empty pages.
+- Forced page breaks apply inside flex items: the item breaks there beside its neighbours, and what follows the
+  container comes after it. `break-before` on a container's first item and `break-after` on its last are the
+  container's, also through nested containers. Not applied, as before, inside table cells, floats and inline-blocks, and
+  inside the items of a wrapping column.
+- More than three flex containers nested on a page break: what follows them no longer stands on an earlier page.
+
+## 1.16.0
+
+### Flexbox in HTML to PDF
+
+`HtmlPdfWriter` lays out `display: flex` and `inline-flex` as css-flexbox-1 says instead of as blocks: items along
+a row or a column, sized with `flex-grow`, `flex-shrink` and `flex-basis` (and the `flex` shorthand),
+placed with `justify-content`, `align-items`, `align-self`, `gap` and auto margins, stretched to the line, and kept
+at their content's minimum width. Text directly in a container is an item of its own, and list items keep their
+markers. An item that is itself a flex container lays out in the height it is stretched to, so a card's foot with
+`margin-top: auto` sits at the bottom. `flex-wrap` (also `wrap-reverse`) puts the items on several lines in rows and
+columns, shared out by `align-content`; `order` moves boxes while the reading order (tagged PDF) and the drawing order
+stay the document's; `align-items: baseline` sets items on one baseline. A line that crosses a page break moves to the
+next page whole when it fits there, else breaks inside its items, and a column breaks between and inside its items as
+blocks do; `break-before` and `break-after` between items start new pages (ADR-0053 phase 14, steps 14a to 14c). A link laid out as a block (`<a
+style="display: block">`, or an `<a>` as a flex item) now keeps its link.
 
 ### List labels and legal numbering
 
@@ -47,6 +74,59 @@ pages i, ii, iii and the like, also in the PDF.
 - `DateField.Format` keeps the date picture (DOCX `\@`, ODT date styles); bookmark references keep their number format.
 - DOCX: no empty `w:tabs`; an empty tab list clears the stops of the paragraph's style.
 - Flat OPC to DOCX gives the zip entries the fixed time, so the same file always gives the same bytes.
+- PDF: text after letter-spacing (CSS) or character spacing (Word), horizontal scaling or synthetic bold is no longer
+  spaced, scaled or only stroked as well; these are text state the PDF keeps past the text object, and are now reset.
+
+## 1.15.0
+
+### PDF/UA
+
+`PdfWriteOptions.PdfUA = true` claims PDF/UA-1 in the XMP metadata (`pdfuaid:part`; with PDF/A also the extension
+schema PDF/A asks for). PDF/UA wants every font embedded: give the fonts in `PdfWriteOptions.FontCollection` (or
+`Fonts`, empty key for the default font). Text in a standard font (Helvetica, Times, Courier), which cannot be embedded,
+is still written, but the file then does not claim PDF/UA and says so in a warning. A missing title or language and
+images without alternative text are reported. It works for the document writer, `PdfCanvas` and `HtmlPdfWriter`
+(`HtmlPdfOptions.Pdf`). A metadata edit with `PdfRewriter` keeps the claim; merged or extracted pages drop it,
+because they lose the structure tree. With `HtmlPdfWriter` register the fonts under the CSS family names
+(`Times New Roman` for the default style sheet).
+
+### Running headers in HTML to PDF
+
+`HtmlPdfWriter` sets running headers and footers as CSS Generated Content for Paged Media says: `string-set` on an
+element assigns a named string (strings, `content()` for the element's text, `attr()`, several names separated by
+commas, on block, inline and row elements; a value is cut at 1,000 characters), and `string(name)` in the `content` of a
+margin box shows it. `content(before)`, `content(after)` and assignments on row groups are reported and left out. The keywords
+`first` (default), `start`, `last` and `first-except` choose among the assignments on a page; a page without one shows
+the last value before it.
+
+```css
+h1 { string-set: chapter content() }
+@page { @top-center { content: string(chapter) } @bottom-right { content: counter(page) } }
+```
+
+### Page size and margins per page in HTML to PDF
+
+An `@page` rule with a selector now gives its pages their own `size` and margins: `@page :first`, `:left`, `:right`
+and named pages (`@page wide { size: A4 landscape }` with `page: wide` on an element), by specificity and then in
+document order. Each page holds the height of its own page area, so a first page with a taller top margin holds less;
+mirrored margins for binding move the flow to each page's left margin. A named page of another width, such as a
+landscape page for a wide table, lays its content out in its own width; the boxes around it continue on both sides as
+over a page break. Other pages whose area is wider or narrower (a `:left` page narrower than a `:right` one) keep the
+width of the page their content starts on, with a warning.
+
+```css
+@page wide { size: A4 landscape }
+.wide-table { page: wide }
+@page :right { margin: 20mm 15mm 20mm 25mm }
+@page :left { margin: 20mm 25mm 20mm 15mm }
+```
+
+### Fixes
+
+- PDF/A (and now PDF/UA) with fonts only for named families no longer fails at every page start: the footnote font is
+  looked up only when there are footnotes.
+- `HtmlPdfWriter` takes the first `<title>` in tree order as the document title, also one the parser put into the
+  body (a document without `<head>`), and no longer one inside SVG, MathML or a template; `HtmlDocumentReader` skips those too.
 
 ## 1.14.0
 

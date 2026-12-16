@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
-phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done).
+phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done). Amended 2026-12-15: flexbox (phase 14) is in
+scope, see [Phase 14](#phase-14-flexbox-amendment-2026-12-15); grid stays out until an amendment of its own.
 
 ## Context
 
@@ -39,7 +40,7 @@ model that is already there.
    | 7c | Rasterizer, images and transparency; DOCX/ODT/HTML to image through the PDF renderer | M |
    | 8 | XPS written from the same page layout as the PDF | M |
    | 9 | DOC (Word 97–2003) read: text, character and paragraph formatting, tables, images; not written | L |
-   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid | L–XL |
+   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid (flexbox added by phase 14) | L–XL |
 
    Phases 1 to 3 start once this ADR is accepted; 4 to 6 follow; from 7 on a phase starts only for a concrete need,
    since each one is as large as a whole format so far.
@@ -1221,6 +1222,194 @@ model that is already there.
   preview is the file. HTML to DOCX, ODT, RTF, Markdown, text or XPS still reads it into the model (XPS is laid out
   from the model's PDF). The CSS layout is optional for applications, not for the server: the tool package references
   `Reglet.Css`.
+
+## Phase 14: flexbox (amendment, 2026-12-15)
+
+Phase 10 lays `display: flex` and `inline-flex` out as blocks and reports it. Page templates for invoices, reports
+and letters are mostly written with flexbox today (a header with the logo left and the address right, rows of
+labels and values, a footer bar), so they come out stacked. Phase 14 lays flex containers out as css-flexbox-1 says,
+inside the CSS layout of phase 10 (`Reglet.Css`), with the same rules: nothing new in the public API, each step
+checked against Chrome's print, a counter-check per test, hostile input, an audit and the Swift port.
+
+- **Steps:**
+
+  | Step | Content |
+  | --- | --- |
+  | 14a | One line: `display: flex`/`inline-flex`, `flex-direction` (also reversed), `flex-grow`, `flex-shrink`, `flex-basis` and the `flex` shorthand, resolving the flexible lengths (§9.7, the loop that freezes items at their limits), `justify-content`, `align-items`/`align-self` (with `stretch`), `gap`/`row-gap`/`column-gap`, auto margins, items made blocks (text directly in a container is an anonymous item) |
+  | 14b | Several lines: `flex-wrap` (also reversed), `align-content`, `order`, the automatic minimum size (`min-width`/`min-height: auto` is the content's minimum unless the item clips), `baseline` alignment |
+  | 14c | Pages: a column container breaks between its items and inside an item as a block does; a row container breaks between its lines, and a line higher than the rest of the page breaks inside its items as a table row breaks inside its cells; `break-before`/`break-after`/`break-inside` on items |
+  | 14d | Chrome comparison over a set of templates, the Swift port, hardening (deep nesting, many items, huge factors) |
+
+- **Decided:**
+  - **Sizes from the existing measurement:** an item's min-content and max-content width come from the
+    shrink-to-fit measurement floats and inline-blocks use (step 10c), once per box and available width, so nested
+    flex containers stay linear as nested floats do. A column container lays each item out once at its final width;
+    a row container lays an item out at most twice (for its hypothetical size and once stretched).
+  - **Lay out first, then break:** a container is laid out as if the page had no end, then its lines and items are
+    placed on the pages as table rows are (10b): grown or stretched sizes do not change at a page break. This keeps
+    one layout per container instead of a layout per page.
+  - **`order` and `*-reverse` move boxes, not the reading order:** the tagged PDF (10e) and the text order of the
+    content stream follow the document, as CSS asks for accessibility.
+  - **Baselines:** an item's baseline for `align-items: baseline` is its first line's (an inline-block's is its last,
+    10c); an item without a line uses its bottom content edge, a flex container its first item's baseline.
+  - **Limits:** items count against `MaxBlocks` as other boxes; `flex-grow` and `flex-shrink` are cut at 10^6 and
+    lengths at the phase 10 limits, so a hostile factor gives a big box, not an overflow; each container measures each
+    item at most a fixed number of times.
+  - **Left out, reported:** `visibility: collapse` on items (laid out as `hidden`), `writing-mode` and right-to-left
+    text (not in phase 10 either), `aspect-ratio`, and percentages against an indefinite height (taken as `auto`, as
+    in phase 10).
+
+### Step 14a (2026-12-15)
+
+- **Box tree:** the children of a flex container become blocks (`inline`, `inline-block` and `inline-table` are
+  blockified, floats do not float); text directly in it is an anonymous item; an anonymous box holding only
+  out-of-flow boxes is no item and lays out where the container starts. `min-width` and `min-height` keep `auto`
+  (as 0 everywhere but in a flex item), so nothing else changes.
+- **Layout:** a flex container is a context of its own; its items are laid out as inline-blocks (`LayoutOwnBox`), at
+  the size §9.7 resolves (the freeze loop, stopped after 1,000 rounds), the cross size measured at that width
+  (`MeasureContent`, cached per box and width), stretched with `fixedHeight`. A column with an indefinite height takes
+  its items' height within its min-height and max-height (§9.2). Its intrinsic widths for an enclosing shrink-to-fit
+  are its items' side by side (row) or the widest (column). A list item keeps its marker as a flex item.
+- **Checks:** grow, shrink weighed by the basis, all `justify-content` values, gaps, auto margins, `row-reverse`,
+  `align-items`/`align-self`, a column, `inline-flex`, text items, list markers, a move to the next page, and hostile
+  input (20,000 items with limits, 200 nested containers in rows and in columns, huge factors and lengths), each
+  failing without its part (five counter-checks). Chrome comparison on a page of invoice and report patterns: all 113
+  words in the same order, horizontally within 1.8 pt; vertically Chrome's whole-pixel borders and margins add about
+  a point per row, and one word that fits Chrome's line by a fraction of a point wraps here.
+- **Audit** (an independent review with probes; each fix with a check that fails without it): a table as an item lost
+  its content (now wrapped like a floated table, the box taking the item's flex properties); a link as an item lost
+  its link (a block-level `<a>` now carries it on its text, also outside flex containers); an item holding only an
+  absolute box or an anchor, and white space around an absolute child, were taken for non-items or phantom items;
+  `inline-flex` stood on its bottom edge (now on its first item's baseline, kept across nested containers);
+  `column-reverse` overlapped items when moving one to the next page (pages are now taken in visual order); `max-height`
+  did not hold a row item and its line; a percentage `row-gap` was of the width (now of a definite height, else 0);
+  `justify-content: start | end | left | right` now stay physical in reversed directions. Left for 14c (solved there):
+  an item higher than a page is measured as if unbroken, so its later content can overlap what follows it. Left as in phase 10: a
+  percentage height inside a stretched item is taken as auto.
+- **Audit of the Swift port** (no difference to .NET; three faults in both, fixed with checks): a stretched or flexed
+  item that is itself a flex container now lays its items out in that height (a card whose foot has `margin-top:
+  auto`); white space alone is no item also where `white-space` preserves it, while a no-break space is one; an
+  item without a line (a picture, an empty box) gives the container its bottom border edge as baseline instead of
+  being passed over.
+
+### Step 14b (2026-12-15)
+
+- **Lines:** a wrapping container breaks its items into lines by their hypothetical outer sizes and the gap (at least
+  one item a line); each line resolves its flexible lengths on its own and is as high as its highest item, or as its
+  baseline-aligned items above and below their shared baseline. A single line fills a definite cross size; several
+  share it by `align-content` (stretch by default; `start`/`end` stay at the container's sides, `flex-start`/`flex-end`
+  turn with `wrap-reverse`, which stacks the lines from the far side and swaps the items' cross start and end). A
+  column wraps at its definite height, else at its max-height. A wrapping row is as narrow as its widest item for an
+  enclosing shrink-to-fit box.
+- **`order`:** a stable sort of the items for their places; the items are then laid out in document order, so the
+  tagged PDF and the drawing order in the content stream keep the document's (as decided).
+- **Baselines:** `align-items`/`align-self: baseline` in rows, an item without a line on its bottom border edge; the
+  container's baseline is the one its first line's baseline-aligned items share, else its first item's. In a column
+  `baseline` is `flex-start`, as the spec falls back.
+- **Pages:** a line that crosses a page break moves to the next page whole and pushes the lines below it; a wrapping
+  column moves to the next page as a whole when it fits there (breaking it follows in 14c).
+- **Checks:** wrap, nowrap, row gaps, `wrap-reverse`, `align-content` (center, space-between, stretch, flex-start and
+  start with `wrap-reverse`), cross alignment with `wrap-reverse`, a wrapping column, the minimum width of a wrapping
+  row, `order` with reading and drawing order, baseline alignment, hostile input (20,000 wrapping items with `order`,
+  200 nested wrapping containers, huge gaps), each failing without its part (twelve counter-checks). Chrome
+  comparison on a page of tags, cards, totals, `order`, `wrap-reverse` and wrapping columns: all 95 words on the same
+  lines and in the same columns, horizontally within 3.2 pt. Vertically Chrome on macOS takes Helvetica's own line
+  height (12 pt for 11 pt text) where Reglet takes the 1.15 browsers give Arial (12.65 pt), so the page drifts by
+  about 0.65 pt a line; the flex layout itself adds nothing.
+- **Audit** (fixed with checks, in .NET and Swift): `align-items`/`align-self: start | end` stayed with flex-start and
+  flex-end under `wrap-reverse` (now the container's own sides); a baseline group stood at the top of a `wrap-reverse`
+  line (now at its cross start, the bottom); a wrapping column broke at its max-height below a larger min-height (the
+  min wins); `align-content: baseline` falls back to `start`, `last baseline` to `end`. Left: `space-around` and
+  `space-evenly` centre lines that overflow, as they centre items (the spec's newer "safe center" fallback is not
+  followed); `safe` and `unsafe` prefixes are not read; `order` changes the places, not the painting order of
+  overlapping items, as decided for the reading order.
+
+### Step 14c (2026-12-16)
+
+- **Rows:** a line that crosses a page break moves to the next page whole when it fits there. Otherwise it breaks
+  inside its items as a table row breaks inside its cells: each item is laid out once at its real place (and undone)
+  to see how high it grows across the break, the line takes the highest, and the lines and boxes below move down by
+  the difference. In a breaking line the items stand at its top (cross alignment other than baseline would need the
+  final height before the break); stretched items fill the grown line, so their backgrounds run across the pages. This
+  solves what 14a left: an item higher than a page no longer overlaps what follows it.
+- **Columns:** a single column breaks between its items and inside them as blocks do: an image, or an item with
+  `break-inside: avoid`, that crosses a break moves to the next page when it fits there; any other item is laid out
+  once at its place, and what it grows beyond its measured height (its content measured from a page top) pushes the
+  items below. `column-reverse` takes the items top down as well. Shortcut: a wrapping column with several columns side
+  by side moves to the next page as a whole when it fits there; breaking its columns apart is left.
+- **Forced breaks:** `break-before: page` on an item starts its line (row) or the item (column) on a new page,
+  `break-after: page` the next one, between items of a container in the flow (not inside table cells, flex items,
+  floats or inline-blocks, as for blocks there). Left: the first item's `break-before` and the last's `break-after`
+  are not passed to the container as css-flexbox-1 §10 asks (solved after 14d).
+- **Cost:** the trial layouts nest (an item holding a container on a break lays out its own items once more). Their
+  heights are kept by box, place, width and depth, since the outer trial and the final layout put an inner item at the
+  same place: a chain of nested containers then costs little (200 nested containers over 400 lines: 0.4 s, was 212 s
+  without; 30 levels: 0.04 s, was 1.1 s). They stop at a depth of three for where the place differs; deeper items keep
+  their measured height, which is right unless their content moves at a break. No trial layout runs while measuring
+  (an item's measured height is from a page top).
+- **Free space:** in a column the push of a grown or moved item is taken up first by the free space after it
+  (justify-content, auto margins, the end of a definite height), so a footer held at the bottom of a stretched card by
+  `margin-top: auto` stays there when the row's line grows. A row of definite height does not grow, a max-height
+  bounds the growth; a column item held below its content (max-height, shrunk) keeps its height.
+- **Checks:** a row item higher than a page with a stretched item beside it, a column item over pages, items growing
+  past their measured height (unbreakable blocks from 90 pt down) in rows and columns, `break-inside: avoid` and
+  `column-reverse` across a break, forced breaks in a wrapping row and a column, hostile input (30 nested rows and
+  columns, 200 nested containers, over 400 lines, under 30 s), each failing without its part (five counter-checks;
+  without the cache, depth 1000 did not end within minutes).
+- **Audit** (fixed with checks, in .NET and Swift): nested containers on a break cost about the cube of their depth
+  (the depth limit bounded only the trials running at once; now the cache); a card's footer held at its bottom left
+  the card when its row grew (pushed twice); a row of definite height grew past it; a column item with max-height
+  grew past it; an inline-flex box's baseline stayed at a `wrap-reverse` line's height before it grew. The forced
+  breaks are documented as they are (above). Left: an item with `overflow: hidden` whose clipped content runs over
+  several pages leaves empty pages, as a block does (phase 10; solved after 14d).
+
+### Step 14d (2026-12-16)
+
+- **Chrome comparison** over four templates with flex layouts (an invoice with flex rows as a table, a report with
+  KPI cards, two columns and a sidebar over three pages, a letter with sender line, address block, signatures and
+  wrapping enclosures, and a page of lines and columns higher than a page with `break-before`): the same page counts,
+  4,243 of 4,250 words matched in order, horizontally within 1.9 pt. Vertically the known drift of about 0.65 pt a
+  line (Chrome on macOS sets Helvetica at 1.09, Reglet at the 1.15 browsers give Arial) moves the breaks of the long
+  breaking page by one or two lines (21 words on the neighbouring page); everything else stands on the same page. The
+  flex layout adds nothing.
+- **Found on the way:** text after `letter-spacing` was spaced too, as the PDF's character spacing (`Tc`), like
+  horizontal scaling (`Tz`) and the stroke-only render mode of synthetic bold, is text state that outlives its text
+  object; the page renderer now resets them (also for DOCX to PDF). Check: text after a spaced span ends where it does
+  without one (counter-checked).
+- **Swift port:** the same code; all eleven pages of the templates are pixel-identical to .NET's.
+- **Hardening:** 200 nested containers across pages under a second (14c's cache), 20,000 items, factors cut at 10^6,
+  1,000 rounds of the flexible lengths, as recorded in docs/hardening.md.
+
+### After 14d: three faults left open (2026-12-16)
+
+- **`<br>` in a container:** it was made an item of its own, so the text before and after it stood side by side. It now
+  stays in the anonymous item of the text around it, as in browsers.
+- **Clipped content and pages:** content below the bottom of a box with `overflow` other than visible counted towards
+  the pages. After such a box (and the absolute boxes it holds) the last page is the box's own; drawings on pages the
+  document does not have are dropped, and a link target among them stands on the last page.
+- **Forced breaks inside items:** flex items in the flow keep them (14c switched them off), also between the rows of a
+  table in an item. A line with one is not moved whole; it is laid out once to see how high it grows, as a line crossing
+  a page break. `break-before` of the first line and `break-after` of the last are the container's (css-flexbox-1 §10).
+  Shortcuts: of a wrapping row only the very first and last item count for that, since the lines are not known before
+  the layout; in a wrapping column the breaks inside items stay off, as it does not break.
+- **Trial layouts:** the depth of three was too small: below four nested containers the box after them kept the place
+  of the unbroken height, on an earlier page. Trials now go to any depth, at most 1,000 repeated ones of a box in a document
+  deeper than three levels (a place that differs between trial and final layout can double them per level), kept by box
+  and place alone.
+- **Audit** (before the commit; fixed with checks): a container stretched over a break took the rest of the broken page
+  for free space, so `justify-content: center`, auto margins or `column-reverse` pushed its content down, up to blank
+  pages: an item's growth across breaks is now handed to it apart from its height and not shared out. A picture (or an
+  item with `break-inside: avoid`) beside an item with a break was cut at the page end: the line moves. A break at a
+  page top switched the line's alignment off. `wrap-reverse` broke twice. A break before a table's first row or after
+  its last counted as one inside. A positioned table with `overflow: hidden` lost its later pages (tables are not
+  clipped). Left: in a nested wrapping container every break counts as one inside, so such a line may break where it
+  could have moved whole.
+- **Checks:** each part with one that fails without it (27 counter-checks); 22 HTML files without such breaks (the 14d
+  templates among them) render pixel-identical to 1.16.0.
+- **Chrome comparison:** 24 one-case pages: 18 agree (same pages, words within 2 pt). The other six are left as they
+  are: Chrome shares out the rest of a page before a break as free space (a centred, end-aligned or reversed stretched
+  column starts lower on its first page, a table's rows grow into it, a footer beside a higher neighbour ends three pages
+  after it), and it moves a picture that does not fit alone, where here its whole line moves.
 
 ## Consequences
 

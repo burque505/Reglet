@@ -1205,6 +1205,23 @@ internal sealed class PdfPageRenderer
         }
 
         content.EndText();
+
+        // Character spacing, scaling and the render mode are text state, kept past ET: back to their defaults, or every
+        // later piece of text would be spaced, scaled or only stroked.
+        if (Math.Abs(characterSpacing) > 1e-9)
+        {
+            content.SetCharacterSpacing(0);
+        }
+
+        if (Math.Abs(horizontalScaling - 100) > 1e-9)
+        {
+            content.SetHorizontalScaling(100);
+        }
+
+        if (font.SyntheticBold)
+        {
+            content.SetTextRenderMode(0);
+        }
     }
 
     /// <summary>
@@ -1314,6 +1331,12 @@ internal sealed class PdfPageRenderer
 
     private void ReservePendingFootnotes()
     {
+        // Without pending notes the footnote font is not needed (PDF/A and PDF/UA may have no default font).
+        if (_pendingFootnotes.Count == 0)
+        {
+            return;
+        }
+
         var remaining = Math.Max(0, MaxFootnoteLines - (int)Math.Round(_footnoteHeight / FootnoteLineHeight));
         while (remaining > 0 && _pendingFootnotes.First is { } first)
         {

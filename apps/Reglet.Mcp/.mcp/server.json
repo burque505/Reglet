@@ -4,13 +4,13 @@
   "title": "Reglet",
   "description": "Create, convert, read, fill and validate DOCX, ODT, PDF, HTML, Markdown, RTF, XLSX and ODS files.",
   "websiteUrl": "https://github.com/m-rehder/Reglet",
-  "version": "1.14.0",
+  "version": "1.16.1",
   "packages": [
     {
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "Reglet.Mcp",
-      "version": "1.14.0",
+      "version": "1.16.1",
       "transport": {
         "type": "stdio"
       },

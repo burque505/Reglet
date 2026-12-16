@@ -94,6 +94,13 @@ internal static class ListLabelChecks
             "prefix and display levels");
         Require(content.Contains("style:num-prefix=\"(\"", StringComparison.Ordinal) && content.Contains("style:num-suffix=\")\"", StringComparison.Ordinal), "(%3)");
         Require(content.Contains("text:bullet-char=\"\u27A2\"", StringComparison.Ordinal), "the bullet");
+
+        // A bullet outside the Basic Multilingual Plane is two UTF-16 units; both are written, not half of it.
+        var wide = new PortableDocument(new DocumentMetadata(), new Section([new ListBlock("Wide", [Item("Diamond")])]))
+        {
+            Numbering = [new NumberingDefinition("Wide", [new NumberingLevel { Kind = ListKind.Bullet, Label = "\U0001F539" }])],
+        };
+        Require(Entry(Write(new OdtDocumentWriter(), wide), "content.xml").Contains("text:bullet-char=\"\U0001F539\"", StringComparison.Ordinal), "a bullet outside the BMP");
         var read = new OdtDocumentReader().Read(new MemoryStream(package)).Document;
 
         Require(content.Contains("style:num-format=\"01, 02, 03, ...\"", StringComparison.Ordinal), "zero-padded numbers");

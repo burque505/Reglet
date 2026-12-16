@@ -66,36 +66,76 @@ public sealed class HtmlPdfWriter
         return WriteCoreAsync(text, output, options ?? HtmlPdfOptions.Default, warnings, cancellationToken);
     }
 
+    // The parts a box tree is split into for pages of another width at most; the pages after keep the width (reported).
+    private const int MaxSplits = 100;
+
     /// <summary>The laid out pages as a canvas.</summary>
     internal static PdfCanvas Layout(string html, HtmlPdfOptions options, Action<string> warn, CancellationToken cancellationToken)
     {
         var root = Normalize(HtmlParser.Parse(html));
         HtmlStylesheet.Apply(root, message => warn(message.Replace("HTML: ", "HTML to PDF: ", StringComparison.Ordinal)), cancellationToken);
         var setup = CssPage.Read(root, options.PageSize, options.Margins, warn);
-        var (paperWidth, paperHeight, top, right, bottom, left) = (setup.Width, setup.Height, setup.Top, setup.Right, setup.Bottom, setup.Left);
 
         var canvas = new PdfCanvas(options.Pdf);
         var fonts = new CssFonts(canvas, options.Pdf.FontCollection);
         var builder = new CssBoxBuilder(warn, cancellationToken);
         var boxes = builder.Build(root);
-        var layout = new CssLayout(fonts, paperHeight - top - bottom, top, paperHeight, warn, cancellationToken);
-        layout.Layout(boxes, left, paperWidth - left - right);
+        // The flow has the width of the first page's area, placed at each page's left margin. A named page of another area
+        // width starts a part of the box tree laid out again in that width (step 11c); other pages of another width (a
+        // :left page narrower than a :right one) keep the width of the part they are in.
+        var first = setup.Box(0, CssLayout.StartName(boxes));
+        var layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
+        layout.Layout(boxes, first.Left, first.AreaWidth);
+        var splits = new List<(CssBlock, string?)>();
+        var width = first.AreaWidth;
+        foreach (var (box, name, areaWidth) in layout.NameChanges)
+        {
+            if (Math.Abs(areaWidth - width) > 0.01 && splits.Count < MaxSplits)
+            {
+                splits.Add((box, name));
+                width = areaWidth;
+            }
+        }
+
+        if (splits.Count > 0)
+        {
+            layout = new CssLayout(fonts, setup.Box, warn, cancellationToken);
+            layout.Layout(CssSegments.Split(boxes, splits), first.Left, first.AreaWidth);
+        }
         if ((builder.RootStyle?.Background ?? builder.BodyStyle?.Background) is { } background)
         {
-            layout.PaintCanvas(background, paperWidth);
+            layout.PaintCanvas(background);
         }
 
         // The language of the document (the tagged PDF's /Lang) from <html lang>.
         var language = root.Children.FirstOrDefault(child => child.Name == "html")?.Attribute("lang")?.Trim();
         canvas.Metadata = new DocumentMetadata { Title = Title(root), Language = string.IsNullOrEmpty(language) ? null : language };
-        var size = new PageSize(Length.FromPoints(paperWidth), Length.FromPoints(paperHeight));
         var pages = new List<PdfCanvasPage>();
+        var shifts = new double[layout.PageCount];
         for (var i = 0; i < layout.PageCount; i++)
         {
-            pages.Add(canvas.AddPage(size));
+            var paper = layout.PageBox(i);
+            var flow = layout.Flow(i);
+            pages.Add(canvas.AddPage(new PageSize(Length.FromPoints(paper.Width), Length.FromPoints(paper.Height))));
+            shifts[i] = paper.Left - flow.Left;
+            if (Math.Abs(paper.AreaWidth - flow.Width) > 0.01)
+            {
+                warn("HTML to PDF: a page whose area is wider or narrower than the page its content starts on is laid out at the width of that page.");
+            }
         }
 
-        foreach (var operation in layout.Operations.Concat(new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames())))
+        foreach (var operation in layout.Operations)
+        {
+            var shift = shifts[operation.Page];
+            pages[operation.Page].Draw(shift == 0 ? operation.Draw : (renderer, images) =>
+            {
+                renderer.BeginTranslation(shift, 0);
+                operation.Draw(renderer, images);
+                renderer.EndTranslation();
+            });
+        }
+
+        foreach (var operation in new CssMarginBoxes(setup, fonts, warn, cancellationToken).Draw(layout.PageNames(), layout.Strings, layout.PageBox))
         {
             pages[operation.Page].Draw(operation.Draw);
         }
@@ -194,16 +234,17 @@ public sealed class HtmlPdfWriter
                 return title.Length > 0 ? title : null;
             }
 
-            if (node.Name is "body")
+            // The first title in tree order, also one the parser put into the body; titles of SVG, MathML and templates are no document title.
+            if (node.Name is "svg" or "math" or "template")
             {
                 continue;
             }
 
-            foreach (var child in node.Children)
+            for (var i = node.Children.Count - 1; i >= 0; i--)
             {
-                if (!child.IsText)
+                if (!node.Children[i].IsText)
                 {
-                    stack.Push(child);
+                    stack.Push(node.Children[i]);
                 }
             }
         }

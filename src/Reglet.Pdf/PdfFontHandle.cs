@@ -77,7 +77,7 @@ internal sealed class PdfFontHandle
     public bool CanEncode(string text) => _canEncode(Visible(text));
 
     private const string MissingGlyphMessage =
-        "PDF/A: the embedded font has no glyph for a character of the text, and PDF/A forbids drawing the replacement glyph; embed a font that contains it.";
+        "PDF/A and PDF/UA: the embedded font has no glyph for a character of the text, and PDF/A and PDF/UA forbid drawing the replacement glyph; embed a font that contains it.";
 
     private readonly bool _requireGlyphs;
 

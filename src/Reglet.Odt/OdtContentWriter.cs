@@ -1411,7 +1411,7 @@ internal static class OdtContentWriter
                 }
 
                 writer.WriteAttributeString(
-                    "text", "bullet-char", OdtNamespaces.Text, properties.Label is { Length: > 0 } bullet ? bullet[..1] : OdtListStyles.BulletChar(level));
+                    "text", "bullet-char", OdtNamespaces.Text, properties.Label is { Length: > 0 } bullet ? bullet[..(char.IsSurrogatePair(bullet, 0) ? 2 : 1)] : OdtListStyles.BulletChar(level));
             }
             else
             {

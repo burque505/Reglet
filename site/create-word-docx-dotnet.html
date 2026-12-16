@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create Word documents (DOCX) in C# without Office – Reglet</title>
+  <meta name="description" content="Create Word DOCX files in C# and .NET without Microsoft Office: headings, formatted text, lists, tables, images, headers and footers, comments and tracked changes. Free, MIT, no dependencies.">
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/create-word-docx-dotnet.html">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Create Word documents (DOCX) in C# without Office – Reglet">
+  <meta property="og:description" content="Create Word DOCX files in C# and .NET without Microsoft Office: headings, formatted text, lists, tables, images, headers and footers, comments and tracked changes. Free, MIT, no dependencies.">
+  <meta property="og:url" content="https://m-rehder.github.io/Reglet/create-word-docx-dotnet.html">
+  <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
+  <link rel="icon" href="images/reglet-128.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="images/reglet-128.png" width="32" height="32" alt="">Reglet</a>
+    <nav aria-label="Topics">
+      <a href="index.html">Overview</a>
+      <a href="html-to-pdf-csharp.html">HTML to PDF</a>
+      <a href="create-word-docx-dotnet.html" aria-current="page">Word (DOCX)</a>
+      <a href="convert-docx-to-pdf-csharp.html">Convert to PDF</a>
+      <a href="fill-pdf-forms-csharp.html">PDF forms</a>
+      <a href="pdf-ua-accessible-pdf-dotnet.html">PDF/UA</a>
+      <a href="excel-xlsx-dotnet.html">Excel (XLSX)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Create Word documents in C#</h1>
+    <p class="lead">Reglet writes DOCX files that Word opens without repair, with no Office installation and no
+    Open XML SDK. The same document also becomes ODT for LibreOffice and PDF.</p>
+    <pre><code class="language-shell">dotnet add package Reglet</code></pre>
+    <pre><code class="language-csharp">using Reglet;
+
+var document = PortableDocument.Create()
+    .Metadata(title: "Monthly report", author: "Example Ltd")
+    .Heading("March 2026")
+    .Paragraph(p =&gt; p.Text("Status: ").Bold("on track"))
+    .BulletList("Layout finished", "Proofs sent", "Printing next week")
+    .Table(t =&gt; t.Header("Metric", "Value").Row("Pages", "40").Row("Pictures", "12"))
+    .Build();
+
+await DocumentWriter.WriteAsync(document, "report.docx");
+await DocumentWriter.WriteAsync(document, "report.odt");
+await DocumentWriter.WriteAsync(document, "report.pdf");</code></pre>
+    <figure>
+      <img src="images/docx-report.png" width="674" height="240" alt="The report as a page: the heading March 2026, a line with 'on track' in bold, three bullet points and a table with Metric and Value">
+      <figcaption>The report, drawn as an image from the DOCX file Reglet wrote.</figcaption>
+    </figure>
+
+    <h2>What a document can hold</h2>
+    <ul>
+      <li>Character and paragraph formatting, named styles, lists, links and bookmarks, right-to-left scripts, hyphenation</li>
+      <li>Page sizes and margins, sections, headers and footers, columns, footnotes and endnotes, a table of contents, fields</li>
+      <li>Tables with merged cells, shading, borders, repeating header rows and nested tables</li>
+      <li>Pictures (PNG, JPEG, SVG), floating shapes and text boxes, editable charts, barcodes and QR codes, formulas</li>
+      <li>Comments with replies and tracked changes</li>
+      <li>Templates with placeholders and repeating rows, and mail merge from CSV, JSON, XML or Excel</li>
+    </ul>
+    <p>Reglet also reads DOCX, so you can open a Word file, change it and save it again, or
+    <a href="convert-docx-to-pdf-csharp.html">convert it to PDF</a>.</p>
+  </main>
+  <footer>
+    <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>
+  </footer>
+</body>
+</html>

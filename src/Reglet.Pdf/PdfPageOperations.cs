@@ -282,6 +282,9 @@ public static class PdfPageOperations
         int? infoObject = null;
         int? metadataObject = null;
         PdfValue? outputIntents = null;
+
+        // The copied pages lose the structure tree, so a PDF/UA claim of the metadata goes.
+        var dropsUaClaim = false;
         if (metadataSource is not null)
         {
             if (metadataSource.Trailer.Get("Info") is PdfReference infoReference)
@@ -298,6 +301,7 @@ public static class PdfPageOperations
                 if (part is null || documents.All(document => PdfAIdentity.Part(document.File) == part))
                 {
                     metadataObject = CopyReference(metadataSource, metadataReference.ObjectNumber);
+                    dropsUaClaim = PdfAIdentity.ClaimsPdfUA(metadataSource);
                     if (part is not null && sourceCatalog.Get("OutputIntents") is { } intents)
                     {
                         outputIntents = Remap(metadataSource, intents);
@@ -344,7 +348,17 @@ public static class PdfPageOperations
 
             if (remapped is PdfStreamValue stream)
             {
-                writer.WriteStreamObject(newNumber, stream.Raw, SerializeDictionary(stream.Dictionary));
+                if (dropsUaClaim && newNumber == metadataObject)
+                {
+                    // Written decoded, so a compressed XMP loses its claim too.
+                    var entries = stream.Dictionary.Entries.Where(entry => entry.Key is not ("Filter" or "DecodeParms"))
+                        .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+                    writer.WriteStreamObject(newNumber, PdfAIdentity.WithoutPdfUA(file.DecodeStream((PdfStreamValue)value)), SerializeDictionary(new PdfDictionary(entries)));
+                }
+                else
+                {
+                    writer.WriteStreamObject(newNumber, stream.Raw, SerializeDictionary(stream.Dictionary));
+                }
             }
             else
             {

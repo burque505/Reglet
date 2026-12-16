@@ -165,7 +165,7 @@ internal sealed partial class CssLayout
         var edges = EdgesOf(style, containingWidth);
         if (box.Image is { } image)
         {
-            return CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Width + edges.Horizontal + edges.Margins;
+            return CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Width + edges.Horizontal + edges.Margins;
         }
 
         if (!style.Width.IsAuto && !style.Width.IsNone)
@@ -253,7 +253,7 @@ internal sealed partial class CssLayout
         var style = box.Style;
         if (box.Image is { } image)
         {
-            return CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Height;
+            return CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Height;
         }
 
         var height = style.Height.Kind == CssLengthKind.Points
@@ -278,7 +278,7 @@ internal sealed partial class CssLayout
         var width = ShrinkWidth(box, lineWidth, edges);
         var height = ContentHeight(box, width, lineWidth, edges) + edges.Vertical + edges.MarginTop + edges.MarginBottom;
         var ascent = height;
-        if (!box.Style.OwnContext && box.Image is null)
+        if ((!box.Style.OwnContext || box.Style.FlexContainer) && box.Image is null)
         {
             var (_, first, last) = MeasureContent(box, width);
             var table = box.Children is [{ Table: not null }];
@@ -295,7 +295,7 @@ internal sealed partial class CssLayout
     /// Lays out a float or inline-block whose margin box stands at (<paramref name="left"/>, <paramref name="top"/>):
     /// its background and borders above the flow's, its content a context of its own. Returns the height of its margin box.
     /// </summary>
-    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges, int layer = 1, double? fixedHeight = null)
+    private double LayoutOwnBox(CssBlock box, double left, double top, double contentWidth, double containingWidth, BoxEdges edges, int layer = 1, double? fixedHeight = null, bool breaks = false, double growth = 0)
     {
         var style = box.Style;
         (layer, _layer) = (_layer, layer);
@@ -307,10 +307,13 @@ internal sealed partial class CssLayout
         var slot = Slot();
         var contentTop = top + edges.MarginTop + edges.Top;
         var contentLeft = left + edges.MarginLeft + edges.Left;
+
+        // A list item as a flex item keeps its marker (floats and inline-blocks have none).
+        Mark(box.Marker, contentLeft);
         double height;
         if (box.Image is { } image)
         {
-            height = CssImageSize.Resolve(image, style, containingWidth, _pageHeight).Height;
+            height = CssImageSize.Resolve(image, style, containingWidth, PageHeight(Page(_y))).Height;
             var page = Page(contentTop);
             if (!style.Hidden)
             {
@@ -322,6 +325,7 @@ internal sealed partial class CssLayout
             // An absolute box holds the absolute boxes inside it; overflow other than visible clips its content.
             var container = style.OutOfFlow ? PushContainer() : null;
             var outerClip = _clip;
+            var lastPage = _lastPage;
             var clips = style.Overflow != "visible";
             _clip = clips ? NewClip() : _clip;
             if (container is not null)
@@ -329,7 +333,10 @@ internal sealed partial class CssLayout
                 container.Clip = _clip;
             }
 
-            height = Contained(box, contentLeft, contentWidth, contentTop);
+            // A flex container stretched or flexed to a height lays its items out in it (css-flexbox-1 §9.8).
+            (_flexDefinite, _flexGrowth) = box.Style.FlexContainer ? (fixedHeight, growth) : (null, 0);
+            height = Contained(box, contentLeft, contentWidth, contentTop, breaks);
+            (_flexDefinite, _flexGrowth) = (null, 0);
             if (fixedHeight is { } given)
             {
                 height = given;
@@ -355,6 +362,16 @@ internal sealed partial class CssLayout
             {
                 PopContainer(container, padding);
             }
+
+            if (clips)
+            {
+                DropClippedPages(lastPage, padding.Item4);
+            }
+        }
+
+        if (box.Marker is { } own && (_markers.Exists(item => ReferenceEquals(item.Marker, own)) || ReferenceEquals(_insideMarker, own)))
+        {
+            DrawMarker(own, contentLeft, contentTop + _inline.Strut(own.Style).Top);
         }
 
         Paint(slot, style, left + edges.MarginLeft, top + edges.MarginTop, contentWidth + edges.Horizontal, contentTop + height + edges.Bottom);
@@ -362,11 +379,7 @@ internal sealed partial class CssLayout
         _markers.Clear();
         _markers.AddRange(markers);
         _insideMarker = inside;
-        if (box.Id is { Length: > 0 } id)
-        {
-            Use(Page(top));
-            _bookmarks.Add((Page(top), id, PaperY(top, Page(top))));
-        }
+        Anchor(box, top);
 
         return height + edges.Vertical + edges.MarginTop + edges.MarginBottom;
     }
@@ -380,7 +393,7 @@ internal sealed partial class CssLayout
     {
         var style = box.Style;
         var edges = EdgesOf(style, width);
-        var contentWidth = box.Image is { } image ? CssImageSize.Resolve(image, style, width, _pageHeight).Width : ShrinkWidth(box, width, edges);
+        var contentWidth = box.Image is { } image ? CssImageSize.Resolve(image, style, width, PageHeight(Page(_y))).Width : ShrinkWidth(box, width, edges);
         var outerWidth = contentWidth + edges.Horizontal + edges.Margins;
         var outerHeight = ContentHeight(box, contentWidth, width, edges) + edges.Vertical + edges.MarginTop + edges.MarginBottom;
         var onLeft = style.Float == "left";
@@ -395,7 +408,7 @@ internal sealed partial class CssLayout
         double x;
         while (true)
         {
-            if (outerHeight <= _pageHeight && Page(y) != EndPage(y + outerHeight) && !AtPageStart(y))
+            if (FitsNextPage(outerHeight, y) && Page(y) != EndPage(y + outerHeight) && !AtPageStart(y))
             {
                 y = NextPageStart(y);
                 continue;
@@ -431,9 +444,10 @@ internal sealed partial class CssLayout
 
     /// <summary>
     /// Content laid out in a block formatting context of its own (a table cell, a float, an inline-block): margins stay
-    /// inside, forced page breaks do not apply, and its floats are held in it. Returns its height; the flow position is kept.
+    /// inside, forced page breaks do not apply (but with <paramref name="breaks"/>, in a flex item in the flow), and its
+    /// floats are held in it. Returns its height; the flow position is kept.
     /// </summary>
-    private double Contained(CssBlock block, double left, double width, double top)
+    private double Contained(CssBlock block, double left, double width, double top, bool breaks = false)
     {
         var (y, positive, negative, breakPending, floats) = (_y, _positive, _negative, _breakPending, _floats);
         var waiting = _waiting.ToList();
@@ -441,12 +455,15 @@ internal sealed partial class CssLayout
         _positive = _negative = 0;
         _breakPending = false;
         _floats = new();
+        var flexItemDepth = _flexItemDepth;
+        _flexItemDepth += breaks && ForcedBreaks ? 1 : 0;
         _cellDepth++;
         _y = top;
         Content(block, left, width, 0, 0);
         Resolve();
         _y = Math.Max(_y, FloatBottom("both"));
         _cellDepth--;
+        _flexItemDepth = flexItemDepth;
         var height = Math.Max(0, _y - top);
         _waiting.Clear();
         _waiting.AddRange(waiting);
@@ -548,7 +565,7 @@ internal sealed partial class CssLayout
                 line.Top = line.Bottom = 0;
             }
 
-            if (line.Height <= _pageHeight && Page(y) != EndPage(y + line.Height) && !AtPageStart(y))
+            if (FitsNextPage(line.Height, y) && Page(y) != EndPage(y + line.Height) && !AtPageStart(y))
             {
                 index = save;
                 y = NextPageStart(y);

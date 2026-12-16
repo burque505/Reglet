@@ -1266,8 +1266,16 @@ public sealed class DocxDocumentReader : IDocumentReader
             run.Remove();
         }
 
-        // The field's end: the last end in the last paragraph.
-        paragraphs[^1].Descendants(W + "fldChar").LastOrDefault(node => (string?)node.Attribute(W + "fldCharType") == "end")?.Parent?.Remove();
+        // The field's end: the last end in the last paragraph, with its run (an end straight in the paragraph alone).
+        var end = paragraphs[^1].Descendants(W + "fldChar").LastOrDefault(node => (string?)node.Attribute(W + "fldCharType") == "end");
+        if (end?.Parent is { } holder && holder.Name == W + "r")
+        {
+            holder.Remove();
+        }
+        else
+        {
+            end?.Remove();
+        }
 
         var collected = new BlockCollector();
         foreach (var paragraph in paragraphs)
