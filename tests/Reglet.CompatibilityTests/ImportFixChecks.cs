@@ -18,6 +18,7 @@ internal static class ImportFixChecks
             KeepsRtfParagraphStyles();
             KeepsRtfStylesInDocx();
             KeepsACustomHeadingStyle();
+            TurnsOffWhatTheStyleTurnsOn();
             WritesNoEmptyTabs();
             ClearsTabsOfTheNamedStyle();
             WritesNoEmptyItemBeforeANestedList();
@@ -67,6 +68,22 @@ internal static class ImportFixChecks
         Require(headingStyle.Bold == true && headingStyle.FontSize?.Points == 14 && headingStyle.FontFamily == "Cambria", "the heading style's run formatting");
         Require(headingStyle.SpaceBefore?.Points == 12 && headingStyle.KeepWithNext == true, "the heading style's paragraph formatting");
         Require(styles["BodyText2"].Alignment == TextAlignment.Justify && styles["BodyText2"].LeftIndent?.Points == 18, "the body style's formatting");
+    }
+
+    /// <summary>A paragraph or run that turns off what its style turns on says so, rather than inheriting the style's.</summary>
+    private static void TurnsOffWhatTheStyleTurnsOn()
+    {
+        var rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}"
+            + @"{\stylesheet{\s0\f0\fs22 Normal;}{\s2\nowidctlpar\tx720\brdrb\brdrs\brdrw10\super\expndtw20\charscalex80\up4 Body Text 2;}}"
+            + @"\pard\plain\s2\widctlpar\f0\fs22 {\nosupersub\expndtw0\charscalex100\up0 plain}\par}";
+        var paragraph = ReadRtf(rtf).Sections[0].Blocks.OfType<Paragraph>().Single();
+        Require(paragraph.Style.StyleName == "BodyText2", "the paragraph names its style");
+        Require(paragraph.Style.WidowControl == true, "widow control on against a style without: " + paragraph.Style.WidowControl);
+        Require(paragraph.Style.TabStops is { Count: 0 }, "no tabs against a style with tabs");
+        Require(paragraph.Style.Borders == ParagraphBorders.None, "no borders against a style with borders");
+        var run = paragraph.Inlines.OfType<TextRun>().Single();
+        Require(run.Baseline == TextBaseline.Normal && run.CharacterSpacing?.Points == 0 && run.HorizontalScaling == 100 && run.Position?.Points == 0,
+            $"the run turns off the style's superscript, spacing, scaling and position: {run.Baseline} {run.CharacterSpacing} {run.HorizontalScaling} {run.Position}");
     }
 
     private static void KeepsRtfStylesInDocx()

@@ -28,6 +28,7 @@ internal static class OdtImportChecks
             KeepsReferenceFormats();
             KeepsPageReferenceResults();
             ReadsNestedSectionsAndOtherIndexes();
+            KeepsALoneSurrogateEncoded();
             Console.WriteLine("ODT import: all checks passed.");
             return 0;
         }
@@ -287,6 +288,15 @@ internal static class OdtImportChecks
 
         buffer.Position = 0;
         return DocumentReader.Read(buffer, DocumentFormat.Odt).Document;
+    }
+
+    /// <summary>An encoded style name that decodes to a lone surrogate (no character) stays encoded, not a replacement character.</summary>
+    private static void KeepsALoneSurrogateEncoded()
+    {
+        var document = ReadOdt("<text:p text:style-name='Odd_D800_'>X</text:p>", "<style:style style:name='Odd_D800_' style:display-name='Odd_D800_' style:family='paragraph'/>");
+        var (_, styles) = DocxParts(document);
+        var names = styles.Descendants(W + "name").Select(name => (string?)name.Attribute(W + "val") ?? string.Empty).Where(name => name.StartsWith("Odd", StringComparison.Ordinal)).ToList();
+        Require(names.SequenceEqual(["Odd_D800_"]), "the name stays encoded: " + string.Join(", ", names));
     }
 
     private static (XElement Body, XElement Styles) DocxParts(PortableDocument document)

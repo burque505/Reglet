@@ -145,9 +145,10 @@ internal static partial class DocxStyleNames
         public void Dispose() => s_odf = previous;
     }
 
-    /// <summary>An ODF-encoded name decoded: _20_ is a space, _xx_ the character with that hexadecimal code.</summary>
+    /// <summary>An ODF-encoded name decoded: _20_ is a space, _xx_ the character with that hexadecimal code (a lone surrogate, no character, stays encoded).</summary>
     private static string Decode(string name)
         => name.Contains('_', StringComparison.Ordinal)
-            ? OdfEscape().Replace(name, match => ((char)int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString())
+            ? OdfEscape().Replace(name, match => (char)int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is var decoded
+                && !char.IsSurrogate(decoded) ? decoded.ToString() : match.Value)
             : name;
 }
